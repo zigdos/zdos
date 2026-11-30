@@ -1,0 +1,279 @@
+--- a/src/aof.c
++++ b/src/aof.c
+@@ -2425,6 +2425,11 @@
+  *    4e) Delete the history files use bio
+  */
+ int rewriteAppendOnlyFileBackground(void) {
++#ifdef __zdos__
++    server.aof_rewrite_scheduled = 0;
++    serverLog(LL_WARNING, "Can't rewrite the AOF: " ZDOS_NO_FORK);
++    return C_ERR;
++#endif
+     pid_t childpid;
+ 
+     if (hasActiveChildProcess()) return C_ERR;
+@@ -2495,6 +2500,10 @@
+ }
+ 
+ void bgrewriteaofCommand(client *c) {
++#ifdef __zdos__
++    addReplyError(c, ZDOS_NO_FORK);
++    return;
++#endif
+     if (server.child_type == CHILD_TYPE_AOF) {
+         addReplyError(c,"Background append only file rewriting already in progress");
+     } else if (hasActiveChildProcess() || server.in_exec) {
+--- a/src/config.c
++++ b/src/config.c
+@@ -2527,6 +2527,11 @@
+     if (!server.aof_enabled && server.aof_state != AOF_OFF) {
+         stopAppendOnly();
+     } else if (server.aof_enabled && server.aof_state == AOF_OFF) {
++#ifdef __zdos__
++        /* Turning it on rewrites the AOF in a child: */
++        *err = ZDOS_NO_FORK;
++        return 0;
++#endif
+         if (startAppendOnly() == C_ERR) {
+             *err = "Unable to turn on AOF. Check server logs.";
+             return 0;
+@@ -2535,6 +2540,17 @@
+     return 1;
+ }
+ 
++#ifdef __zdos__
++/* Rewrites start in a child: 0 only */
++static int isValidAofRewritePerc(long long val, const char **err) {
++    if (val != 0) {
++        *err = ZDOS_NO_FORK;
++        return 0;
++    }
++    return 1;
++}
++#endif
++
+ static int updateAofAutoGCEnabled(const char **err) {
+     UNUSED(err);
+     if (!server.aof_disable_auto_gc) {
+@@ -2734,6 +2750,13 @@
+         resetServerSaveParams();
+         argc = 0;
+     }
++#ifdef __zdos__
++    /* Save points start BGSAVE: */
++    if (argc > 0) {
++        *err = ZDOS_NO_FORK;
++        return 0;
++    }
++#endif
+ 
+     /* Perform sanity check before setting the new config:
+     * - Even number of args
+@@ -3170,7 +3193,11 @@
+     createIntConfig("databases", NULL, IMMUTABLE_CONFIG, 1, INT_MAX, server.dbnum, 16, INTEGER_CONFIG, NULL, NULL),
+     createIntConfig("port", NULL, MODIFIABLE_CONFIG, 0, 65535, server.port, 6379, INTEGER_CONFIG, NULL, updatePort), /* TCP port. */
+     createIntConfig("io-threads", NULL, DEBUG_CONFIG | IMMUTABLE_CONFIG, 1, 128, server.io_threads_num, 1, INTEGER_CONFIG, NULL, NULL), /* Single threaded by default */
++#ifdef __zdos__
++    createIntConfig("auto-aof-rewrite-percentage", NULL, MODIFIABLE_CONFIG, 0, INT_MAX, server.aof_rewrite_perc, 0, INTEGER_CONFIG, isValidAofRewritePerc, NULL),
++#else
+     createIntConfig("auto-aof-rewrite-percentage", NULL, MODIFIABLE_CONFIG, 0, INT_MAX, server.aof_rewrite_perc, 100, INTEGER_CONFIG, NULL, NULL),
++#endif
+     createIntConfig("cluster-replica-validity-factor", "cluster-slave-validity-factor", MODIFIABLE_CONFIG, 0, INT_MAX, server.cluster_slave_validity_factor, 10, INTEGER_CONFIG, NULL, NULL), /* Slave max data age factor. */
+     createIntConfig("list-max-listpack-size", "list-max-ziplist-size", MODIFIABLE_CONFIG, INT_MIN, INT_MAX, server.list_max_listpack_size, -2, INTEGER_CONFIG, NULL, NULL),
+     createIntConfig("tcp-keepalive", NULL, MODIFIABLE_CONFIG, 0, INT_MAX, server.tcpkeepalive, 300, INTEGER_CONFIG, NULL, NULL),
+--- a/src/config.h
++++ b/src/config.h
+@@ -104,6 +104,11 @@
+ #define HAVE_KQUEUE 1
+ #endif
+ 
++/* ZDOS: kqueue on its event queues */
++#ifdef __zdos__
++#define HAVE_KQUEUE 1
++#endif
++
+ #ifdef __sun
+ #include <sys/feature_tests.h>
+ #ifdef _DTRACE_VERSION
+@@ -194,7 +199,7 @@
+ #if (BSD >= 199103)
+ # include <machine/endian.h>
+ #else
+-#if defined(linux) || defined(__linux__)
++#if defined(linux) || defined(__linux__) || defined(__zdos__)
+ # include <endian.h>
+ #else
+ #define	LITTLE_ENDIAN	1234	/* least-significant byte first (vax, pc) */
+--- a/src/debug.c
++++ b/src/debug.c
+@@ -2127,9 +2127,11 @@
+         serverLog(LL_WARNING,
+         "Accessing address: %p", (void*)info->si_addr);
+     }
++#ifndef __zdos__
+     if (info->si_code == SI_USER && info->si_pid != -1) {
+         serverLog(LL_WARNING, "Killed by PID: %ld, UID: %d", (long) info->si_pid, info->si_uid);
+     }
++#endif
+ 
+ #ifdef HAVE_BACKTRACE
+     ucontext_t *uc = (ucontext_t*) secret;
+--- a/src/rdb.c
++++ b/src/rdb.c
+@@ -1559,6 +1559,12 @@
+ int rdbSaveBackground(int req, char *filename, rdbSaveInfo *rsi, int rdbflags) {
+     pid_t childpid;
+ 
++#ifdef __zdos__
++    /* lastbgsave_status stays, so writes go on: */
++    UNUSED(req); UNUSED(filename); UNUSED(rsi); UNUSED(rdbflags);
++    serverLog(LL_WARNING, "Can't save in background: " ZDOS_NO_FORK);
++    return C_ERR;
++#endif
+     if (hasActiveChildProcess()) return C_ERR;
+     server.stat_rdb_saves++;
+ 
+@@ -3647,6 +3653,11 @@
+ void bgsaveCommand(client *c) {
+     int schedule = 0;
+ 
++#ifdef __zdos__
++    UNUSED(schedule);
++    addReplyError(c, ZDOS_NO_FORK);
++    return;
++#endif
+     /* The SCHEDULE option changes the behavior of BGSAVE when an AOF rewrite
+      * is in progress. Instead of returning an error a BGSAVE gets scheduled. */
+     if (c->argc > 1) {
+--- a/src/release.c
++++ b/src/release.c
+@@ -67,3 +67,13 @@
+     }
+     return buf;
+ }
++
++#ifdef __zdos__
++/* The version for ZDOS: version.h's, expanded before
++ * ZDOS_FILE_VERSION's # */
++#include "zdos.h"
++#define REDIS_FILE_VERSION(a, b, c) ZDOS_FILE_VERSION(a, b, c, 0)
++#define REDIS_FILE_VERSION_OF(a, b, c) REDIS_FILE_VERSION(a, b, c)
++REDIS_FILE_VERSION_OF((REDIS_VERSION_NUM >> 16) & 255,
++    (REDIS_VERSION_NUM >> 8) & 255, REDIS_VERSION_NUM & 255);
++#endif
+--- a/src/replication.c
++++ b/src/replication.c
+@@ -1034,6 +1034,12 @@
+         c->flags |= CLIENT_PRE_PSYNC;
+     }
+ 
++#ifdef __zdos__
++    /* A full sync sends an RDB made in a child: */
++    addReplyError(c, ZDOS_NO_FORK);
++    return;
++#endif
++
+     /* Full resynchronization. */
+     server.stat_sync_full++;
+ 
+--- a/src/server.c
++++ b/src/server.c
+@@ -2075,9 +2075,11 @@
+     server.lruclock = getLRUClock();
+     resetServerSaveParams();
+ 
++#ifndef __zdos__
+     appendServerSaveParams(60*60,1);  /* save after 1 hour and 1 change */
+     appendServerSaveParams(300,100);  /* save after 5 minutes and 100 changes */
+     appendServerSaveParams(60,10000); /* save after 1 minute and 10000 changes */
++#endif
+ 
+     /* Replication related */
+     server.masterhost = NULL;
+@@ -6371,6 +6373,11 @@
+ void daemonize(void) {
+     int fd;
+ 
++#ifdef __zdos__
++    serverLog(LL_WARNING,
++        "daemonize needs fork, not on ZDOS: running in the foreground");
++    return;
++#endif
+     if (fork() != 0) exit(0); /* parent exits */
+     setsid(); /* create a new session */
+ 
+@@ -6596,6 +6603,12 @@
+ 
+ /* purpose is one of CHILD_TYPE_ types */
+ int redisFork(int purpose) {
++#ifdef __zdos__
++    /* No child processes, the callers report the failure: */
++    UNUSED(purpose);
++    errno = ENOSYS;
++    return -1;
++#endif
+     if (isMutuallyExclusiveChildType(purpose)) {
+         if (hasActiveChildProcess()) {
+             errno = EEXIST;
+--- a/src/server.h
++++ b/src/server.h
+@@ -110,6 +110,11 @@
+ #define C_OK                    0
+ #define C_ERR                   -1
+ 
++#ifdef __zdos__
++/* No fork on ZDOS: what needs a child process is refused with it */
++#define ZDOS_NO_FORK "background saving needs fork, not on ZDOS"
++#endif
++
+ /* Static server configuration */
+ #define CONFIG_DEFAULT_HZ        10             /* Time interrupt calls/sec. */
+ #define CONFIG_MIN_HZ            1
+--- a/src/util.c
++++ b/src/util.c
+@@ -866,6 +866,13 @@
+     static unsigned char seed[64]; /* 512 bit internal block size. */
+     static uint64_t counter = 0; /* The counter we hash with the seed. */
+ 
++#ifdef __zdos__
++    /* The C library's entropy (no /dev/urandom): */
++    if (!seed_initialized) {
++        arc4random_buf(seed, sizeof(seed));
++        seed_initialized = 1;
++    }
++#endif
+     if (!seed_initialized) {
+         /* Initialize a seed and use SHA1 in counter mode, where we hash
+          * the same seed with a progressive counter. For the goals of this
+@@ -950,12 +957,20 @@
+ 
+     relpath = sdstrim(relpath," \r\n\t");
+     if (relpath[0] == '/') return relpath; /* Path is already absolute. */
++#ifdef __zdos__
++    /* C:\DATA and \DATA are absolute too: */
++    if (relpath[0] == '\\' || (relpath[0] && relpath[1] == ':')) return relpath;
++#endif
+ 
+     /* If path is relative, join cwd and relative path. */
+     if (getcwd(cwd,sizeof(cwd)) == NULL) {
+         sdsfree(relpath);
+         return NULL;
+     }
++#ifdef __zdos__
++    /* getcwd's C:\DATA as C:/DATA for the "../" steps below: */
++    for (char *s = cwd; *s; s++) if (*s == '\\') *s = '/';
++#endif
+     abspath = sdsnew(cwd);
+     if (sdslen(abspath) && abspath[sdslen(abspath)-1] != '/')
+         abspath = sdscat(abspath,"/");
+--- a/src/zmalloc.c
++++ b/src/zmalloc.c
+@@ -790,7 +790,7 @@
+  */
+ size_t zmalloc_get_memory_size(void) {
+ #if defined(__unix__) || defined(__unix) || defined(unix) || \
+-    (defined(__APPLE__) && defined(__MACH__))
++    (defined(__APPLE__) && defined(__MACH__)) || defined(__zdos__)
+ #if defined(CTL_HW) && (defined(HW_MEMSIZE) || defined(HW_PHYSMEM64))
+     int mib[2];
+     mib[0] = CTL_HW;
