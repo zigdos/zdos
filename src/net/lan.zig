@@ -1,13 +1,9 @@
-// The router's NAT= and FORWARD= (nat.c),
+// The router's NAT= and FORWARD= (nat.zig),
 // set up before the network runs.
 const std = @import("std");
 const net = @import("net.zig");
 const con = @import("../kernel/console.zig");
-
-const c = struct {
-    extern fn zn_nat_enable(iface: c_int) c_int;
-    extern fn zn_nat_forward(proto: c_int, port: c_ushort, to: c_uint, to_port: c_ushort) c_int;
-};
+const nat_z = @import("nat.zig");
 
 const max = 8;
 var nat_cards: [max]u8 = undefined;
@@ -52,7 +48,7 @@ fn nat(text: []const u8) void {
     var it = std.mem.tokenizeAny(u8, text, " \t,;");
     while (it.next()) |w| {
         const k = card("NAT", w) orelse continue;
-        if (nat_count == max or c.zn_nat_enable(@intCast(k.lan.index)) == 0) continue;
+        if (nat_count == max or !nat_z.enable(@intCast(k.lan.index))) continue;
         nat_cards[nat_count] = k.number;
         nat_count += 1;
     }
@@ -65,7 +61,7 @@ fn forwards(text: []const u8) void {
     while (it.next()) |one| {
         var words = std.mem.tokenizeAny(u8, one, " \t");
         const kind = words.next() orelse continue;
-        const proto: c_int = if (std.ascii.eqlIgnoreCase(kind, "tcp")) 6 else if (std.ascii.eqlIgnoreCase(kind, "udp")) 17 else 0;
+        const proto: i32 = if (std.ascii.eqlIgnoreCase(kind, "tcp")) 6 else if (std.ascii.eqlIgnoreCase(kind, "udp")) 17 else 0;
         const port = if (words.next()) |p| std.fmt.parseInt(u16, p, 10) catch 0 else 0;
         const target = words.next() orelse "";
         const colon = std.mem.indexOfScalar(u8, target, ':');
@@ -75,7 +71,7 @@ fn forwards(text: []const u8) void {
             con.printf("SYSTEM.CFG: FORWARD= doesn't know \"{s}\" (TCP|UDP PORT ADDRESS[:PORT])\n", .{std.mem.trim(u8, one, " \t")});
             continue;
         }
-        if (c.zn_nat_forward(proto, port, to.?, to_port) == 0) {
+        if (!nat_z.addForward(proto, port, to.?, to_port)) {
             con.print("SYSTEM.CFG: FORWARD= has more than 16 ports\n");
             return;
         }

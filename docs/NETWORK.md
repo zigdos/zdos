@@ -1,6 +1,6 @@
 # Network
 
-TCP/IP over IPv4, with lwIP 2.0.2 in the kernel (`src/net`), on one network card or several (routing and bridging between them: below). The cards:
+TCP/IP over IPv4, with lwIP 2.0.2, translated to Zig, in the kernel (`src/net`), on one network card or several (routing and bridging between them: below). The cards:
 
 - **Metal**: ZDOS's own drivers for Intel e1000 (8254x) and e1000e (82574), virtio-net and Amazon ENA (untested, polled), interrupt-driven where the card has MSI or MSI-X (QEMU's e1000 hasn't and is polled); Realtek cards through drivers (interrupts where ZDOS connects them, else polled): `RTL8139.SYS` and `RTL8169.SYS` (RTL8168/8111 G to FP, RTL8125A/B), see [API](API.md#drivers-sys). Up to eight cards.
 - **BIOS**: the e1000 / e1000e and Realtek drivers as on metal, with interrupts on the card's PCI line.

@@ -1,4 +1,4 @@
-// The network: lwIP (glue.c) on the cards, an interface
+// The network: lwIP (stack.zig) on the cards, an interface
 // each or bridges of them, and the loopback; started at
 // boot with NETWORK=true. With two or more cores metal and BIOS
 // run it on a core of its own (NETCORE=); else a kernel task
@@ -22,182 +22,61 @@ const lan = @import("lan.zig"); // NAT=, FORWARD=
 // so the compiler leaves the rest out
 pub const available = platform.has_net;
 
-// GLUE.H
+// THE STACK (stack.zig)
 
-const ZSocket = opaque {};
+const stack = @import("stack.zig");
 
-const Setup = extern struct {
-    mac: [6]u8,
-    dhcp: u8,
-    link_up: u8,
-    ip: u32 = 0,
-    mask: u32 = 0,
-    gateway: u32 = 0,
-    ports: [card_io.max]u8 = @splat(0),
-    port_count: u8 = 0,
-    pad: [3]u8 = @splat(0),
-};
-
-const Config = extern struct {
-    ip: u32,
-    mask: u32,
-    gateway: u32,
-    dns: [8]u32,
-    lease_s: u32,
-    dhcp_server: u32,
-    mac: [6]u8,
-    link_up: u8,
-    dhcp: u8,
-    dhcp_bound: u8,
-    is_default: u8,
-    pad: [2]u8,
-};
-
-const PingResult = extern struct {
-    rtt: u32,
-    from: u32,
-    bytes: u16,
-    ttl: u8,
-    pad: u8,
-};
-
-const Conn = extern struct {
-    local: u32,
-    remote: u32,
-    local_port: u16,
-    remote_port: u16,
-    rx_queued: u32,
-    tx_queued: u32,
-    proto: u8,
-    state: u8,
-    pad: [2]u8,
-};
-
-const ZN = struct {
-    const tcp = 1;
-    const udp = 2;
-    const ok = 0;
-    const would_block = -1;
-    const in_progress = -2;
-    const already = -3;
-    const no_memory = -4;
-    const in_use = -5;
-    const unreachable_ = -6;
-    const is_connected = -7;
-    const not_connected = -8;
-    const reset = -9;
-    const aborted = -10;
-    const timed_out = -11;
-    const invalid = -12;
-    const shut_down = -13;
-    const too_big = -14;
-    const refused = -16;
-    // zn_socket_state bits
-    const readable = 1;
-    const writable = 2;
-    const hangup = 4;
-    const failed = 8;
-    const connecting = 16;
-    const connected = 32;
-    // zn_ping_result
-    const ping_waiting = 1;
-    const ping_reply = 2;
-    const ping_unreachable = 3;
-    const ping_ttl_expired = 4;
-};
-
-const glue = struct {
-    extern fn zn_start(dns: *const [8]u32, forwarding: c_int) void;
-    extern fn zn_add(s: *const Setup) c_int;
-    extern fn zn_link(card: c_int, up: c_int) void;
-    extern fn zn_input(card: c_int, frame: [*]const u8, len: usize) void;
-    extern fn zn_timers() void;
-    extern fn zn_sleeptime() c_uint;
-    extern fn zn_config(iface: c_int, c: *Config) c_int;
-    extern fn zn_interface(iface: c_int) *const anyopaque;
-    extern fn zn_dhcp_renew(iface: c_int) void;
-    extern fn zn_dhcp_release(iface: c_int) void;
-    extern fn zn_route_add(dest: u32, mask: u32, gateway: u32) c_int;
-    extern fn zn_route_entry(i: c_int, dest: *u32, mask: *u32, gateway: *u32, iface: *c_int) c_int;
-    extern fn zn_dns_start(name: [*:0]const u8) c_int;
-    extern fn zn_dns_object(q: c_int) *const anyopaque;
-    extern fn zn_dns_result(q: c_int, addr: *u32) c_int;
-    extern fn zn_dns_end(q: c_int) void;
-    extern fn zn_ping_send(dst: u32, id: u16, seq: u16, size: u16, ttl: u8) c_int;
-    extern fn zn_ping_object(n: c_int) *const anyopaque;
-    extern fn zn_ping_result(n: c_int, out: *PingResult) c_int;
-    extern fn zn_ping_end(n: c_int) void;
-    extern fn zn_arp_entry(i: c_int, ip: *u32, mac: *[6]u8, is_static: *c_int) c_int;
-    extern fn zn_arp_size() c_int;
-    extern fn zn_arp_add(ip: u32, mac: *const [6]u8) c_int;
-    extern fn zn_arp_remove(ip: u32) c_int;
-    extern fn zn_arp_clear() void;
-    extern fn zn_socket_new(kind: c_int) ?*ZSocket;
-    extern fn zn_socket_error(s: *ZSocket) c_int;
-    extern fn zn_socket_bind(s: *ZSocket, ip: u32, port: u16) c_int;
-    extern fn zn_socket_listen(s: *ZSocket, backlog: c_int) c_int;
-    extern fn zn_socket_accept(s: *ZSocket) ?*ZSocket;
-    extern fn zn_socket_connect(s: *ZSocket, ip: u32, port: u16) c_int;
-    extern fn zn_socket_send(s: *ZSocket, buf: [*]const u8, len: c_int) c_int;
-    extern fn zn_socket_send_to(s: *ZSocket, buf: [*]const u8, len: c_int, ip: u32, port: u16) c_int;
-    extern fn zn_socket_recv(s: *ZSocket, buf: [*]u8, len: c_int, peek: c_int) c_int;
-    extern fn zn_socket_send_via(s: *ZSocket, buf: [*]const u8, len: c_int, ip: u32, port: u16, iface: c_int, src: u32) c_int;
-    extern fn zn_socket_recv_via(s: *ZSocket, buf: [*]u8, len: c_int, peek: c_int, ip: ?*u32, port: ?*u16, iface: ?*c_int, local: ?*u32) c_int;
-    extern fn zn_socket_shutdown(s: *ZSocket, rd: c_int, wr: c_int) c_int;
-    extern fn zn_socket_close(s: *ZSocket) void;
-    extern fn zn_socket_state(s: *ZSocket) c_int;
-    extern fn zn_socket_address(s: *ZSocket, peer: c_int, ip: *u32, port: *u16) c_int;
-    extern fn zn_socket_option(s: *ZSocket, option: c_int, value: c_int) c_int;
-    extern fn zn_connection(index: c_int, out: *Conn) c_int;
-    extern fn zn_flush() void;
-    extern fn zn_loop_waiting() c_int;
-    extern fn zn_loop() c_int;
-    extern fn zn_is_object(p: *const anyopaque) c_int;
-    extern var zn_defer: c_int;
-};
+const Setup = stack.Setup;
+const Config = stack.Config;
+const PingReply = stack.PingReply;
+const Connection = stack.Connection;
 
 // The calls from core 0, under the lock
-const zn_start = Locked(glue.zn_start).call;
-const zn_add = Locked(glue.zn_add).call;
-const zn_route_add = Locked(glue.zn_route_add).call;
-const zn_route_entry = Locked(glue.zn_route_entry).call;
-const zn_link = Locked(glue.zn_link).call;
-const zn_input = Locked(glue.zn_input).call;
-const zn_timers = Locked(glue.zn_timers).call;
-const zn_sleeptime = Locked(glue.zn_sleeptime).call;
-const zn_config = Locked(glue.zn_config).call;
-const zn_interface = Locked(glue.zn_interface).call;
-const zn_dhcp_renew = Locked(glue.zn_dhcp_renew).call;
-const zn_dhcp_release = Locked(glue.zn_dhcp_release).call;
-const zn_dns_start = Locked(glue.zn_dns_start).call;
-const zn_dns_object = Locked(glue.zn_dns_object).call;
-const zn_dns_result = Locked(glue.zn_dns_result).call;
-const zn_dns_end = Locked(glue.zn_dns_end).call;
-const zn_ping_send = Locked(glue.zn_ping_send).call;
-const zn_ping_object = Locked(glue.zn_ping_object).call;
-const zn_ping_result = Locked(glue.zn_ping_result).call;
-const zn_ping_end = Locked(glue.zn_ping_end).call;
-const zn_arp_entry = Locked(glue.zn_arp_entry).call;
-const zn_arp_size = Locked(glue.zn_arp_size).call;
-const zn_arp_add = Locked(glue.zn_arp_add).call;
-const zn_arp_remove = Locked(glue.zn_arp_remove).call;
-const zn_arp_clear = Locked(glue.zn_arp_clear).call;
-const zn_socket_new = Locked(glue.zn_socket_new).call;
-const zn_socket_error = Locked(glue.zn_socket_error).call;
-const zn_socket_bind = Locked(glue.zn_socket_bind).call;
-const zn_socket_listen = Locked(glue.zn_socket_listen).call;
-const zn_socket_accept = Locked(glue.zn_socket_accept).call;
-const zn_socket_connect = Locked(glue.zn_socket_connect).call;
-const zn_socket_send = Locked(glue.zn_socket_send).call;
-const zn_socket_send_via = Locked(glue.zn_socket_send_via).call;
-const zn_socket_recv = Locked(glue.zn_socket_recv).call;
-const zn_socket_recv_via = Locked(glue.zn_socket_recv_via).call;
-const zn_socket_shutdown = Locked(glue.zn_socket_shutdown).call;
-const zn_socket_close = Locked(glue.zn_socket_close).call;
-const zn_socket_state = Locked(glue.zn_socket_state).call;
-const zn_socket_address = Locked(glue.zn_socket_address).call;
-const zn_socket_option = Locked(glue.zn_socket_option).call;
-const zn_connection = Locked(glue.zn_connection).call;
+const locked = struct {
+    const start = Locked(stack.start).call;
+    const addInterface = Locked(stack.addInterface).call;
+    const routeAdd = Locked(stack.routeAdd).call;
+    const routeEntry = Locked(stack.routeEntry).call;
+    const setLink = Locked(stack.setLink).call;
+    const input = Locked(stack.input).call;
+    const timers = Locked(stack.timers).call;
+    const sleepTime = Locked(stack.sleepTime).call;
+    const interfaceConfig = Locked(stack.interfaceConfig).call;
+    const interfaceObject = Locked(stack.interfaceObject).call;
+    const dhcpRenew = Locked(stack.dhcpRenew).call;
+    const dhcpRelease = Locked(stack.dhcpRelease).call;
+    const setAddress = Locked(stack.setAddress).call;
+    const setDns = Locked(stack.setDns).call;
+    const dnsStart = Locked(stack.dnsStart).call;
+    const dnsObject = Locked(stack.dnsObject).call;
+    const dnsResult = Locked(stack.dnsResult).call;
+    const dnsEnd = Locked(stack.dnsEnd).call;
+    const pingSend = Locked(stack.pingSend).call;
+    const pingObject = Locked(stack.pingObject).call;
+    const pingResult = Locked(stack.pingResult).call;
+    const pingEnd = Locked(stack.pingEnd).call;
+    const arpEntry = Locked(stack.arpEntry).call;
+    const arpSize = Locked(stack.arpSize).call;
+    const arpAdd = Locked(stack.arpAdd).call;
+    const arpRemove = Locked(stack.arpRemove).call;
+    const arpClear = Locked(stack.arpClear).call;
+    const socketNew = Locked(stack.socketNew).call;
+    const socketError = Locked(stack.socketError).call;
+    const socketBind = Locked(stack.socketBind).call;
+    const socketListen = Locked(stack.socketListen).call;
+    const socketAccept = Locked(stack.socketAccept).call;
+    const socketConnect = Locked(stack.socketConnect).call;
+    const socketSend = Locked(stack.socketSend).call;
+    const socketSendVia = Locked(stack.socketSendVia).call;
+    const socketRecv = Locked(stack.socketRecv).call;
+    const socketRecvVia = Locked(stack.socketRecvVia).call;
+    const socketShutdown = Locked(stack.socketShutdown).call;
+    const socketClose = Locked(stack.socketClose).call;
+    const socketState = Locked(stack.socketState).call;
+    const socketAddress = Locked(stack.socketAddress).call;
+    const socketOption = Locked(stack.socketOption).call;
+    const connection = Locked(stack.connection).call;
+};
 
 // f with the lock held
 fn Locked(comptime f: anytype) type {
@@ -314,7 +193,7 @@ fn unlock() void {
 // an own address) is delivered now, not
 // at a timer, and its waiters woken here
 fn unlockAfter() void {
-    _ = glue.zn_loop();
+    _ = stack.loop();
     unlock();
 }
 
@@ -376,7 +255,7 @@ fn takeNews() void {
 }
 
 fn isNetObject(obj: *const anyopaque) bool {
-    return glue.zn_is_object(obj) != 0;
+    return stack.isObject(obj);
 }
 
 // Core 0 has queued output or opened a window:
@@ -388,19 +267,9 @@ fn kick() void {
     if (shared and !kicked.swap(true, .acq_rel)) platform.net_core.wake();
 }
 
-// WHAT GLUE.C CALLS
+// WHAT LWIP CALLS
 
-comptime {
-    if (available) {
-        @export(&wake, .{ .name = "zdos_net_wake" });
-        @export(&linkSend, .{ .name = "zdos_net_link_send" });
-        @export(&millis32, .{ .name = "zdos_net_millis" });
-        @export(&random, .{ .name = "zdos_net_random" });
-        @export(&assertFailed, .{ .name = "zdos_net_assert" });
-    }
-}
-
-fn wake(obj: *const anyopaque) callconv(.c) void {
+pub fn wake(obj: *const anyopaque) void {
     if (!core_holds) {
         tasks.wake(obj);
         return queues.notify(obj);
@@ -416,14 +285,14 @@ fn wake(obj: *const anyopaque) callconv(.c) void {
 var tx_frames: [card_io.max]u64 = @splat(0);
 var rx_frames: [card_io.max]u64 = @splat(0);
 
-fn linkSend(c: c_int, frame: [*]const u8, len: usize) callconv(.c) c_int {
-    const i: usize = @intCast(c);
-    if (!card_io.send(i, frame[0..len])) return 0;
+pub fn linkSend(c: u8, frame: [*]const u8, len: usize) bool {
+    const i: usize = c;
+    if (!card_io.send(i, frame[0..len])) return false;
     tx_frames[i] += 1;
-    return 1;
+    return true;
 }
 
-fn millis32() callconv(.c) c_uint {
+pub fn millis32() u32 {
     return @truncate(platform.clock.millis());
 }
 
@@ -431,7 +300,7 @@ var seed: u64 = 0;
 
 // xorshift64*, seeded from the CPU's counter
 // (TCP sequence numbers, DNS ids, ports)
-fn random() callconv(.c) c_uint {
+pub fn random() u32 {
     if (seed == 0) seed = arch.timestamp() | 1;
     seed ^= seed >> 12;
     seed ^= seed << 25;
@@ -439,8 +308,8 @@ fn random() callconv(.c) c_uint {
     return @truncate((seed *% 0x2545F4914F6CDD1D) >> 32);
 }
 
-fn assertFailed(what: [*:0]const u8, line: c_int, file: [*:0]const u8) callconv(.c) void {
-    con.printf("lwIP: {s} ({s}:{d})\n", .{ what, file, line });
+pub fn assertFailed(what: []const u8, src: std.builtin.SourceLocation) void {
+    con.printf("lwIP: {s} ({s}:{d})\n", .{ what, src.file, src.line });
 }
 
 // ERRORS
@@ -493,23 +362,23 @@ pub fn errorCode(err: Error) abi.ErrorCode {
     };
 }
 
-fn fromZn(r: c_int) Error {
+fn fromZn(r: i32) Error {
     return switch (r) {
-        ZN.would_block => error.WouldBlock,
-        ZN.in_progress => error.InProgress,
-        ZN.already => error.Already,
-        ZN.no_memory => error.OutOfMemory,
-        ZN.in_use => error.AddressInUse,
-        ZN.unreachable_ => error.HostUnreachable,
-        ZN.is_connected => error.IsConnected,
-        ZN.not_connected => error.NotConnected,
-        ZN.reset => error.ConnectionReset,
-        ZN.aborted => error.ConnectionAborted,
-        ZN.timed_out => error.TimedOut,
-        ZN.invalid => error.InvalidArgument,
-        ZN.shut_down => error.BrokenPipe,
-        ZN.too_big => error.MessageTooLong,
-        ZN.refused => error.ConnectionRefused,
+        stack.status.would_block => error.WouldBlock,
+        stack.status.in_progress => error.InProgress,
+        stack.status.already => error.Already,
+        stack.status.no_memory => error.OutOfMemory,
+        stack.status.in_use => error.AddressInUse,
+        stack.status.host_unreachable => error.HostUnreachable,
+        stack.status.is_connected => error.IsConnected,
+        stack.status.not_connected => error.NotConnected,
+        stack.status.reset => error.ConnectionReset,
+        stack.status.aborted => error.ConnectionAborted,
+        stack.status.timed_out => error.TimedOut,
+        stack.status.invalid => error.InvalidArgument,
+        stack.status.shut_down => error.BrokenPipe,
+        stack.status.too_big => error.MessageTooLong,
+        stack.status.refused => error.ConnectionRefused,
         else => error.Failed,
     };
 }
@@ -522,7 +391,7 @@ var own_core = false; // claimed for it at start
 // Asked while waiting: whether the program wants to stop (Ctrl+C)
 var stop_wanted: *const fn () bool = &never;
 
-// The interfaces, numbered as glue.c's:
+// The interfaces, numbered as stack.zig's:
 // a card each, or a bridge of cards
 const Iface = struct {
     number: u8, // NETn's n (a bridge: its first card's)
@@ -618,7 +487,7 @@ pub fn start(get: *const fn (name: []const u8) ?[]const u8, stop: *const fn () b
         }
     }
     forwarding = if (get("ROUTING")) |v| isTrue(v) else get("NAT") != null;
-    zn_start(&dns, @intFromBool(forwarding));
+    locked.start(&dns, forwarding);
     if (card_io.count > 0) {
         configure(get);
         if (iface_count == 0) con.print("Network: no card is used (NETn=OFF); loopback only\n");
@@ -638,7 +507,7 @@ pub fn start(get: *const fn (name: []const u8) ?[]const u8, stop: *const fn () b
     running = true;
     loadHosts();
     if (platform.has_net_core and own_core) {
-        glue.zn_defer = 1;
+        stack.deferring = true;
         shared = true;
         direct = tasks.allowOutsideWakes();
         if (!direct) tasks.tick_hook = &takeNews;
@@ -800,7 +669,7 @@ fn configure(get: *const fn (name: []const u8) ?[]const u8) void {
         } else {
             addPort(&setup, order[k]);
         }
-        const at = zn_add(&setup);
+        const at = locked.addInterface(&setup);
         if (at < 0) continue;
         const f = &ifaces[iface_count];
         f.* = .{ .number = @intCast(k), .ports = setup.ports, .port_count = setup.port_count, .static_ip = !s.dhcp };
@@ -837,7 +706,7 @@ fn addRoutes(get: *const fn (name: []const u8) ?[]const u8) void {
             con.printf("SYSTEM.CFG: ROUTE= doesn't know \"{s}\" (NETWORK/BITS ROUTER)\n", .{std.mem.trim(u8, one, " \t")});
             continue;
         }
-        if (zn_route_add(sub.?.addr, sub.?.mask, gw.?) == 0) {
+        if (!locked.routeAdd(sub.?.addr, sub.?.mask, gw.?)) {
             con.print("SYSTEM.CFG: ROUTE= has more than 16 routes\n");
             return;
         }
@@ -853,7 +722,7 @@ fn report() void {
         const c = &card_io.cards[f.ports[0]];
         con.printf("{s}, {s}, {s}", .{ ifaceName(f, &nb), macText(c.mac, &mb), if (on_core and i == 0) "own CPU core, " else "" });
         var cf: Config = undefined;
-        _ = zn_config(@intCast(i), &cf);
+        _ = locked.interfaceConfig(@intCast(i), &cf);
         if (!f.static_ip) {
             con.print("address by DHCP\n");
         } else {
@@ -888,7 +757,7 @@ pub fn interfaceNumbered(n: usize) ?Lan {
     for (ifaces[0..iface_count], 0..) |f, i| {
         if (f.number != n) continue;
         var cf: Config = undefined;
-        _ = glue.zn_config(@intCast(i), &cf);
+        _ = stack.interfaceConfig(@intCast(i), &cf);
         return .{ .index = i, .static_ip = f.static_ip, .ip = cf.ip, .mask = cf.mask };
     }
     return null;
@@ -924,15 +793,15 @@ fn pollNow() void {
         while (n < 128) : (n += 1) {
             const len = card_io.receive(c, &rx_buf) orelse break;
             rx_frames[c] += 1;
-            zn_input(@intCast(c), &rx_buf, len);
+            locked.input(@intCast(c), &rx_buf, len);
         }
         const up = card_io.linkUp(c);
         if (up != link_was[c]) {
             link_was[c] = up;
-            zn_link(@intCast(c), @intFromBool(up));
+            locked.setLink(@intCast(c), up);
         }
     }
-    zn_timers();
+    locked.timers();
 }
 
 // A started card no interface has: its frames dropped, so that
@@ -965,7 +834,7 @@ fn taskMain(_: usize) callconv(.c) noreturn {
         const seen = ev.count;
         const took = tasks.enterKernel();
         pollNow();
-        const due: u32 = @min(zn_sleeptime(), longest);
+        const due: u32 = @min(locked.sleepTime(), longest);
         if (took) tasks.leaveKernel();
         card_io.rearm();
         _ = platform.io.wait.?(ev, seen, @max(due, 1) * 1000);
@@ -999,7 +868,7 @@ fn coreLoop() noreturn {
                 if (n == 0) continue;
                 got = true;
                 holdLock();
-                for (0..n) |i| glue.zn_input(@intCast(c), &core_bufs[i], core_lens[i]);
+                for (0..n) |i| stack.input(@intCast(c), &core_bufs[i], core_lens[i]);
                 releaseLock();
                 rx_frames[c] += n;
             }
@@ -1012,13 +881,13 @@ fn coreLoop() noreturn {
             const up = card_io.linkUp(c);
             if (up != link_was[c]) {
                 link_was[c] = up;
-                glue.zn_link(@intCast(c), @intFromBool(up));
+                stack.setLink(@intCast(c), up);
             }
         }
-        glue.zn_timers();
-        glue.zn_flush();
-        if (glue.zn_loop() != 0) worked = true;
-        const due: u32 = @min(glue.zn_sleeptime(), longest);
+        stack.timers();
+        stack.flush();
+        if (stack.loop()) worked = true;
+        const due: u32 = @min(stack.sleepTime(), longest);
         releaseLock();
         if (worked or kicked.load(.acquire)) continue;
         card_io.rearm();
@@ -1175,17 +1044,17 @@ pub fn resolve(name: []const u8) Error!u32 {
     var z: [256]u8 = undefined;
     @memcpy(z[0..name.len], name);
     z[name.len] = 0;
-    const q = zn_dns_start(@ptrCast(&z));
+    const q = locked.dnsStart(@ptrCast(&z));
     if (q < 0) return error.OutOfMemory;
-    defer zn_dns_end(q);
+    defer locked.dnsEnd(q);
     // lwIP gives up by itself after its retries (about 10 s)
     while (true) {
         const seen = news();
         var addr: u32 = 0;
-        switch (zn_dns_result(q, &addr)) {
+        switch (locked.dnsResult(q, &addr)) {
             1 => return addr,
             -1 => return error.HostNotFound,
-            else => try waitOn(zn_dns_object(q), 50, seen),
+            else => try waitOn(locked.dnsObject(q), 50, seen),
         }
     }
 }
@@ -1205,19 +1074,19 @@ pub fn ping(dst: u32, seq: u16, size: u16, ttl: u8, timeout_ms: u32) Error!PingA
     if (!available) return error.NoNetwork;
     if (!active()) return error.NoNetwork;
     const id: u16 = @truncate(tasks.currentId());
-    const n = zn_ping_send(dst, id, seq, size, ttl);
+    const n = locked.pingSend(dst, id, seq, size, ttl);
     if (n == -2) return error.HostUnreachable;
     if (n < 0) return error.OutOfMemory;
-    defer zn_ping_end(n);
+    defer locked.pingEnd(n);
     const deadline = Deadline.in(@max(timeout_ms, 1));
     while (true) {
         const seen = news();
-        var r: PingResult = undefined;
-        const state = zn_ping_result(n, &r);
-        if (state != ZN.ping_waiting) return .{
+        var r: PingReply = undefined;
+        const state = locked.pingResult(n, &r);
+        if (state != stack.ping_state.waiting) return .{
             .kind = switch (state) {
-                ZN.ping_reply => .reply,
-                ZN.ping_unreachable => .unreachable_,
+                stack.ping_state.reply => .reply,
+                stack.ping_state.host_unreachable => .unreachable_,
                 else => .ttl_expired,
             },
             .from = r.from,
@@ -1225,7 +1094,7 @@ pub fn ping(dst: u32, seq: u16, size: u16, ttl: u8, timeout_ms: u32) Error!PingA
             .ttl = r.ttl,
             .bytes = r.bytes,
         };
-        try waitOn(zn_ping_object(n), try deadline.step(), seen);
+        try waitOn(locked.pingObject(n), try deadline.step(), seen);
     }
 }
 
@@ -1242,7 +1111,7 @@ pub fn interfaceInfo(index: u32, out: *abi.NetInfo) bool {
     if (!available or !active() or index >= iface_count) return false;
     const f = &ifaces[index];
     var c: Config = undefined;
-    if (zn_config(@intCast(index), &c) == 0) return false;
+    if (!locked.interfaceConfig(@intCast(index), &c)) return false;
     const F = abi.NetFlags;
     out.flags = F.started;
     if (c.link_up != 0) out.flags |= F.link;
@@ -1285,20 +1154,20 @@ pub fn route(index: u32, out: *abi.NetRoute) bool {
     var k: u32 = 0;
     for (0..iface_count) |i| {
         var c: Config = undefined;
-        if (zn_config(@intCast(i), &c) == 0 or c.ip == 0) continue;
+        if (!locked.interfaceConfig(@intCast(i), &c) or c.ip == 0) continue;
         if (k == index) {
             out.* = .{ .destination = @bitCast(c.ip & c.mask), .netmask = @bitCast(c.mask), .interface = ifaces[i].number, .flags = R.link };
             return true;
         }
         k += 1;
     }
-    var r: c_int = 0;
+    var r: i32 = 0;
     while (true) : (r += 1) {
         var dest: u32 = 0;
         var mask: u32 = 0;
         var gw: u32 = 0;
-        var at: c_int = -1;
-        if (zn_route_entry(r, &dest, &mask, &gw, &at) == 0) break;
+        var at: i32 = -1;
+        if (!locked.routeEntry(r, &dest, &mask, &gw, &at)) break;
         if (k == index) {
             out.* = .{
                 .destination = @bitCast(dest),
@@ -1313,7 +1182,7 @@ pub fn route(index: u32, out: *abi.NetRoute) bool {
     }
     for (0..iface_count) |i| {
         var c: Config = undefined;
-        if (zn_config(@intCast(i), &c) == 0 or c.is_default == 0 or c.gateway == 0) continue;
+        if (!locked.interfaceConfig(@intCast(i), &c) or c.is_default == 0 or c.gateway == 0) continue;
         if (k != index) return false;
         out.* = .{ .gateway = @bitCast(c.gateway), .interface = ifaces[i].number, .flags = R.default };
         return true;
@@ -1329,7 +1198,7 @@ pub fn renew(timeout_ms: u32) Error!void {
     var any = false;
     for (ifaces[0..iface_count], 0..) |f, i| {
         if (f.static_ip) continue;
-        zn_dhcp_renew(@intCast(i));
+        locked.dhcpRenew(@intCast(i));
         any = true;
     }
     if (!any) return error.InvalidArgument;
@@ -1339,11 +1208,32 @@ pub fn renew(timeout_ms: u32) Error!void {
         const waiting = for (ifaces[0..iface_count], 0..) |f, i| {
             if (f.static_ip) continue;
             var cf: Config = undefined;
-            _ = zn_config(@intCast(i), &cf);
+            _ = locked.interfaceConfig(@intCast(i), &cf);
             if (cf.dhcp_bound == 0) break i;
         } else return;
-        try waitOn(zn_interface(@intCast(waiting)), try deadline.step(), seen);
+        try waitOn(locked.interfaceObject(@intCast(waiting)), try deadline.step(), seen);
     }
+}
+
+// Card number's interface by DHCP or at ip, mask, gateway
+// (Settings), until the next start
+pub fn setAddress(number: u32, dhcp: bool, ip: u32, mask: u32, gateway: u32) Error!void {
+    if (!available) return error.NoNetwork;
+    if (!active()) return error.NoNetwork;
+    for (ifaces[0..iface_count], 0..) |*f, i| {
+        if (f.number != number) continue;
+        if (!locked.setAddress(@intCast(i), dhcp, ip, mask, gateway)) return error.InvalidArgument;
+        f.static_ip = !dhcp;
+        return;
+    }
+    return error.InvalidArgument;
+}
+
+// DNS= now: up to 8, 0 unused
+pub fn setDns(dns: *const [8]u32) Error!void {
+    if (!available) return error.NoNetwork;
+    if (!active()) return error.NoNetwork;
+    locked.setDns(dns);
 }
 
 pub fn releaseAddress() Error!void {
@@ -1352,7 +1242,7 @@ pub fn releaseAddress() Error!void {
     var any = false;
     for (ifaces[0..iface_count], 0..) |f, i| {
         if (f.static_ip) continue;
-        zn_dhcp_release(@intCast(i));
+        locked.dhcpRelease(@intCast(i));
         any = true;
     }
     if (!any) return error.InvalidArgument;
@@ -1363,14 +1253,14 @@ pub fn arpEntry(index: u32, out: *abi.ArpEntry) bool {
     if (!available) return false;
     if (!active()) return false;
     var seen: u32 = 0;
-    var i: c_int = 0;
-    while (i < zn_arp_size()) : (i += 1) {
+    var i: i32 = 0;
+    while (i < locked.arpSize()) : (i += 1) {
         var ip: u32 = 0;
         var mac: [6]u8 = undefined;
-        var is_static: c_int = 0;
-        if (zn_arp_entry(i, &ip, &mac, &is_static) == 0) continue;
+        var is_static = false;
+        if (!locked.arpEntry(i, &ip, &mac, &is_static)) continue;
         if (seen == index) {
-            out.* = .{ .address = @bitCast(ip), .mac = mac, .is_static = is_static != 0 };
+            out.* = .{ .address = @bitCast(ip), .mac = mac, .is_static = is_static };
             return true;
         }
         seen += 1;
@@ -1381,22 +1271,22 @@ pub fn arpEntry(index: u32, out: *abi.ArpEntry) bool {
 pub fn arpAdd(addr: u32, mac: *const [6]u8) Error!void {
     if (!available) return error.NoNetwork;
     if (!active()) return error.NoNetwork;
-    if (zn_arp_add(addr, mac) == 0) return error.OutOfMemory;
+    if (!locked.arpAdd(addr, mac)) return error.OutOfMemory;
 }
 
 // null: all entries
 pub fn arpRemove(addr: ?u32) Error!void {
     if (!available) return error.NoNetwork;
     if (!active()) return error.NoNetwork;
-    const a = addr orelse return zn_arp_clear();
-    if (zn_arp_remove(a) == 0) return error.HostNotFound;
+    const a = addr orelse return locked.arpClear();
+    if (!locked.arpRemove(a)) return error.HostNotFound;
 }
 
 pub fn connection(index: u32, out: *abi.Connection) bool {
     if (!available) return false;
-    if (!active() or index > std.math.maxInt(c_int)) return false;
-    var c: Conn = undefined;
-    if (zn_connection(@intCast(index), &c) == 0) return false;
+    if (!active() or index > std.math.maxInt(i32)) return false;
+    var c: Connection = undefined;
+    if (!locked.connection(@intCast(index), &c)) return false;
     out.* = .{
         .proto = c.proto,
         .state = c.state,
@@ -1412,7 +1302,7 @@ pub fn connection(index: u32, out: *abi.Connection) bool {
 
 // A socket of a program's handles (api.zig), counted (dup)
 pub const Socket = struct {
-    z: *ZSocket,
+    z: *stack.Socket,
     refs: u32 = 1,
     stream: bool,
     nonblock: bool = false,
@@ -1423,13 +1313,13 @@ pub const Socket = struct {
 pub fn socket(stream: bool) Error!*Socket {
     if (!available) return error.NoNetwork;
     if (!active()) return error.NoNetwork;
-    const z = zn_socket_new(if (stream) ZN.tcp else ZN.udp) orelse return error.TooManyOpen;
+    const z = locked.socketNew(if (stream) stack.socket_kind.tcp else stack.socket_kind.udp) orelse return error.TooManyOpen;
     return wrap(z, stream);
 }
 
-fn wrap(z: *ZSocket, stream: bool) Error!*Socket {
+fn wrap(z: *stack.Socket, stream: bool) Error!*Socket {
     const mem = platform.memory.alloc(@sizeOf(Socket)) orelse {
-        zn_socket_close(z);
+        locked.socketClose(z);
         return error.OutOfMemory;
     };
     const s: *Socket = @ptrCast(@alignCast(mem));
@@ -1441,23 +1331,23 @@ pub fn release(s: *Socket) void {
     if (!available) return;
     s.refs -= 1;
     if (s.refs > 0) return;
-    zn_socket_close(s.z);
+    locked.socketClose(s.z);
     platform.memory.free(@ptrCast(@alignCast(s)));
 }
 
-fn check(r: c_int) Error!void {
+fn check(r: i32) Error!void {
     if (r < 0) return fromZn(r);
 }
 
 pub fn bind(s: *Socket, addr: u32, port: u16) Error!void {
     if (!available) return error.NoNetwork;
-    return check(zn_socket_bind(s.z, addr, port));
+    return check(locked.socketBind(s.z, addr, port));
 }
 
 pub fn listen(s: *Socket, backlog: u32) Error!void {
     if (!available) return error.NoNetwork;
     if (!s.stream) return error.InvalidArgument;
-    return check(zn_socket_listen(s.z, @intCast(@min(backlog, 64))));
+    return check(locked.socketListen(s.z, @intCast(@min(backlog, 64))));
 }
 
 pub fn accept(s: *Socket) Error!*Socket {
@@ -1466,7 +1356,7 @@ pub fn accept(s: *Socket) Error!*Socket {
     const deadline = Deadline.in(s.recv_timeout);
     while (true) {
         const seen = news();
-        if (zn_socket_accept(s.z)) |z| return wrap(z, true);
+        if (locked.socketAccept(s.z)) |z| return wrap(z, true);
         if (s.nonblock) return error.WouldBlock;
         try waitOn(s.z, deadline.step() catch return error.WouldBlock, seen);
     }
@@ -1474,25 +1364,25 @@ pub fn accept(s: *Socket) Error!*Socket {
 
 pub fn connect(s: *Socket, addr: u32, port: u16) Error!void {
     if (!available) return error.NoNetwork;
-    const r = zn_socket_connect(s.z, addr, port);
-    if (r == ZN.ok) return;
-    if (r != ZN.in_progress and r != ZN.already) return fromZn(r);
-    if (s.nonblock) return if (r == ZN.in_progress) error.InProgress else error.Already;
+    const r = locked.socketConnect(s.z, addr, port);
+    if (r == stack.status.ok) return;
+    if (r != stack.status.in_progress and r != stack.status.already) return fromZn(r);
+    if (s.nonblock) return if (r == stack.status.in_progress) error.InProgress else error.Already;
     kick();
     while (true) {
         const seen = news();
-        if (zn_socket_state(s.z) & ZN.connecting == 0) break;
+        if (locked.socketState(s.z) & stack.socket_event.connecting == 0) break;
         try waitOn(s.z, 50, seen);
     }
-    if (zn_socket_state(s.z) & ZN.connected != 0) return;
-    const e = zn_socket_error(s.z);
+    if (locked.socketState(s.z) & stack.socket_event.connected != 0) return;
+    const e = locked.socketError(s.z);
     return if (e < 0) fromZn(e) else error.ConnectionAborted;
 }
 
 // The error a failed connection left (SO_ERROR), once
 pub fn takeError(s: *Socket) ?Error {
     if (!available) return null;
-    const e = zn_socket_error(s.z);
+    const e = locked.socketError(s.z);
     return if (e < 0) fromZn(e) else null;
 }
 
@@ -1514,14 +1404,14 @@ pub fn send(s: *Socket, data: []const u8, flags: Flags, to: ?From) Error!usize {
     if (!s.stream) {
         if (data.len > 65507) return error.MessageTooLong;
         const r = if (to) |t| blk: {
-            var at: c_int = -1;
+            var at: i32 = -1;
             if (t.card != abi.NetVia.none) {
                 at = for (ifaces[0..iface_count], 0..) |f, i| {
                     if (f.number == t.card) break @intCast(i);
                 } else return error.HostUnreachable;
             }
-            break :blk zn_socket_send_via(s.z, data.ptr, @intCast(data.len), t.addr, t.port, at, t.local);
-        } else zn_socket_send(s.z, data.ptr, @intCast(data.len));
+            break :blk locked.socketSendVia(s.z, data.ptr, @intCast(data.len), t.addr, t.port, at, t.local);
+        } else locked.socketSend(s.z, data.ptr, @intCast(data.len));
         try check(r);
         return data.len;
     }
@@ -1532,12 +1422,12 @@ pub fn send(s: *Socket, data: []const u8, flags: Flags, to: ?From) Error!usize {
     defer kick();
     while (done < data.len) {
         const seen = news();
-        const chunk: c_int = @intCast(@min(data.len - done, 0x7FFF_0000));
-        const r = zn_socket_send(s.z, data[done..].ptr, chunk);
+        const chunk: i32 = @intCast(@min(data.len - done, 0x7FFF_0000));
+        const r = locked.socketSend(s.z, data[done..].ptr, chunk);
         if (r < 0) {
             if (done > 0) return done;
             const e = fromZn(r);
-            return if (e == error.NotConnected and zn_socket_state(s.z) & ZN.hangup != 0) error.BrokenPipe else e;
+            return if (e == error.NotConnected and locked.socketState(s.z) & stack.socket_event.hangup != 0) error.BrokenPipe else e;
         }
         done += @intCast(r);
         if (done == data.len) break;
@@ -1557,21 +1447,21 @@ pub fn recv(s: *Socket, buf: []u8, flags: Flags, from: ?*From) Error!usize {
     if (!available) return error.NoNetwork;
     const may_wait = !s.nonblock and !flags.dont_wait;
     const deadline = Deadline.in(s.recv_timeout);
-    const len: c_int = @intCast(@min(buf.len, 0x7FFF_0000));
+    const len: i32 = @intCast(@min(buf.len, 0x7FFF_0000));
     while (true) {
         const seen = news();
         var ip: u32 = 0;
         var port: u16 = 0;
-        var at: c_int = -1;
+        var at: i32 = -1;
         var local: u32 = 0;
-        const r = zn_socket_recv_via(s.z, buf.ptr, len, @intFromBool(flags.peek), &ip, &port, &at, &local);
+        const r = locked.socketRecvVia(s.z, buf.ptr, len, flags.peek, &ip, &port, &at, &local);
         if (r >= 0) {
             const card: u8 = if (at >= 0 and at < iface_count) ifaces[@intCast(at)].number else abi.NetVia.none;
             if (from) |f| f.* = .{ .addr = ip, .port = port, .card = card, .local = local };
             if (r > 0 and !flags.peek) kick(); // the window opened
             return @intCast(r);
         }
-        if (r != ZN.would_block) return fromZn(r);
+        if (r != stack.status.would_block) return fromZn(r);
         if (!may_wait) return error.WouldBlock;
         try waitOn(s.z, deadline.step() catch return error.WouldBlock, seen);
     }
@@ -1579,7 +1469,7 @@ pub fn recv(s: *Socket, buf: []u8, flags: Flags, from: ?*From) Error!usize {
 
 pub fn shutdown(s: *Socket, read: bool, write: bool) Error!void {
     if (!available) return error.NoNetwork;
-    return check(zn_socket_shutdown(s.z, @intFromBool(read), @intFromBool(write)));
+    return check(locked.socketShutdown(s.z, read, write));
 }
 
 // The local address, or the peer's; NotConnected if there is none
@@ -1587,7 +1477,7 @@ pub fn address(s: *Socket, peer: bool) Error!From {
     if (!available) return error.NoNetwork;
     var ip: u32 = 0;
     var port: u16 = 0;
-    if (zn_socket_address(s.z, @intFromBool(peer), &ip, &port) == 0) return if (peer) error.NotConnected else From{};
+    if (!locked.socketAddress(s.z, peer, &ip, &port)) return if (peer) error.NotConnected else From{};
     return .{ .addr = ip, .port = port };
 }
 
@@ -1599,14 +1489,14 @@ pub fn setOption(s: *Socket, option: u32, value: u32) Error!void {
         O.recv_timeout => s.recv_timeout = value,
         O.send_timeout => s.send_timeout = value,
         O.reuse_address, O.keepalive, O.broadcast, O.no_delay, O.ttl => {
-            const zo: c_int = switch (option) {
+            const zo: i32 = switch (option) {
                 O.reuse_address => 1,
                 O.keepalive => 2,
                 O.broadcast => 3,
                 O.no_delay => 4,
                 else => 5,
             };
-            try check(zn_socket_option(s.z, zo, @intCast(@min(value, 255))));
+            try check(locked.socketOption(s.z, zo, @intCast(@min(value, 255))));
         },
         else => return error.InvalidArgument,
     }
@@ -1630,12 +1520,12 @@ pub fn getOption(s: *Socket, option: u32) Error!u32 {
 pub fn queueReadiness(s: *Socket) u32 {
     if (!available) return 0;
     const B = abi.QueueBits;
-    const st = zn_socket_state(s.z);
+    const st = locked.socketState(s.z);
     var r: u32 = 0;
-    if (st & ZN.readable != 0) r |= B.in;
-    if (st & ZN.writable != 0) r |= B.out;
-    if (st & ZN.hangup != 0) r |= B.read_hup;
-    if (st & ZN.failed != 0) r |= B.err | B.hup;
+    if (st & stack.socket_event.readable != 0) r |= B.in;
+    if (st & stack.socket_event.writable != 0) r |= B.out;
+    if (st & stack.socket_event.hangup != 0) r |= B.read_hup;
+    if (st & stack.socket_event.failed != 0) r |= B.err | B.hup;
     return r;
 }
 
@@ -1643,11 +1533,11 @@ pub fn queueReadiness(s: *Socket) u32 {
 pub fn readiness(s: *Socket, events: u16) u16 {
     if (!available) return 0;
     const P = abi.Poll;
-    const st = zn_socket_state(s.z);
+    const st = locked.socketState(s.z);
     var r: u16 = 0;
-    if (st & ZN.readable != 0) r |= events & P.in;
-    if (st & ZN.writable != 0) r |= events & P.out;
-    if (st & ZN.hangup != 0) r |= P.hup;
-    if (st & ZN.failed != 0) r |= P.err;
+    if (st & stack.socket_event.readable != 0) r |= events & P.in;
+    if (st & stack.socket_event.writable != 0) r |= events & P.out;
+    if (st & stack.socket_event.hangup != 0) r |= P.hup;
+    if (st & stack.socket_event.failed != 0) r |= P.err;
     return r;
 }

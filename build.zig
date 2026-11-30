@@ -97,12 +97,6 @@ fn compile(b: *std.Build, e: Edition, binutils: []const u8) *std.Build.Step {
         });
         kernel.setLinkerScript(b.path("src/boot/bios/kernel.ld"));
         kernel.root_module.addOptions("build_options", kernel_options);
-        kernel.root_module.addIncludePath(b.path("src/net/port"));
-        kernel.root_module.addIncludePath(b.path("src/net/lwip/include"));
-        const net_flags: []const []const u8 = &.{ "-ffreestanding", "-fno-stack-protector" };
-        kernel.root_module.addCSourceFile(.{ .file = b.path("src/net/glue.c"), .flags = net_flags });
-        kernel.root_module.addCSourceFiles(.{ .root = b.path("src/net"), .files = &lan_sources, .flags = net_flags });
-        kernel.root_module.addCSourceFiles(.{ .root = b.path("src/net/lwip"), .files = &lwip_sources, .flags = net_flags });
         const run = b.addRunArtifact(hostTool(b, "bios-boot"));
         run.addArg(binutils);
         run.addFileArg(kernel.getEmittedBin());
@@ -125,16 +119,6 @@ fn compile(b: *std.Build, e: Edition, binutils: []const u8) *std.Build.Step {
         });
         kernel.root_module.addOptions("build_options", kernel_options);
         if (e.platform == .metal) kernel.root_module.addAnonymousImport("default_font.zfn", .{ .root_source_file = b.path("fonts/terminal/spleen-12x24.zfn") });
-        kernel.root_module.addIncludePath(b.path("src/net/port"));
-        kernel.root_module.addIncludePath(b.path("src/net/lwip/include"));
-        const no_red_zone = e.platform == .metal and e.arch == .x86_64;
-        const net_flags: []const []const u8 = if (no_red_zone)
-            &.{ "-ffreestanding", "-fno-stack-protector", "-mno-red-zone" }
-        else
-            &.{ "-ffreestanding", "-fno-stack-protector" };
-        kernel.root_module.addCSourceFile(.{ .file = b.path("src/net/glue.c"), .flags = net_flags });
-        kernel.root_module.addCSourceFiles(.{ .root = b.path("src/net"), .files = &lan_sources, .flags = net_flags });
-        kernel.root_module.addCSourceFiles(.{ .root = b.path("src/net/lwip"), .files = &lwip_sources, .flags = net_flags });
         out.addCopyFileToSource(kernel.getEmittedBin(), b.fmt("{s}/{s}.EFI", .{ dir, name }));
     }
 
@@ -254,18 +238,6 @@ fn compile(b: *std.Build, e: Edition, binutils: []const u8) *std.Build.Step {
     }
     return &out.step;
 }
-
-// KERNEL C SOURCES
-
-const lan_sources = [_][]const u8{"nat.c"};
-
-const lwip_sources = [_][]const u8{
-    "core/def.c",           "core/dns.c",           "core/inet_chksum.c", "core/init.c",      "core/ip.c",
-    "core/mem.c",           "core/memp.c",          "core/netif.c",       "core/pbuf.c",      "core/raw.c",
-    "core/stats.c",         "core/tcp.c",           "core/tcp_in.c",      "core/tcp_out.c",   "core/timeouts.c",
-    "core/udp.c",           "core/ipv4/dhcp.c",     "core/ipv4/etharp.c", "core/ipv4/icmp.c", "core/ipv4/ip4.c",
-    "core/ipv4/ip4_addr.c", "core/ipv4/ip4_frag.c", "netif/ethernet.c",
-};
 
 // HELPERS
 

@@ -5,7 +5,7 @@ const platform = @import("../platform.zig");
 const drivers = @import("../kernel/drivers.zig");
 const drv = @import("../kernel/drv.zig");
 
-pub const max = 8; // glue.h's ZN_CARDS
+pub const max = 8; // stack.zig's max_cards
 
 pub const Card = struct {
     mac: [6]u8,

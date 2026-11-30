@@ -172,12 +172,6 @@ make_bootable32() {
 # Only the functions above when sourced:
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 
-# lwIP's files the kernel uses (build.zig lists the same):
-LWIP_SOURCES="core/def.c core/dns.c core/inet_chksum.c core/init.c core/ip.c core/mem.c core/memp.c
-    core/netif.c core/pbuf.c core/raw.c core/stats.c core/tcp.c core/tcp_in.c core/tcp_out.c core/timeouts.c
-    core/udp.c core/ipv4/dhcp.c core/ipv4/etharp.c core/ipv4/icmp.c core/ipv4/ip4.c core/ipv4/ip4_addr.c
-    core/ipv4/ip4_frag.c netif/ethernet.c"
-
 # TEST DISKS
 
 # test_disks <edition>: extra disks for QEMU, as zig build test-disks
@@ -286,8 +280,7 @@ x86)
     # At 1 MiB, LZ4-compressed. ZIGDOS.SYS is loaded to 0x8000 and
     # must end below 0x80000: 4 KiB of stage 2 plus at most 952
     # sectors of compressed kernel.
-    zig build-exe src/main_bios.zig $TARGET -O ReleaseSmall -T src/boot/bios/kernel.ld --name kernel -femit-bin=$OUT/kernel.elf \
-        -Isrc/net/port -Isrc/net/lwip/include -cflags -ffreestanding -fno-stack-protector -- src/net/glue.c src/net/nat.c $(for f in $LWIP_SOURCES; do printf ' src/net/lwip/%s' $f; done)
+    zig build-exe src/main_bios.zig $TARGET -O ReleaseSmall -T src/boot/bios/kernel.ld --name kernel -femit-bin=$OUT/kernel.elf
     ENTRY=$(readelf -h $OUT/kernel.elf | awk '/Entry point/ {print $4}')
     [ "$ENTRY" = 0x100000 ] || { echo "the kernel's entry is $ENTRY, not 0x100000"; exit 1; }
     objcopy -O binary $OUT/kernel.elf $OUT/kernel.bin
@@ -376,14 +369,10 @@ x86_64 | arm64 | uefi-x86_64 | uefi-arm64)
     rm -f $OUT/system.img $OUT/p?.img
 
     # UEFI AND METAL KERNEL
-    NET_FLAGS="-ffreestanding -fno-stack-protector"
-    # Metal takes interrupts on the kernel's stack: no red zone.
-    [ $PLATFORM = metal ] && [ $BOOT = BOOTX64 ] && NET_FLAGS="$NET_FLAGS -mno-red-zone"
-    NET="-Isrc/net/port -Isrc/net/lwip/include -cflags $NET_FLAGS -- src/net/glue.c src/net/nat.c"
-    for f in $LWIP_SOURCES; do NET="$NET src/net/lwip/$f"; done
-    KERNEL="$NET $MAIN"
+    KERNEL="$MAIN"
     if [ $PLATFORM = metal ]; then
-        KERNEL="$NET --dep default_font.zfn -Mroot=$MAIN -Mdefault_font.zfn=fonts/terminal/spleen-12x24.zfn"
+        KERNEL="--dep default_font.zfn -Mroot=$MAIN -Mdefault_font.zfn=fonts/terminal/spleen-12x24.zfn"
+        # Metal takes interrupts on the kernel's stack: no red zone.
         [ $BOOT = BOOTX64 ] && KERNEL="-mno-red-zone $KERNEL"
     fi
     zig build-exe -target $KERNEL_TARGET -O ReleaseSmall --name $BOOT -femit-bin=$OUT/$BOOT.EFI $KERNEL 
