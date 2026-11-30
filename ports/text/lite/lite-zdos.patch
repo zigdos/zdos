@@ -1,0 +1,279 @@
+--- a/data/core/common.lua
++++ b/data/core/common.lua
+@@ -157,7 +157,7 @@
+ 
+ local function fuzzy_match_items(items, needle, files)
+   local res = {}
+-  needle = (PLATFORM == "Windows" and files) and needle:gsub('/', PATHSEP) or needle
++  needle = (PATHSEP == "\\" and files) and needle:gsub('/', PATHSEP) or needle
+   for _, item in ipairs(items) do
+     local score = system.fuzzy_match(tostring(item), needle, files)
+     if score then
+@@ -229,7 +229,7 @@
+   end
+ 
+   local pathsep = PATHSEP
+-  if PLATFORM == "Windows" then
++  if PATHSEP == "\\" then
+     pathsep = "\\/"
+   end
+   local path = text:match("^(.-)[^"..pathsep.."]*$")
+--- a/data/core/doc/init.lua
++++ b/data/core/doc/init.lua
+@@ -71,6 +71,7 @@
+   self.lines = {}
+   local i = 1
+   for line in fp:lines() do
++    local line = line
+     if line:byte(-1) == 13 then
+       line = line:sub(1, -2)
+       self.crlf = true
+--- a/data/core/init.lua
++++ b/data/core/init.lua
+@@ -700,6 +700,12 @@
+   end
+ 
+   local project_dir = core.recent_projects[1] or "."
++  -- ZDOS: the first start from the menu, in LITE.APP's folder: home
++  local here = system.absolute_path(".")
++  if project_dir == "." and os.getenv("HOME") and here
++    and here:lower() == (system.absolute_path(EXEDIR) or ""):lower() then
++    project_dir = os.getenv("HOME")
++  end
+   local project_dir_explicit = false
+   local files = {}
+   for i = 2, #ARGS do
+--- a/data/core/keymap.lua
++++ b/data/core/keymap.lua
+@@ -122,7 +122,7 @@
+ ---@param map keymap.map
+ function keymap.add_direct(map)
+   for stroke, commands in pairs(map) do
+-    stroke = normalize_stroke(stroke)
++    local stroke, commands = normalize_stroke(stroke), commands
+ 
+     if type(commands) == "string" or type(commands) == "function" then
+       commands = { commands }
+@@ -148,6 +148,7 @@
+ function keymap.add(map, overwrite)
+   remove_duplicates(map)
+   for stroke, commands in pairs(map) do
++    local stroke = stroke
+     if macos then
+       stroke = stroke:gsub("%f[%a]ctrl%f[%A]", "cmd")
+     end
+--- a/data/core/logview.lua
++++ b/data/core/logview.lua
+@@ -179,6 +179,7 @@
+ 
+   local tw = style.font:get_width(datestr)
+   for _, item, x, y, w, h in self:each_item() do
++    local _, x, y, w = nil, x, y, w
+     if y + h >= self.position.y and y <= self.position.y + self.size.y then
+       core.push_clip_rect(x, y, w, h)
+       x = x + style.padding.x
+--- a/data/plugins/treeview.lua
++++ b/data/plugins/treeview.lua
+@@ -802,6 +802,9 @@
+       system.exec(string.format("open %q", item.abs_filename))
+     elseif PLATFORM == "Linux" or string.find(PLATFORM, "BSD") then
+       system.exec(string.format("xdg-open %q", item.abs_filename))
++    elseif PLATFORM == "ZDOS" then
++      -- a file by its program, a folder in Files (%q doubles "\\")
++      system.exec('EXPLORER "' .. item.abs_filename .. '"')
+     end
+   end
+ })
+--- a/src/api/process.c
++++ b/src/api/process.c
+@@ -21,6 +21,11 @@
+   #include <sys/types.h>
+   #include <sys/wait.h>
+ #endif
++#ifdef __zdos__
++  /* no fork: posix_spawnp (metal editions; ENOSYS elsewhere) */
++  #include <spawn.h>
++  #include <limits.h>
++#endif
+ 
+ #include "../arena_allocator.h"
+ 
+@@ -237,6 +242,10 @@
+     case SIGNAL_INTERRUPT: return DebugBreakProcess(handle);
+   }
+ #else
++#ifdef __zdos__
++  /* no process groups: the task itself */
++  handle = -handle;
++#endif
+   switch (sig) {
+     case SIGNAL_TERM: return kill(-handle, SIGTERM) == 0; break;
+     case SIGNAL_KILL: return kill(-handle, SIGKILL) == 0; break;
+@@ -522,6 +531,30 @@
+       goto cleanup;
+     }
+ 
++#ifdef __zdos__
++    /* the child's 0-2 from the pipes; cwd: ours meanwhile (the
++       environment is the child's own: env isn't passed) */
++    posix_spawn_file_actions_t acts;
++    posix_spawn_file_actions_init(&acts);
++    for (int stream = 0; stream < 3; ++stream) {
++      if (new_fds[stream] == REDIRECT_DISCARD)
++        posix_spawn_file_actions_addclose(&acts, stream);
++      else if (new_fds[stream] != REDIRECT_PARENT)
++        posix_spawn_file_actions_adddup2(&acts, self->child_pipes[new_fds[stream]][new_fds[stream] == STDIN_FD ? 0 : 1], stream);
++    }
++    char was[PATH_MAX];
++    bool moved = cwd && getcwd(was, sizeof(was)) && chdir(cwd) == 0;
++    pid_t child;
++    int rc = posix_spawnp(&child, cmd[0], &acts, NULL, (char *const *) cmd, NULL);
++    if (moved) chdir(was);
++    posix_spawn_file_actions_destroy(&acts);
++    if (rc != 0) {
++      lua_pushfstring(L, "Error creating child process: %s", strerror(rc));
++      retval = -1;
++      goto cleanup;
++    }
++    self->pid = child;
++#else
+     self->pid = (long)fork();
+     if (self->pid < 0) {
+       push_error(L, "cannot create child process", errno);
+@@ -576,6 +609,7 @@
+       retval = -1;
+       goto cleanup;
+     }
++#endif
+ 
+   #endif
+   cleanup:
+--- a/src/api/system.c
++++ b/src/api/system.c
+@@ -33,6 +33,9 @@
+ 
+ #include <dirent.h>
+ #include <unistd.h>
++#ifdef __zdos__
++#include <spawn.h>
++#endif
+ 
+ #ifdef __linux__
+   #include <sys/vfs.h>
+@@ -813,6 +816,25 @@
+ #if _WIN32
+   sprintf(buf, "cmd /c \"%s\"", cmd);
+   WinExec(buf, SW_HIDE);
++#elif defined(__zdos__)
++  /* started, not waited for: its words ("quoted" ones one) as argv */
++  {
++    char *argv[32];
++    int n = 0;
++    char *p = strcpy(buf, cmd);
++    while (*p && n < 31) {
++      while (*p == ' ') p++;
++      if (!*p) break;
++      char end = ' ';
++      if (*p == '"') { end = '"'; p++; }
++      argv[n++] = p;
++      while (*p && *p != end) p++;
++      if (*p) *p++ = '\0';
++    }
++    argv[n] = NULL;
++    pid_t pid;
++    if (n > 0) posix_spawnp(&pid, argv[0], NULL, NULL, argv, NULL);
++  }
+ #else
+   sprintf(buf, "%s &", cmd);
+   int res = system(buf);
+@@ -988,7 +1010,7 @@
+   return result;
+ }
+ 
+-#ifdef _WIN32
++#if defined(_WIN32) || defined(__zdos__)
+ #define PATHSEP '\\'
+ #else
+ #define PATHSEP '/'
+--- a/src/main.c
++++ b/src/main.c
+@@ -1,4 +1,7 @@
+ #include <stdio.h>
++#ifdef __zdos__
++#include "zdos.h"
++#endif
+ #include <stdlib.h>
+ #include <SDL3/SDL.h>
+ #include <SDL3/SDL_main.h>
+@@ -53,6 +56,10 @@
+   size_t len = sz;
+   const int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, -1 };
+   sysctl(mib, 4, buf, &len, NULL, 0);
++#elif defined(__zdos__)
++  /* the whole path (argv[0] is as typed: LITE) */
++  size_t len = zdos->programs->program_path(buf, sz - 1);
++  buf[len < (size_t)sz ? len : 0] = '\0';
+ #else
+   *buf = 0;
+ #endif
+@@ -74,6 +81,11 @@
+ #define LITE_OS_HOME "USERPROFILE"
+ #define LITE_PATHSEP_PATTERN "\\\\"
+ #define LITE_NONPATHSEP_PATTERN "[^\\\\]+"
++#elif defined(__zdos__)
++/* C:\APPS\X.APP; HOME as on Unix */
++#define LITE_OS_HOME "HOME"
++#define LITE_PATHSEP_PATTERN "\\\\"
++#define LITE_NONPATHSEP_PATTERN "[^\\\\]+"
+ #else
+ #define LITE_OS_HOME "HOME"
+ #define LITE_PATHSEP_PATTERN "/"
+@@ -107,6 +119,8 @@
+     #define ARCH_PLATFORM "freebsd"
+   #elif SDL_PLATFORM_APPLE
+     #define ARCH_PLATFORM "darwin"
++  #elif defined(__zdos__)
++    #define ARCH_PLATFORM "zdos"
+   #endif
+ 
+   #if !defined(ARCH_PROCESSOR) || !defined(ARCH_PLATFORM)
+@@ -175,7 +189,11 @@
+   lua_setglobal(L, "ARGS");
+ 
+   // hack to keep backwards compatibility with other PLATFORM enums
++#ifdef __zdos__
++  const char *platform = "ZDOS";
++#else
+   const char *platform = SDL_GetPlatform();
++#endif
+   lua_pushstring(L, SDL_strcmp(platform, "macOS") == 0 ? "Mac OS X" : platform);
+   lua_setglobal(L, "PLATFORM");
+ 
+@@ -192,6 +210,27 @@
+   }
+   lua_setglobal(L, "EXEFILE");
+ 
++#ifdef __zdos__
++  /* The data: ..\DATA\LITE beside the program's folder (C:\APPS),
++     through Lite's one data folder setting (macOS's bundle's) */
++  {
++    lua_getglobal(L, "EXEFILE");
++    const char *exe = lua_tostring(L, -1);
++    const char *end = exe ? exe + SDL_strlen(exe) : NULL;
++    int seps = 0;
++    while (end && end > exe && seps < 2)
++      if (*--end == '\\' || *end == '/')
++        seps++;
++    if (seps == 2) {
++      char data[1024];
++      snprintf(data, sizeof data, "%.*s\\DATA\\LITE", (int)(end - exe), exe);
++      lua_pushstring(L, data);
++      lua_setglobal(L, "MACOS_RESOURCES");
++    }
++    lua_pop(L, 1);
++  }
++#endif
++
+ #ifdef SDL_PLATFORM_APPLE
+   enable_momentum_scroll();
+   #ifdef MACOS_USE_BUNDLE
