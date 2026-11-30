@@ -24,7 +24,7 @@ Every `NAME=value` line becomes a global variable, so batch files and programs s
 
 `TERM` sets how the screen treats [escape sequences](COMMAND.md#ansi-colors): `zdos` (the default) shows ANSI colors only, `vt100` adds cursor movement and erasing. It is read at startup; changing it later with `SET` doesn't switch the mode.
 
-`SERIAL=` (metal editions) is the serial console: `on` (default) mirrors the screen there and takes keys from it, `out` only mirrors (keys aren't looked for there, so a machine without a PS/2 controller waits for keys without waking), `off` leaves the port alone. Without a screen it stays `on`. Read from C: before leaving the firmware, like `RESOLUTION=`.
+`SERIAL=` (metal editions) is the serial console: `on` (default) mirrors the screen there and takes keys from it, `out` only mirrors (keys aren't looked for there, so a machine without a PS/2 controller waits for keys without waking), `off` leaves the port alone, for programs to open as `COM1` ([API](API.md#files)). Without a screen it stays `on`. Read from C: before leaving the firmware, like `RESOLUTION=`.
 
 `PS2INPUT=` (metal x86_64) is the PS/2 keyboard and mouse: `auto` (default) uses them if they answer at startup and otherwise never polls them, `on` uses them without asking, `off` leaves the controller alone. Read before leaving the firmware, like `SERIAL=`.
 

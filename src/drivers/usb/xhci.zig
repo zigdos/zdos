@@ -457,6 +457,9 @@ pub const XhciDriver = struct {
     // several transfers queued (a mouse)
     // may finish more than one between polls
     irq_count: [MaxSlots + 1][32]u8,
+    // What the last completion left untransferred, of the bytes
+    // its transfer asked for (a serial port's reads)
+    irq_left: [MaxSlots + 1][32]u32,
 
     port_changed: [256]bool,
     port_is_usb3: [256]bool,
@@ -648,6 +651,7 @@ pub const XhciDriver = struct {
                     if (slot >= 1 and slot <= MaxSlots and dci < 32) {
                         self.irq_mask[slot] |= (@as(u32, 1) << @as(u5, @intCast(dci)));
                         self.irq_code[slot][dci] = code;
+                        self.irq_left[slot][dci] = ev.status & 0xFFFFFF;
                         self.irq_count[slot][dci] +|= 1;
                     }
                 },

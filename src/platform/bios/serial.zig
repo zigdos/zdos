@@ -62,3 +62,19 @@ pub fn setInputWake(f: *const fn () void) void {
 pub fn toPolled() void {
     if (present) com.toPolled();
 }
+
+// PROGRAMS' COM PORTS (kernel/comports.zig): whether the console
+// keeps port n (0: COM1), and their interrupts (3: COM2 and COM4,
+// 4: COM1 and COM3), shared with the console's
+pub fn consoleUses(n: u8) bool {
+    return n == 0 and present and mode != .off;
+}
+
+pub fn routeComIrq(line: u4, hook: *const fn () bool) bool {
+    return switching.addIrqHandler(line, &comIrq, @ptrCast(@constCast(hook)));
+}
+
+fn comIrq(ctx: ?*anyopaque) bool {
+    const hook: *const fn () bool = @ptrCast(@alignCast(ctx.?));
+    return hook();
+}

@@ -7,12 +7,14 @@ pub const xhci = @import("xhci.zig");
 pub const mouse = @import("usbmouse.zig");
 pub const keyboard = @import("usbkbd.zig");
 pub const storage = @import("usbstorage.zig");
+pub const serial = @import("usbserial.zig");
 
 pub const AttachedDeviceType = enum {
     none,
     mouse,
     keyboard,
     storage,
+    serial,
     hub,
     composite,
 };
@@ -24,6 +26,7 @@ pub const InterfaceDriverInstance = union(AttachedDeviceType) {
     mouse: mouse.UsbMouseDriver,
     keyboard: keyboard.UsbKeyboardDriver,
     storage: storage.UsbStorageDriver,
+    serial: serial.UsbSerialDriver,
     hub: void,
     composite: void,
 };
@@ -122,9 +125,14 @@ fn dciOf(endpoint_address: u8) u8 {
     return (endpoint_address & 0x0F) * 2 + @as(u8, if ((endpoint_address & 0x80) != 0) 1 else 0);
 }
 
+pub const MaxSerial = 4;
+
 pub const UsbCoreManager = struct {
     slots: [xhci.MaxSlots + 1]DeviceSlotTracker = [_]DeviceSlotTracker{.{}} ** (xhci.MaxSlots + 1),
     port_slot: [256]u8 = [_]u8{0} ** 256,
+    /// Serial adapters' buffers (serial.UsbSerialDriver.buf)
+    serial_bufs: [MaxSerial]serial.Buffers = undefined,
+    serial_used: [MaxSerial]bool = @splat(false),
 
     /// Called for every key press/release (PC set-1 scancode,
     /// 0xE0xx for extended keys).
@@ -133,6 +141,8 @@ pub const UsbCoreManager = struct {
     /// The lock keys that are on (ZDOS
     /// Mod bits), for keyboards' lights
     pub var lock_state: ?*const fn () u16 = null;
+    /// A serial adapter received bytes, or one went away
+    pub var on_serial: ?*const fn () void = null;
     /// Devices coming and going are handled by processTopology
     /// alone (the OS's hot-plug task), not by processPending: that
     /// may run where it must not wait for long (key polling)
@@ -214,7 +224,15 @@ pub const UsbCoreManager = struct {
             if (self.slots[s].port != 0 and self.slots[s].parent_slot == slot) self.detachSlot(driver, s);
         }
         driver.disableSlot(slot) catch {};
+        const t = &self.slots[slot];
+        var had_serial = false;
+        for (t.interfaces[0..t.interface_count]) |*i| {
+            if (i.* != .serial or i.serial.buf == serial.UsbSerialDriver.none) continue;
+            self.serial_used[i.serial.buf] = false;
+            had_serial = true;
+        }
         self.slots[slot] = .{};
+        if (had_serial) if (on_serial) |f| f();
     }
 
     fn handlePortChange(self: *UsbCoreManager, driver: *xhci.XhciDriver, port: u8) void {
@@ -288,11 +306,18 @@ pub const UsbCoreManager = struct {
 
     fn classify(self: *UsbCoreManager, tracker: *DeviceSlotTracker, slot_id: u8, iface: InterfaceDescriptor) ?usize {
         _ = self;
-        if (tracker.interface_count >= MaxInterfacesPerSlot) return null;
-        const idx = tracker.interface_count;
         const c = iface.interface_class;
         const sub = iface.interface_subclass;
         const proto = iface.interface_protocol;
+        // CDC data: the bulk pair of the control interface before
+        if (c == 0x0A) {
+            for (tracker.interfaces[0..tracker.interface_count], 0..) |*i, k| {
+                if (i.* == .serial and i.serial.kind == .cdc and i.serial.out_dci == 0) return k;
+            }
+            return null;
+        }
+        if (tracker.interface_count >= MaxInterfacesPerSlot) return null;
+        const idx = tracker.interface_count;
 
         if (c == 3 and sub == 1 and proto == 2) {
             var m = mouse.UsbMouseDriver.init(slot_id);
@@ -307,6 +332,13 @@ pub const UsbCoreManager = struct {
         } else if (c == 0x08 and sub == 0x06 and proto == 0x50) { // mass storage, SCSI, bulk-only transport
             tracker.interfaces[idx] = .{ .storage = storage.UsbStorageDriver.init(slot_id) };
             tracker.device_type = .storage;
+        } else if (serial.kindOf(tracker.vendor_id, tracker.product_id, c, sub)) |kind| {
+            var d = serial.UsbSerialDriver.init(slot_id, kind);
+            // FTDI chips with several ports: A is 1
+            const multi = tracker.vendor_id == 0x0403 and (tracker.product_id == 0x6010 or tracker.product_id == 0x6011 or tracker.product_id == 0x6048);
+            if (kind == .cdc or multi) d.iface = iface.interface_number + @intFromBool(kind != .cdc);
+            tracker.interfaces[idx] = .{ .serial = d };
+            tracker.device_type = .serial;
         } else if (c == 0x09) {
             tracker.interfaces[idx] = .{ .hub = {} };
             tracker.device_type = .hub;
@@ -465,6 +497,16 @@ pub const UsbCoreManager = struct {
                                     }
                                 }
                             },
+                            .serial => |*sd| {
+                                if (is_bulk and tracker.endpoint_dci[idx] == 0 and n_setups + 2 <= setups.len and sd.endpoint(ep.endpoint_address, mps)) {
+                                    tracker.endpoint_addresses[idx] = ep.endpoint_address;
+                                    tracker.endpoint_types[idx] = 2;
+                                    tracker.endpoint_dci[idx] = sd.in_dci;
+                                    setups[n_setups] = .{ .dci = sd.in_dci, .ep_type = xhci.xhciEndpointType(2, true), .max_packet_size = sd.in_mps, .interval = 0 };
+                                    setups[n_setups + 1] = .{ .dci = sd.out_dci, .ep_type = xhci.xhciEndpointType(2, false), .max_packet_size = serialOutMps(&cfg, total, sd.out_dci), .interval = 0 };
+                                    n_setups += 2;
+                                }
+                            },
                             .hub => {
                                 // The status-change endpoint: which ports changed
                                 if (is_interrupt and is_in and tracker.endpoint_dci[idx] == 0 and n_setups < setups.len) {
@@ -538,6 +580,17 @@ pub const UsbCoreManager = struct {
                     // not abort enumeration.
                     s_drv.readDiskCapacity(driver) catch {};
                 },
+                .serial => |*sd| {
+                    if (tracker.endpoint_dci[i] == 0) continue;
+                    const b = for (&self.serial_used, 0..) |*u, k| {
+                        if (!u.*) {
+                            u.* = true;
+                            break k;
+                        }
+                    } else continue;
+                    sd.buf = @intCast(b);
+                    sd.setUp(driver, &self.serial_bufs[b]) catch {};
+                },
                 .hub => {
                     if (tracker.endpoint_dci[i] == 0) continue;
                     // A hub that can't be set up stays
@@ -566,6 +619,15 @@ pub const UsbCoreManager = struct {
         // Report protocol is the default after the
         // port reset, so a stall changes nothing
         self.executeControlTransfer(driver, slot_id, 0x21, 0x0B, @intFromBool(report_protocol), iface_no, null, 0) catch {};
+    }
+
+    /// wMaxPacketSize of the OUT endpoint with this DCI
+    fn serialOutMps(cfg: []const u8, total: usize, dci: u8) u16 {
+        var off: usize = 0;
+        while (off + 7 <= total) : (off += @max(cfg[off], 2)) {
+            if (cfg[off + 1] == 5 and cfg[off + 2] & 0x80 == 0 and dciOf(cfg[off + 2]) == dci) return rd16(cfg, off + 4) & 0x07FF;
+        }
+        return 64;
     }
 
     fn fetchStringDescriptor(self: *UsbCoreManager, driver: *xhci.XhciDriver, slot_id: u8, index: u8, dest_buf: []u8) bool {
@@ -619,6 +681,11 @@ pub const UsbCoreManager = struct {
                         m.on_zdos_mouse = on_mouse;
                         m.processInterruptPacket();
                         m.queueInterruptTransfer(driver) catch {};
+                    },
+                    .serial => |*sd| while (driver.takeInputEvent(slot, dci)) {
+                        if (sd.buf == serial.UsbSerialDriver.none) continue;
+                        sd.received(driver, &self.serial_bufs[sd.buf], driver.irq_left[slot][dci]);
+                        if (on_serial) |f| f();
                     },
                     else => {},
                 }
@@ -680,6 +747,15 @@ pub const UsbCoreManager = struct {
                         driver.irq_mask[slot_id] &= ~(@as(u32, 1) << @as(u5, @intCast(dci)));
                         m_drv.queueAll(driver) catch {};
                     }
+                },
+                .serial => |*sd| {
+                    if (sd.buf == serial.UsbSerialDriver.none) continue;
+                    if (!ok) {
+                        driver.irq_count[slot_id][dci] = 0;
+                        driver.irq_mask[slot_id] &= ~(@as(u32, 1) << @as(u5, @intCast(dci)));
+                    }
+                    sd.received(driver, &self.serial_bufs[sd.buf], if (ok) driver.irq_left[slot_id][dci] else null);
+                    if (ok) if (on_serial) |f| f();
                 },
                 .hub => {
                     if (!topology) {

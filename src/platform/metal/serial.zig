@@ -11,6 +11,7 @@ const mmio = @import("../../arch/mmio.zig");
 const irq = @import("irq.zig");
 const cpu_x86 = if (builtin.cpu.arch == .x86_64) @import("cpu_x86_64.zig") else struct {};
 const uart = @import("../../drivers/serial/uart16550.zig");
+const x86_port = if (builtin.cpu.arch == .x86_64) @import("../../arch/x86_port.zig") else struct {};
 
 // I/O ports exist on x86_64 only
 const has_ports = builtin.cpu.arch == .x86_64;
@@ -113,6 +114,9 @@ pub fn startInterrupts(wake: *const fn () void) bool {
 
 fn onIrq(_: ?*anyopaque) void {
     if (has_ports) _ = com.interrupt();
+    if (has_ports) if (line_hooks[1]) |h| {
+        _ = h();
+    };
 }
 
 pub fn service() void {
@@ -171,4 +175,49 @@ fn memIn(reg: usize) u8 {
 fn memOut(reg: usize, value: u8) void {
     const at = base + reg * stride;
     if (stride == 4) mmio.write32(at, value) else @as(*volatile u8, @ptrFromInt(at)).* = value;
+}
+
+// PROGRAMS' COM PORTS (kernel/comports.zig, x86_64): whether the
+// console keeps port n (0: COM1), and their interrupts (3: COM2 and
+// COM4, 4: COM1 and COM3). The console's own line 4 calls the
+// ports' hook too
+pub fn consoleUses(n: u8) bool {
+    return has_ports and n == 0 and kind == .io16550 and mode != .off;
+}
+
+// Whether COM n (0 = COM1) is a 16550 (x86's 0x3F8, 0x2F8,
+// 0x3E8, 0x2E8); its scratch register tells, nothing else is
+// touched
+pub fn uartAt(n: u8) bool {
+    if (comptime !has_ports) return false;
+    return n < 4 and (consoleUses(n) or scratchAnswers(n));
+}
+
+fn scratchAnswers(n: u8) bool {
+    const at = [4]u16{ 0x3F8, 0x2F8, 0x3E8, 0x2E8 };
+    const scratch = at[n] + 7;
+    const was = x86_port.inb(scratch);
+    defer x86_port.outb(scratch, was);
+    for ([_]u8{ 0x5A, 0xA5 }) |v| {
+        x86_port.outb(scratch, v);
+        if (x86_port.inb(scratch) != v) return false;
+    }
+    return true;
+}
+
+var line_hooks: [2]?*const fn () bool = .{ null, null };
+
+pub fn routeComIrq(line: u4, hook: *const fn () bool) bool {
+    if (!has_ports or (line != 3 and line != 4)) return false;
+    const k: usize = line - 3;
+    line_hooks[k] = hook;
+    // line 4 already the console's: its handler calls the hook
+    if (line == 4 and kind == .io16550 and com.irq) return true;
+    const vector = irq.allocVector(&comLine, @ptrFromInt(line)) orelse return false;
+    return cpu_x86.routeIsa(line, vector);
+}
+
+fn comLine(ctx: ?*anyopaque) void {
+    const line = @intFromPtr(ctx);
+    if (line_hooks[line - 3]) |h| _ = h();
 }

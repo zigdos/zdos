@@ -10,10 +10,14 @@ const std = @import("std");
 const platform = @import("../../platform.zig");
 
 pub fn Buffered(comptime Chip: type) type {
+    return BufferedSized(Chip, 4096, 256);
+}
+
+// With buffers of tx_size and rx_size bytes (a program's COM port:
+// more to receive than the console's keys)
+pub fn BufferedSized(comptime Chip: type, comptime tx_size: u32, comptime rx_size: u32) type {
     return struct {
         const Self = @This();
-        const tx_size = 4096;
-        const rx_size = 256;
         const batch = 4;
 
         // idle: "room to send" off; armed: on; pending: masked by
@@ -114,13 +118,59 @@ pub fn Buffered(comptime Chip: type) type {
                 if (!moved) {
                     const more = self.tx_head != self.tx_tail;
                     self.state = if (more) .armed else .idle;
-                    self.chip.setInterrupts(self.keys, more);
+                    // not after stop (a closed port): its line stays quiet
+                    if (self.irq) self.chip.setInterrupts(self.keys, more);
                     self.give(was);
                     break;
                 }
                 self.give(was);
             }
             if (got) if (self.input_wake) |w| w();
+        }
+
+        // Bytes received not read yet, and buffered not sent yet
+        pub fn waiting(self: *Self) struct { rx: u32, tx: u32 } {
+            const was = self.take();
+            defer self.give(was);
+            return .{ .rx = self.rx_head -% self.rx_tail, .tx = self.tx_head -% self.tx_tail };
+        }
+
+        // Whether one more byte fits without waiting
+        pub fn hasRoom(self: *Self) bool {
+            if (!self.irq) return true;
+            const was = self.take();
+            defer self.give(was);
+            return self.tx_head -% self.tx_tail < tx_size;
+        }
+
+        // The chip to itself (its line's settings: DLAB hides the
+        // data register meanwhile), the task and interrupt kept out
+        pub fn hold(self: *Self) usize {
+            return self.take();
+        }
+
+        pub fn letGo(self: *Self, was: usize) void {
+            self.give(was);
+        }
+
+        // No more interrupts, what is buffered dropped (a port closed;
+        // the task may be at service on another core)
+        pub fn stop(self: *Self) void {
+            const was = self.take();
+            defer self.give(was);
+            self.irq = false;
+            self.state = .idle;
+            self.tx_tail = self.tx_head;
+            self.rx_tail = self.rx_head;
+            self.chip.setInterrupts(false, false);
+        }
+
+        // What is buffered dropped: received, to send
+        pub fn purge(self: *Self, rx: bool, tx: bool) void {
+            const was = self.take();
+            defer self.give(was);
+            if (rx) self.rx_tail = self.rx_head;
+            if (tx) self.tx_tail = self.tx_head;
         }
 
         // Polled again (a panic, no task): what is buffered goes

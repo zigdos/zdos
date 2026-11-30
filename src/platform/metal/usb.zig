@@ -86,6 +86,7 @@ fn start(dev: pci.PciDeviceLocation) !void {
     // value would be built on the stack first
     for (&mgr.slots) |*s| s.* = .{};
     @memset(&mgr.port_slot, 0);
+    @memset(&mgr.serial_used, false);
 
     pci.enableMemorySpaceInSegment(dev.segment, dev.bus, dev.slot, dev.func);
     pci.enableBusMasterInSegment(dev.segment, dev.bus, dev.slot, dev.func); // xHCI is a DMA master
@@ -146,10 +147,19 @@ var released: platform.IoEvent = .{};
 pub fn leave() void {
     depth -= 1;
     if (depth > 0) return;
-    // A change the code's waits took from the event ring:
-    // the interrupt didn't see it
+    // what the code's waits took from the event ring, the
+    // interrupt didn't see: input (a serial adapter's bytes
+    // too), a change
+    for (controllers[0..controller_count]) |c| {
+        c.drv.drainEvents();
+        c.mgr.processInput(c.drv);
+    }
     const news = hotplug_wake != null and topologyPending();
     owner.store(free, .release);
+    // an event after that drain: the interrupt's work again
+    for (controllers[0..controller_count]) |*c| {
+        if (c.drv.event_ring.peek() != null) platform.io.deferWork(&c.work);
+    }
     if (news) hotplug_wake.?();
 }
 
@@ -214,6 +224,12 @@ fn signalReleased() void {
 fn waitHook(ctx: *anyopaque) u32 {
     const c: *Controller = @ptrCast(@alignCast(ctx));
     return platform.io.waitFor(&c.ev, &clock.delayUs);
+}
+
+// Controller i's driver and devices (usbserial.zig)
+pub fn controllerAt(i: usize) ?struct { drv: *xhci.XhciDriver, mgr: *usb.UsbCoreManager } {
+    if (i >= controller_count) return null;
+    return .{ .drv = controllers[i].drv, .mgr = controllers[i].mgr };
 }
 
 // Whether a mouse is plugged in (also as part of a composite device)

@@ -74,4 +74,51 @@ pub const Uart = struct {
     pub fn pending(u: Uart) bool {
         return port.inb(u.base + iir) & 0x01 == 0;
     }
+
+    // A PROGRAM'S PORT (kernel/comports.zig): speed and framing,
+    // the modem's lines
+
+    pub const Parity = enum(u8) { none, odd, even, mark, space };
+
+    // The speed (divisor of 115200, 50 at least) and framing: 5 to
+    // 8 data bits, stop bits 1 or 2 (2 with 5 bits: 1.5)
+    pub fn setLine(u: Uart, baud: u32, data_bits: u8, parity: Parity, two_stops: bool) void {
+        const div: u16 = @intCast(std.math.clamp(115200 / @max(baud, 50), 1, 0xFFFF));
+        var l: u8 = @intCast(std.math.clamp(data_bits, 5, 8) - 5);
+        if (two_stops) l |= 0x04;
+        l |= switch (parity) {
+            .none => 0x00,
+            .odd => 0x08,
+            .even => 0x18,
+            .mark => 0x28,
+            .space => 0x38,
+        };
+        const was_ier = port.inb(u.base + ier);
+        port.outb(u.base + lcr, 0x80 | l);
+        port.outb(u.base + data, @truncate(div));
+        port.outb(u.base + ier, @truncate(div >> 8));
+        port.outb(u.base + lcr, l);
+        port.outb(u.base + ier, was_ier);
+    }
+
+    // DTR (bit 0), RTS (bit 1); OUT2 kept on (the line driven)
+    pub fn setLines(u: Uart, lines: u8) void {
+        port.outb(u.base + mcr, (lines & mcr_lines) | mcr_out2);
+    }
+
+    // The modem's status lines: CTS 0x10, DSR 0x20, RI 0x40, DCD 0x80
+    pub fn status(u: Uart) u8 {
+        return port.inb(u.base + 6) & 0xF0;
+    }
+
+    // A break on the line (TX held low), or not
+    pub fn setBreak(u: Uart, on: bool) void {
+        const l = port.inb(u.base + lcr);
+        port.outb(u.base + lcr, if (on) l | 0x40 else l & ~@as(u8, 0x40));
+    }
+
+    // The FIFOs emptied
+    pub fn clearFifos(u: Uart, rx: bool, tx: bool) void {
+        port.outb(u.base + iir, 0xC1 | @as(u8, @intFromBool(rx)) << 1 | @as(u8, @intFromBool(tx)) << 2);
+    }
 };

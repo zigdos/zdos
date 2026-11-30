@@ -13,6 +13,7 @@ The hardware ZDOS drives itself, on the metal editions (x86-64, ARM64) and the B
 [USB keyboard](#usb-keyboard)  
 [USB mouse](#usb-mouse)  
 [USB mass storage](#usb-mass-storage)  
+[USB serial](#usb-serial)  
 
 **PS/2**  
 [PS/2 keyboard](#ps2-keyboard)  
@@ -70,6 +71,10 @@ HID mice with up to 5 buttons and a wheel, read through their report descriptor,
 ### USB mass storage
 
 USB sticks, card readers and disks speaking Bulk-Only Transport (SCSI commands), built into the kernel. A disk pulled out keeps its entry, for when it comes back.
+
+### USB serial
+
+USB serial adapters as COM ports, built into the kernel: FTDI chips (FT232 and their kin), CDC-ACM devices (Arduinos, modems, most microcontroller boards) and WCH's CH340 and CH341. Each takes the lowest COM number no 16550 has (usually COM3), shown on the screen as it is plugged in (`USB: COM3 (FT232R USB UART)`). Bytes come in by the controller's interrupt.
 
 ## PS/2
 
