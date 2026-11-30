@@ -355,7 +355,12 @@ size_t c16rtomb(char *out, char16_t c, mbstate_t *st) {
 
 /* WIDE STRINGS */
 
-size_t wcslen(const wchar_t *s) {
+/* Weak: C++ programs with 16-bit wchar_t (-fshort-wchar) link their
+   own (zdos_wchar16.c, in that libc++), called by the compiler's
+   __builtin_wcslen ... */
+#define ZDOS_W32_WEAK __attribute__((weak))
+
+ZDOS_W32_WEAK size_t wcslen(const wchar_t *s) {
     size_t n = 0;
     while (s[n] != 0) {
         n++;
@@ -540,22 +545,22 @@ wchar_t *wcsdup(const wchar_t *s) {
     return d;
 }
 
-wchar_t *wmemcpy(wchar_t *dest, const wchar_t *src, size_t n) {
+ZDOS_W32_WEAK wchar_t *wmemcpy(wchar_t *dest, const wchar_t *src, size_t n) {
     return memcpy(dest, src, n * sizeof(wchar_t));
 }
 
-wchar_t *wmemmove(wchar_t *dest, const wchar_t *src, size_t n) {
+ZDOS_W32_WEAK wchar_t *wmemmove(wchar_t *dest, const wchar_t *src, size_t n) {
     return memmove(dest, src, n * sizeof(wchar_t));
 }
 
-wchar_t *wmemset(wchar_t *dest, wchar_t c, size_t n) {
+ZDOS_W32_WEAK wchar_t *wmemset(wchar_t *dest, wchar_t c, size_t n) {
     for (size_t i = 0; i < n; i++) {
         dest[i] = c;
     }
     return dest;
 }
 
-int wmemcmp(const wchar_t *a, const wchar_t *b, size_t n) {
+ZDOS_W32_WEAK int wmemcmp(const wchar_t *a, const wchar_t *b, size_t n) {
     for (size_t i = 0; i < n; i++) {
         if (a[i] != b[i]) {
             return a[i] < b[i] ? -1 : 1;
@@ -564,7 +569,7 @@ int wmemcmp(const wchar_t *a, const wchar_t *b, size_t n) {
     return 0;
 }
 
-wchar_t *wmemchr(const wchar_t *s, wchar_t c, size_t n) {
+ZDOS_W32_WEAK wchar_t *wmemchr(const wchar_t *s, wchar_t c, size_t n) {
     for (size_t i = 0; i < n; i++) {
         if (s[i] == c) {
             return (wchar_t *)&s[i];

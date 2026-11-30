@@ -1,4 +1,5 @@
 #pragma once
+#pragma GCC system_header
 #ifndef _ZDOS_TIME_H_
 #define _ZDOS_TIME_H_
 
@@ -61,6 +62,7 @@ char *asctime_r(const struct tm *tm, char *buf);
 char *ctime(const time_t *t); /* asctime(localtime(t)) */
 char *ctime_r(const time_t *t, char *buf);
 time_t timegm(struct tm *tm); /* mktime for UTC */
+time_t timelocal(struct tm *tm); /* mktime */
 void tzset(void); /* reads TZ; localtime, mktime and strftime do it */
 extern char *tzname[2]; /* standard and summer time names */
 extern long timezone;   /* standard time, seconds west of UTC */
@@ -78,6 +80,8 @@ typedef int clockid_t;
 #define CLOCK_BOOTTIME 7
 int clock_gettime(clockid_t id, struct timespec *ts);
 int clock_getres(clockid_t id, struct timespec *res);
+/* CLOCK_REALTIME to the second (EPERM if ZDOS refuses) */
+int clock_settime(clockid_t id, const struct timespec *ts);
 #define TIMER_ABSTIME 1
 /* CLOCK_MONOTONIC with TIMER_ABSTIME: until that time exactly (no drift,
    as cyclictest uses it). Returns the error (EINTR, EINVAL), not -1. */

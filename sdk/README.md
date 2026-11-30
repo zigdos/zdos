@@ -21,10 +21,12 @@ Everything needed to write ZDOS programs in C, C++ and Rust: the header for the 
 - `src/zdos.h`: the program API (`zdos->files->open` ...), mirroring ZDOS's `src/kernel/abi.zig`.
 - `src/zdos_crt0.c`: program startup (`zdos_entry`, constructors, `main`, `exit`).
 - `src/zdos_*.c`: the C library; `src/libm/`, `src/libml/`: its math (`README.md` in each). Optional parts (`zdos_posix.c` ...) connect through hook variables their constructor sets, not weak symbols: a program that doesn't link them would keep a relocation the loader refuses.
+- `win/`: Win32's headers (`windows.h`, `commctrl.h`, `gdiplus.h` (MinGW-w64's, public domain) ..., their mixed-case names too) and `win/src/` (`zdos_winmain.c`: `WinMain` / `wWinMain`'s start; `zdos_wsprintf.c`: `wsprintf`, `wnsprintf` and Microsoft's `_snwprintf` ... in the C library). `zdos-cc --win32` builds a Win32 program: these headers, `-D_WIN32 -DWIN32`, 16-bit `wchar_t`, and links the start and the stubs of `KERNEL.ZDL`, `USER.ZDL`, `GDI.ZDL` ... (`-lws2` for sockets) ([GUI](../docs/GUI.md#user-and-gdi)). `--win32-libs` links the stubs alone, for a program with its own `main`. `-D_WIN32` alone gives the headers; their C++ parts (`__uuidof`, `IID_PPV_ARGS`, COM smart pointers) stay usable when included inside `extern "C"`. `zdos_winmain.c` also sets `__argc`, `__argv` and `__wargv`. `ZDOS_PROGRAM_FLAGS(...)` (`zdos.h`) sets a program's kind and DPI awareness; `zdos-cc --fullscreen` makes a program full screen without it, `--gui` a GUI one.
+- `src/zdos_zwin.h`: ZWIN's protocol for C programs drawing their own windows (SDL's driver).
 - `src/zdos_media.h`: display, input and sound for ported libraries and games ([below](#display-input-and-sound-zdos_mediah)).
 - `compat/`: the C library's headers.
 - `linkers/`: `app-*.ld` for programs (`*-compac.ld` without page padding), `lib-*.ld` for libraries (`.ZDL`), `sys-*.ld` for drivers (`.SYS`).
-- `bin/`: `zdos-cc`, `zdos-c++`, `zdos-ar`, `zdos-ranlib`, `zdos-stubs`, `zdos-cargo`.
+- `bin/`: `zdos-cc`, `zdos-c++`, `zdos-ar`, `zdos-ranlib`, `zdos-stubs`, `zdos-cargo`, `zdos-rc` (a Win32 program's `.rc` resources as an object to link in; `-c CODEPAGE` for its text, rc's and windres' options too).
 - `rust/`: the `zdos` crate, a template project and examples.
 - `examples/`: `hello.c`, `example_sdk.c` (a tour of the C library), `hello_api.c` (the bare API), `cxxtest.cpp`.
 
@@ -132,7 +134,7 @@ The examples in `rust/examples/` build the same way; their `target/` goes to `~/
 - `--small` (`zdos-cargo --small build --release`) builds `std` itself on nightly Rust without backtraces, and panics abort the program (a Hello: about 170 KB instead of 400 KB). Needs `rustup toolchain install nightly --component rust-src` and `rustup target add --toolchain nightly x86_64-unknown-linux-musl`. `catch_unwind` catches nothing then.
 - Threads get ZDOS's thread stack size (256 KiB, `threads->default_stack_size`) unless `RUST_MIN_STACK` or `thread::Builder::stack_size` asks for another; deeply recursive code may need more.
 - Crates' C sources go through `zdos-cc` (`ZDOS_CC`, `ZDOS_CXX` override it). tokio, Axum and hyper work.
-- Not there: backtraces with names, and what needs Linux itself (`inotify`, `/proc`, `memfd`, process groups).
+- Not there: backtraces with names, and what needs Linux itself (`/proc`, process groups).
 - The `zdos` crate (`rust/zdos`) has what `std` lacks: console colors and keys, graphics, input events and sound.
 
 ## Display, input and sound (zdos_media.h)
@@ -141,15 +143,17 @@ A small layer over the groups `gfx`, `console` and `sound` for libraries and gam
 
 ## The C library
 
-It is a hosted C library with POSIX's usual headers. Where it differs from Linux:
+It is a hosted C library with POSIX's usual headers and the common BSD and glibc extras (`strlcpy`, `<sys/queue.h>`, `<error.h>`, `drand48` ...). Where it differs from Linux:
 
 - **Processes** are ZDOS tasks in one address space: `fork` works as `vfork` (for fork, `dup2`, then `exec` or `_exit`); `posix_spawn` starts programs. `exec` without `vfork` runs the program in place of this one.
 - **Paths:** `/` and `\` both work; a drive is `D:` in front, or `/D:/DOCS/X.TXT` for one tree. `getcwd` gives `C:\DOCS`. FAT has no links: `lstat` is `stat`, `symlink` fails.
-- **Not there:** IPv6 and `AF_UNIX` sockets, shared libraries (`dlopen` of a file fails), locales other than "C", a tz database (`TZ` in POSIX form works).
+- **Not there:** IPv6 and `AF_UNIX` sockets, shared libraries (`dlopen` of a file fails), locales other than "C", a tz database (`TZ` in POSIX form works), pseudo-terminals (`openpty`, `posix_openpt`), `ptrace`.
 - **Time:** ZDOS's clock is local time; without `TZ` it counts as UTC. FAT keeps times in 2 seconds, and no access time.
 - **Files:** `mmap` of a file reads it into memory (`MAP_SHARED` writes back at `msync` and `munmap`). `fchmod` and `flock` are accepted and do nothing.
+- **Names:** up to 255 bytes on Minix and ext2 drives, 255 characters on FAT; a longer one fails with `ENAMETOOLONG`. Minix keeps the first 60 bytes of a name, as Minix 3 does: the full name still finds the file, two names alike in their first 60 bytes are one file (`statvfs` gives 60, `pathconf(_PC_NO_TRUNC)` 0). `pathconf(_PC_NAME_MAX)` is in bytes (FAT: 768, the UTF-8 of 255 characters).
+- **Watches and timers:** `inotify` reports a change once the changes settle (a library thread looks at the watched folders again); a rename is a delete and a create, a file written to `IN_MODIFY` then `IN_CLOSE_WRITE`. `timerfd` counts its expirations on an `eventfd` counter.
 - **Users:** `getpwnam` and the like read `USERS.CFG` ([Users](../docs/USERS.md)).
-- **Signals:** Ctrl+C ends a program unless `SIGINT` is handled or ignored; CPU faults become signals on metal and BIOS.
+- **Signals:** Ctrl+C ends a program unless `SIGINT` is handled or ignored; CPU faults become signals on metal and BIOS. A signal sent to the program reaches its main thread, so `sigwait` waits there.
 - **Math:** errors give IEEE results without setting `errno`.
-- **Threads:** pthread mutexes don't inherit priority unless `PTHREAD_PRIO_INHERIT`; a library (`.ZDL`) can't have `thread_local` data.
+- **Threads:** each is a ZDOS task: `getpid` is the same in all, `gettid` the thread's own. pthread mutexes don't inherit priority unless `PTHREAD_PRIO_INHERIT`; a library (`.ZDL`) can't have `thread_local` data.
 - **Screen and keys** aren't standard C: use the API, e.g. `zdos->console->set_color(ZDOS_YELLOW, ZDOS_BLACK)`.

@@ -1,4 +1,5 @@
 #pragma once
+#pragma GCC system_header
 #ifndef _ZDOS_ERRNO_H_
 #define _ZDOS_ERRNO_H_
 
@@ -53,13 +54,17 @@ extern int *__errno_location(void);
 #define ENOTEMPTY    39
 #define ELOOP        40
 #define EWOULDBLOCK  EAGAIN
+#define EBADMSG      74
 #define EOVERFLOW    75
 #define EILSEQ       84
 #define ENOTSOCK     88
 #define EMSGSIZE     90
 #define ENOPROTOOPT  92
+#define EPROTONOSUPPORT 93
+#define ESOCKTNOSUPPORT 94
 #define EOPNOTSUPP   95
 #define ENOTSUP      EOPNOTSUPP
+#define EPFNOSUPPORT 96
 #define EAFNOSUPPORT 97
 #define EADDRINUSE   98
 #define EADDRNOTAVAIL 99

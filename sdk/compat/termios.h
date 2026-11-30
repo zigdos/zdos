@@ -1,4 +1,5 @@
 #pragma once
+#pragma GCC system_header
 #ifndef _ZDOS_TERMIOS_H_
 #define _ZDOS_TERMIOS_H_
 
@@ -8,7 +9,9 @@ extern "C" {
 
 /* One terminal: keyboard and screen. Without ICANON keys arrive as a VT
    terminal sends them (arrows ESC [ A ..., Enter CR, Backspace DEL). Only
-   ICANON, ECHO, ISIG, ICRNL, VMIN and VTIME have an effect. */
+   ICANON, ECHO, ISIG, ICRNL, VMIN and VTIME have an effect.
+   A COM port (/dev/ttyS0 ...: COM1 ...) is always raw: its speed,
+   CSIZE, PARENB, PARODD, CSTOPB, VMIN and VTIME count. */
 typedef unsigned int tcflag_t;
 typedef unsigned char cc_t;
 typedef unsigned int speed_t;
@@ -35,6 +38,7 @@ struct termios {
 #define VSTART 8
 #define VSTOP 9
 #define VSUSP 10
+#define VEOL 11
 
 /* c_iflag */
 #define IGNBRK 0000001
@@ -47,6 +51,7 @@ struct termios {
 #define IGNCR 0000200
 #define ICRNL 0000400
 #define IXON 0002000
+#define IXANY 0004000
 #define IXOFF 0010000
 
 /* c_oflag */
@@ -55,11 +60,17 @@ struct termios {
 
 /* c_cflag */
 #define CSIZE 0000060
+#define CS5 0000000
+#define CS6 0000020
+#define CS7 0000040
 #define CS8 0000060
 #define CSTOPB 0000100
 #define CREAD 0000200
 #define PARENB 0000400
+#define PARODD 0001000
+#define HUPCL 0002000
 #define CLOCAL 0004000
+#define CBAUD 0010017
 
 /* c_lflag */
 #define ISIG 0000001
@@ -78,12 +89,32 @@ struct termios {
 #define TCIFLUSH 0
 #define TCOFLUSH 1
 #define TCIOFLUSH 2
+#define TCOOFF 0 /* tcflow's */
+#define TCOON 1
+#define TCIOFF 2
+#define TCION 3
 
 #define B0 0
+#define B50 0000001
+#define B75 0000002
+#define B110 0000003
+#define B134 0000004
+#define B150 0000005
+#define B200 0000006
+#define B300 0000007
+#define B600 0000010
+#define B1200 0000011
+#define B1800 0000012
+#define B2400 0000013
+#define B4800 0000014
 #define B9600 0000015
 #define B19200 0000016
 #define B38400 0000017
+#define B57600 0010001
 #define B115200 0010002
+#define B230400 0010003
+#define B460800 0010004
+#define B921600 0010007
 
 int tcgetattr(int fd, struct termios *t);
 int tcsetattr(int fd, int actions, const struct termios *t);
@@ -95,6 +126,7 @@ int cfsetospeed(struct termios *t, speed_t speed);
 int tcflush(int fd, int queue);
 int tcdrain(int fd);
 int tcsendbreak(int fd, int duration);
+int tcflow(int fd, int action); /* accepted: no flow to stop */
 
 #ifdef __cplusplus
 }

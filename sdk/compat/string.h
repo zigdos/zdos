@@ -1,4 +1,5 @@
 #pragma once
+#pragma GCC system_header
 #ifndef _ZDOS_STRING_H_
 #define _ZDOS_STRING_H_
 
@@ -42,6 +43,19 @@ int strerror_r(int errnum, char *buf, size_t size); /* POSIX form: 0 or ERANGE *
 char *strsignal(int sig);
 void *memmem(const void *haystack, size_t haystack_len, const void *needle, size_t needle_len);
 char *strcasestr(const char *haystack, const char *needle); /* letters in either case */
+
+/* BSD's and glibc's */
+size_t strlcpy(char *dest, const char *src, size_t size);
+size_t strlcat(char *dest, const char *src, size_t size);
+char *strsep(char **stringp, const char *delim);
+char *stpcpy(char *dest, const char *src);
+char *stpncpy(char *dest, const char *src, size_t n);
+void *mempcpy(void *dest, const void *src, size_t n);
+void *memrchr(const void *s, int c, size_t n);
+char *strchrnul(const char *s, int c);
+void *rawmemchr(const void *s, int c);
+int strverscmp(const char *s1, const char *s2);
+void explicit_bzero(void *s, size_t n);
 
 #ifndef _LOCALE_T_DEFINED
 #define _LOCALE_T_DEFINED

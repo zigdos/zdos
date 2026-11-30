@@ -54,7 +54,12 @@ static void from_net(const zdos_net_address *n, struct sockaddr *a, socklen_t *l
     *len = sizeof(sin);
 }
 
-int socket(int domain, int type, int protocol) {
+/* Weak: a Win32 program linking WS2.ZDL's stubs gets Windows' (same names) */
+#ifndef ZDOS_WS2_NAME
+#define ZDOS_WS2_NAME __attribute__((weak))
+#endif
+
+ZDOS_WS2_NAME int socket(int domain, int type, int protocol) {
     (void)protocol;
     if (domain != AF_INET) {
         return fail(EAFNOSUPPORT);
@@ -82,7 +87,7 @@ int socketpair(int domain, int type, int protocol, int fds[2]) {
     return fail(EAFNOSUPPORT); /* AF_UNIX: none */
 }
 
-int bind(int fd, const struct sockaddr *addr, socklen_t len) {
+ZDOS_WS2_NAME int bind(int fd, const struct sockaddr *addr, socklen_t len) {
     int32_t h = zdos_fd_socket(fd);
     zdos_net_address a;
     if (h < 0 || to_net(addr, len, &a) < 0) {
@@ -91,7 +96,7 @@ int bind(int fd, const struct sockaddr *addr, socklen_t len) {
     return zdos->net->bind(h, &a) ? 0 : fail_last();
 }
 
-int listen(int fd, int backlog) {
+ZDOS_WS2_NAME int listen(int fd, int backlog) {
     int32_t h = zdos_fd_socket(fd);
     if (h < 0) {
         return -1;
@@ -120,11 +125,11 @@ int accept4(int fd, struct sockaddr *addr, socklen_t *len, int flags) {
     return n;
 }
 
-int accept(int fd, struct sockaddr *addr, socklen_t *len) {
+ZDOS_WS2_NAME int accept(int fd, struct sockaddr *addr, socklen_t *len) {
     return accept4(fd, addr, len, 0);
 }
 
-int connect(int fd, const struct sockaddr *addr, socklen_t len) {
+ZDOS_WS2_NAME int connect(int fd, const struct sockaddr *addr, socklen_t len) {
     int32_t h = zdos_fd_socket(fd);
     zdos_net_address a;
     if (h < 0 || to_net(addr, len, &a) < 0) {
@@ -141,7 +146,7 @@ static uint32_t flags_of(int flags) {
     return f;
 }
 
-ssize_t send(int fd, const void *buf, size_t len, int flags) {
+ZDOS_WS2_NAME ssize_t send(int fd, const void *buf, size_t len, int flags) {
     int32_t h = zdos_fd_socket(fd);
     if (h < 0) {
         return -1;
@@ -150,7 +155,7 @@ ssize_t send(int fd, const void *buf, size_t len, int flags) {
     return n < 0 ? fail_last() : (ssize_t)n;
 }
 
-ssize_t recv(int fd, void *buf, size_t len, int flags) {
+ZDOS_WS2_NAME ssize_t recv(int fd, void *buf, size_t len, int flags) {
     int32_t h = zdos_fd_socket(fd);
     if (h < 0) {
         return -1;
@@ -159,7 +164,7 @@ ssize_t recv(int fd, void *buf, size_t len, int flags) {
     return n < 0 ? fail_last() : (ssize_t)n;
 }
 
-ssize_t sendto(int fd, const void *buf, size_t len, int flags, const struct sockaddr *to, socklen_t tolen) {
+ZDOS_WS2_NAME ssize_t sendto(int fd, const void *buf, size_t len, int flags, const struct sockaddr *to, socklen_t tolen) {
     if (to == NULL) {
         return send(fd, buf, len, flags);
     }
@@ -172,7 +177,7 @@ ssize_t sendto(int fd, const void *buf, size_t len, int flags, const struct sock
     return n < 0 ? fail_last() : (ssize_t)n;
 }
 
-ssize_t recvfrom(int fd, void *buf, size_t len, int flags, struct sockaddr *from, socklen_t *fromlen) {
+ZDOS_WS2_NAME ssize_t recvfrom(int fd, void *buf, size_t len, int flags, struct sockaddr *from, socklen_t *fromlen) {
     int32_t h = zdos_fd_socket(fd);
     if (h < 0) {
         return -1;
@@ -228,7 +233,7 @@ ssize_t recvmsg(int fd, struct msghdr *m, int flags) {
     return n;
 }
 
-int shutdown(int fd, int how) {
+ZDOS_WS2_NAME int shutdown(int fd, int how) {
     int32_t h = zdos_fd_socket(fd);
     if (h < 0) {
         return -1;
@@ -252,11 +257,11 @@ static int address(int fd, bool peer, struct sockaddr *addr, socklen_t *len) {
     return 0;
 }
 
-int getsockname(int fd, struct sockaddr *addr, socklen_t *len) {
+ZDOS_WS2_NAME int getsockname(int fd, struct sockaddr *addr, socklen_t *len) {
     return address(fd, false, addr, len);
 }
 
-int getpeername(int fd, struct sockaddr *addr, socklen_t *len) {
+ZDOS_WS2_NAME int getpeername(int fd, struct sockaddr *addr, socklen_t *len) {
     return address(fd, true, addr, len);
 }
 
@@ -281,7 +286,7 @@ static uint32_t option_of(int level, int name, bool *ms) {
     return 0;
 }
 
-int setsockopt(int fd, int level, int name, const void *value, socklen_t len) {
+ZDOS_WS2_NAME int setsockopt(int fd, int level, int name, const void *value, socklen_t len) {
     int32_t h = zdos_fd_socket(fd);
     if (h < 0) {
         return -1;
@@ -310,7 +315,7 @@ int setsockopt(int fd, int level, int name, const void *value, socklen_t len) {
     return zdos->net->set_option(h, opt, v) ? 0 : fail_last();
 }
 
-int getsockopt(int fd, int level, int name, void *value, socklen_t *len) {
+ZDOS_WS2_NAME int getsockopt(int fd, int level, int name, void *value, socklen_t *len) {
     int32_t h = zdos_fd_socket(fd);
     if (h < 0) {
         return -1;
@@ -462,4 +467,39 @@ char *if_indextoname(unsigned index, char *name) {
     }
     errno = ENXIO;
     return NULL;
+}
+
+/* One block: the list, then the names */
+ZDOS_WEAK struct if_nameindex *if_nameindex(void) {
+    zdos_net_info info;
+    unsigned n = 1;
+    for (uint32_t i = 0; zdos != NULL && zdos->net->interface != NULL && zdos->net->interface(i, &info); i++) {
+        n += (info.flags & ZDOS_NET_STARTED) != 0;
+    }
+    struct if_nameindex *list = malloc((n + 1) * (sizeof(*list) + IF_NAMESIZE));
+    if (list == NULL) {
+        errno = ENOBUFS;
+        return NULL;
+    }
+    char *names = (char *)(list + n + 1);
+    unsigned k = 0;
+    list[k].if_index = 1;
+    list[k].if_name = names;
+    memcpy(names, "lo", 3);
+    k++;
+    for (uint32_t i = 0; k < n && zdos->net->interface(i, &info); i++) {
+        if (info.flags & ZDOS_NET_STARTED) {
+            list[k].if_index = (unsigned)info.number + 2;
+            list[k].if_name = names + k * IF_NAMESIZE;
+            ifa_name(list[k].if_name, info.number);
+            k++;
+        }
+    }
+    list[k].if_index = 0;
+    list[k].if_name = NULL;
+    return list;
+}
+
+ZDOS_WEAK void if_freenameindex(struct if_nameindex *list) {
+    free(list);
 }

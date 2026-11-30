@@ -27,11 +27,14 @@
 #include <signal.h>
 #include <spawn.h>
 #include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/ioctl.h>
+#include <sys/resource.h>
 #include <sys/select.h>
+#include <sys/sysinfo.h>
 #include <sys/time.h>
 #include <sys/wait.h>
 #include <termios.h>
@@ -71,13 +74,26 @@ static char *join_args(char *const argv[], size_t *len_out) {
         if (quote) {
             s[n++] = '"';
         }
+        /* backslashes before a quote doubled, the quote escaped; those
+           before the closing quote doubled too (Windows' rule): */
+        size_t slashes = 0;
         for (; *a; a++) {
-            if (*a == '"') {
+            if (*a == '\\') {
+                slashes++;
+            } else if (*a == '"') {
+                for (; slashes > 0; slashes--) {
+                    s[n++] = '\\';
+                }
                 s[n++] = '\\';
+            } else {
+                slashes = 0;
             }
             s[n++] = *a;
         }
         if (quote) {
+            for (; slashes > 0; slashes--) {
+                s[n++] = '\\';
+            }
             s[n++] = '"';
         }
     }
@@ -271,6 +287,7 @@ int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t *fa, int fd, con
 int posix_spawnattr_init(posix_spawnattr_t *a) {
     memset(a, 0, sizeof(*a));
     a->priority = -1;
+    a->policy = -1;
     return 0;
 }
 
@@ -323,6 +340,19 @@ int posix_spawnattr_setpgroup(posix_spawnattr_t *a, pid_t group) {
     (void)a;
     (void)group;
     return 0; /* no process groups: accepted */
+}
+
+int posix_spawnattr_setschedpolicy(posix_spawnattr_t *a, int policy) {
+    if (policy != SCHED_OTHER && policy != SCHED_FIFO && policy != SCHED_RR) {
+        return EINVAL;
+    }
+    a->policy = policy;
+    return 0;
+}
+
+int posix_spawnattr_getschedpolicy(const posix_spawnattr_t *a, int *policy) {
+    *policy = a->policy < 0 ? SCHED_RR : a->policy;
+    return 0;
 }
 
 static int spawn_common(pid_t *pid, const char *path, const posix_spawn_file_actions_t *fa,
@@ -379,6 +409,10 @@ static int spawn_common(pid_t *pid, const char *path, const posix_spawn_file_act
     }
     if (attr != NULL && attr->priority >= 0) {
         zdos->tasks->set_priority((uint32_t)p, (uint32_t)attr->priority);
+    }
+    // SCHED_OTHER is ZDOS's round robin:
+    if (attr != NULL && attr->policy >= 0) {
+        zdos->tasks->set_policy((uint32_t)p, attr->policy == SCHED_FIFO ? SCHED_FIFO : SCHED_RR);
     }
     if (pid != NULL) {
         *pid = p;
@@ -669,6 +703,38 @@ pid_t wait(int *status) {
     return waitpid(-1, status, 0);
 }
 
+ZDOS_WEAK pid_t wait4(pid_t pid, int *status, int options, struct rusage *usage) {
+    pid_t got = waitpid(pid, status, options);
+    if (got >= 0 && usage != NULL) {
+        memset(usage, 0, sizeof(*usage));
+    }
+    return got;
+}
+
+ZDOS_WEAK pid_t wait3(int *status, int options, struct rusage *usage) {
+    return wait4(-1, status, options, usage);
+}
+
+ZDOS_WEAK int waitid(idtype_t type, id_t id, siginfo_t *info, int options) {
+    if ((type != P_ALL && type != P_PID && type != P_PGID) || !(options & WEXITED) || (options & WNOWAIT) ||
+        info == NULL) {
+        return fail(EINVAL);
+    }
+    int status;
+    pid_t got = waitpid(type == P_PID ? (pid_t)id : -1, &status, options & WNOHANG);
+    if (got < 0) {
+        return -1;
+    }
+    memset(info, 0, sizeof(*info));
+    if (got > 0) {
+        info->si_signo = SIGCHLD;
+        info->si_pid = got;
+        info->si_code = WIFSIGNALED(status) ? CLD_KILLED : CLD_EXITED;
+        info->si_status = WIFSIGNALED(status) ? WTERMSIG(status) : WEXITSTATUS(status);
+    }
+    return 0;
+}
+
 /* SIGNALS */
 
 int kill(pid_t pid, int sig) {
@@ -909,6 +975,122 @@ int timer_getoverrun(timer_t id) {
     return 0;
 }
 
+/* SIGWAIT
+   While a thread waits, its signals count as caught (ZDOS calls
+   signal_dispatch for them, not the default action) and are let
+   through; the hook takes the first for the waiting thread. */
+
+static _Thread_local uint64_t wait_set;
+static _Thread_local int wait_got;
+static uint32_t wait_count[64]; /* threads waiting for each signal */
+
+static bool sigwait_take(int sig) {
+    if (sig <= 0 || sig >= 64 || !((wait_set >> sig) & 1) || wait_got != 0) {
+        return false;
+    }
+    wait_got = sig;
+    return true;
+}
+
+static void waiting(uint64_t set, bool start) {
+    zdos_init_lock_take();
+    uint64_t all = 0;
+    for (int s = 1; s < 64; s++) {
+        if ((set >> s) & 1) {
+            wait_count[s] += start ? 1 : (uint32_t)-1;
+        }
+        if (wait_count[s] != 0) {
+            all |= (uint64_t)1 << s;
+        }
+    }
+    zdos_sigwait_hook = sigwait_take;
+    zdos_signals_waited = all;
+    zdos_signals_sync();
+    zdos_init_lock_give();
+}
+
+// A signal of set, or -1 with errno (EAGAIN: timeout passed)
+static int sig_take(const sigset_t *set, siginfo_t *info, const struct timespec *timeout) {
+    uint64_t want = set != NULL ? *set & ~((uint64_t)1 | (uint64_t)1 << SIGKILL | (uint64_t)1 << SIGSTOP) : 0;
+    if (want == 0 || (timeout != NULL && (timeout->tv_sec < 0 || timeout->tv_nsec < 0 ||
+                                          timeout->tv_nsec >= 1000000000L))) {
+        return fail(EINVAL);
+    }
+    /* in a library the handlers are the program's: */
+    if (zdos == NULL || zdos->signals->set_handler == NULL || zdos_runtime_host != NULL) {
+        return fail(ENOSYS);
+    }
+    wait_set = want;
+    wait_got = 0;
+    waiting(want, true);
+    uint64_t old = zdos->signals->mask(SIG_BLOCK, 0);
+    if (timeout == NULL || (zdos->signals->pending() & want) != 0) {
+        while (wait_got == 0) {
+            zdos->signals->wait(old & ~want);
+        }
+    } else {
+        /* unblocked meanwhile, sleeping in naps of 10 ms (one that
+           comes just before a nap is seen when it ends): */
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        uint64_t end = ts_ns(&now) + ts_ns(timeout);
+        zdos->signals->mask(SIG_UNBLOCK, want);
+        while (wait_got == 0) {
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            uint64_t at = ts_ns(&now);
+            if (at >= end) {
+                break;
+            }
+            struct timespec nap = {0, (long)(end - at < 10000000 ? end - at : 10000000)};
+            nanosleep(&nap, NULL);
+        }
+        zdos->signals->mask(SIG_SETMASK, old);
+    }
+    int sig = wait_got;
+    wait_set = 0;
+    wait_got = 0;
+    waiting(want, false);
+    if (sig == 0) {
+        return fail(EAGAIN);
+    }
+    if (info != NULL) {
+        memset(info, 0, sizeof(*info));
+        info->si_signo = sig;
+        info->si_code = SI_USER;
+    }
+    return sig;
+}
+
+ZDOS_WEAK int sigwait(const sigset_t *set, int *sig) {
+    int got = sig_take(set, NULL, NULL);
+    if (got < 0) {
+        return errno;
+    }
+    *sig = got;
+    return 0;
+}
+
+ZDOS_WEAK int sigwaitinfo(const sigset_t *set, siginfo_t *info) {
+    return sig_take(set, info, NULL);
+}
+
+ZDOS_WEAK int sigtimedwait(const sigset_t *set, siginfo_t *info, const struct timespec *timeout) {
+    return sig_take(set, info, timeout);
+}
+
+ZDOS_WEAK int sigqueue(pid_t pid, int sig, const union sigval value) {
+    (void)value;
+    return kill(pid, sig);
+}
+
+ZDOS_WEAK void psignal(int sig, const char *s) {
+    if (s != NULL && s[0] != '\0') {
+        fprintf(stderr, "%s: %s\n", s, strsignal(sig));
+    } else {
+        fprintf(stderr, "%s\n", strsignal(sig));
+    }
+}
+
 int sigemptyset(sigset_t *set) {
     *set = 0;
     return 0;
@@ -959,8 +1141,51 @@ long sysconf(int name) {
             zdos->programs->system_info(&info);
             return (long)((name == _SC_PHYS_PAGES ? info.total_memory : info.free_memory) / 4096);
         }
+        case _SC_GETGR_R_SIZE_MAX:
+        case _SC_GETPW_R_SIZE_MAX: return -1; /* no fixed size: errno unchanged */
+        case _SC_TTY_NAME_MAX: return 16; /* ttyname's "/dev/tty" */
         default: return fail(EINVAL);
     }
+}
+
+/* sys/sysinfo.h */
+
+ZDOS_WEAK int get_nprocs(void) {
+    return (int)sysconf(_SC_NPROCESSORS_ONLN);
+}
+
+ZDOS_WEAK int get_nprocs_conf(void) {
+    return (int)sysconf(_SC_NPROCESSORS_CONF);
+}
+
+ZDOS_WEAK long get_phys_pages(void) {
+    return sysconf(_SC_PHYS_PAGES);
+}
+
+ZDOS_WEAK long get_avphys_pages(void) {
+    return sysconf(_SC_AVPHYS_PAGES);
+}
+
+ZDOS_WEAK int sysinfo(struct sysinfo *info) {
+    if (info == NULL) {
+        return fail(EFAULT);
+    }
+    memset(info, 0, sizeof(*info));
+    if (zdos == NULL) {
+        return fail(ENOSYS);
+    }
+    zdos_system_info s;
+    zdos->programs->system_info(&s);
+    /* in units big enough for a 32-bit unsigned long: */
+    unsigned int unit = 1;
+    while (s.total_memory / unit > (uint64_t)(unsigned long)-1) {
+        unit *= 2;
+    }
+    info->uptime = zdos->time->millis != NULL ? (long)(zdos->time->millis() / 1000) : 0;
+    info->totalram = (unsigned long)(s.total_memory / unit);
+    info->freeram = (unsigned long)(s.free_memory / unit);
+    info->mem_unit = unit;
+    return 0;
 }
 
 /* THREADS Each thread created here has a record (its errno first, so
@@ -1104,6 +1329,22 @@ int pthread_attr_setinheritsched(pthread_attr_t *a, int inherit) {
     if (inherit == PTHREAD_INHERIT_SCHED) {
         a->detached &= 1;
     }
+    return 0;
+}
+
+ZDOS_WEAK int pthread_attr_setstack(pthread_attr_t *a, void *addr, size_t size) {
+    (void)addr;
+    return pthread_attr_setstacksize(a, size);
+}
+
+ZDOS_WEAK int pthread_attr_setscope(pthread_attr_t *a, int scope) {
+    (void)a;
+    return scope == PTHREAD_SCOPE_SYSTEM ? 0 : scope == PTHREAD_SCOPE_PROCESS ? ENOTSUP : EINVAL;
+}
+
+ZDOS_WEAK int pthread_attr_getscope(const pthread_attr_t *a, int *scope) {
+    (void)a;
+    *scope = PTHREAD_SCOPE_SYSTEM;
     return 0;
 }
 
@@ -1269,6 +1510,29 @@ int pthread_cancel(pthread_t thread) {
     return ENOSYS; /* no cancellation: let the thread end itself */
 }
 
+int pthread_setcancelstate(int state, int *old) {
+    if (state != PTHREAD_CANCEL_ENABLE && state != PTHREAD_CANCEL_DISABLE) {
+        return EINVAL;
+    }
+    if (old != NULL) {
+        *old = PTHREAD_CANCEL_ENABLE;
+    }
+    return 0;
+}
+
+int pthread_setcanceltype(int type, int *old) {
+    if (type != PTHREAD_CANCEL_DEFERRED && type != PTHREAD_CANCEL_ASYNCHRONOUS) {
+        return EINVAL;
+    }
+    if (old != NULL) {
+        *old = PTHREAD_CANCEL_DEFERRED;
+    }
+    return 0;
+}
+
+void pthread_testcancel(void) {
+}
+
 int pthread_setschedparam(pthread_t thread, int policy, const struct sched_param *p) {
     return set_sched((uint32_t)thread, policy, p);
 }
@@ -1306,6 +1570,31 @@ int pthread_once(pthread_once_t *once, void (*init)(void)) {
         }
         zdos_futex_wait(w, 3, -1);
     }
+}
+
+ZDOS_WEAK int pthread_yield(void) {
+    return sched_yield();
+}
+
+/* No fork to call them around */
+#define ATFORK_MAX 32
+static struct {
+    void (*prepare)(void);
+    void (*parent)(void);
+    void (*child)(void);
+} atfork[ATFORK_MAX];
+static int atfork_count;
+
+ZDOS_WEAK int pthread_atfork(void (*prepare)(void), void (*parent)(void), void (*child)(void)) {
+    zdos_init_lock_take();
+    int i = atfork_count < ATFORK_MAX ? atfork_count++ : -1;
+    if (i >= 0) {
+        atfork[i].prepare = prepare;
+        atfork[i].parent = parent;
+        atfork[i].child = child;
+    }
+    zdos_init_lock_give();
+    return i >= 0 ? 0 : ENOMEM;
 }
 
 int pthread_key_create(pthread_key_t *key, void (*destructor)(void *)) {
@@ -1368,6 +1657,7 @@ const zdos_runtime zdos_runtime_offer = {
 
 #define MUTEX_TYPE 0xff
 #define MUTEX_PI 0x100
+#define MUTEX_ROBUST 0x200 /* the attribute's only */
 #define LEGACY_FREE UINT32_MAX
 
 static bool valid_time(const struct timespec *at) {
@@ -1404,7 +1694,7 @@ int pthread_mutexattr_setprotocol(pthread_mutexattr_t *a, int protocol) {
     if (protocol != PTHREAD_PRIO_NONE && protocol != PTHREAD_PRIO_INHERIT) {
         return EINVAL;
     }
-    a->type = (a->type & MUTEX_TYPE) | (protocol == PTHREAD_PRIO_INHERIT ? MUTEX_PI : 0);
+    a->type = (a->type & (MUTEX_TYPE | MUTEX_ROBUST)) | (protocol == PTHREAD_PRIO_INHERIT ? MUTEX_PI : 0);
     return 0;
 }
 
@@ -1419,9 +1709,28 @@ int pthread_mutexattr_setpshared(pthread_mutexattr_t *a, int shared) {
     return 0; /* one address space: always shared */
 }
 
+ZDOS_WEAK int pthread_mutexattr_setrobust(pthread_mutexattr_t *a, int robust) {
+    if (robust != PTHREAD_MUTEX_STALLED && robust != PTHREAD_MUTEX_ROBUST) {
+        return EINVAL;
+    }
+    a->type = (a->type & ~MUTEX_ROBUST) | (robust == PTHREAD_MUTEX_ROBUST ? MUTEX_ROBUST : 0);
+    return 0;
+}
+
+ZDOS_WEAK int pthread_mutexattr_getrobust(const pthread_mutexattr_t *a, int *robust) {
+    *robust = a->type & MUTEX_ROBUST ? PTHREAD_MUTEX_ROBUST : PTHREAD_MUTEX_STALLED;
+    return 0;
+}
+
+/* Never inconsistent: no owner's end is noticed */
+ZDOS_WEAK int pthread_mutex_consistent(pthread_mutex_t *m) {
+    (void)m;
+    return EINVAL;
+}
+
 int pthread_mutex_init(pthread_mutex_t *m, const pthread_mutexattr_t *a) {
     m->lock = 0;
-    m->type = a != NULL ? a->type : PTHREAD_MUTEX_DEFAULT;
+    m->type = a != NULL ? a->type & ~MUTEX_ROBUST : PTHREAD_MUTEX_DEFAULT;
     m->count = 0;
     m->owner = 0;
     return 0;
@@ -1613,7 +1922,8 @@ int pthread_cond_init(pthread_cond_t *c, const pthread_condattr_t *a) {
     return 0;
 }
 
-static int cond_wait(pthread_cond_t *c, pthread_mutex_t *m, const struct timespec *at) {
+// clock -1: the condition's own
+static int cond_wait(pthread_cond_t *c, pthread_mutex_t *m, const struct timespec *at, clockid_t on) {
     if (!valid_time(at)) {
         return EINVAL;
     }
@@ -1628,6 +1938,9 @@ static int cond_wait(pthread_cond_t *c, pthread_mutex_t *m, const struct timespe
     }
     clockid_t clock = __atomic_fetch_add(&c->waiters, 2, __ATOMIC_SEQ_CST) & COND_MONOTONIC ? CLOCK_MONOTONIC
                                                                                           : CLOCK_REALTIME;
+    if (on >= 0) {
+        clock = on;
+    }
     uint32_t seq = __atomic_load_n(&c->seq, __ATOMIC_SEQ_CST);
     if (me != 0) {
         m->count = 0;
@@ -1658,11 +1971,19 @@ static int cond_wait(pthread_cond_t *c, pthread_mutex_t *m, const struct timespe
 }
 
 int pthread_cond_wait(pthread_cond_t *c, pthread_mutex_t *m) {
-    return cond_wait(c, m, NULL);
+    return cond_wait(c, m, NULL, -1);
 }
 
 int pthread_cond_timedwait(pthread_cond_t *c, pthread_mutex_t *m, const struct timespec *abstime) {
-    return cond_wait(c, m, abstime);
+    return cond_wait(c, m, abstime, -1);
+}
+
+ZDOS_WEAK int pthread_cond_clockwait(pthread_cond_t *c, pthread_mutex_t *m, clockid_t clock,
+                                     const struct timespec *abstime) {
+    if (clock != CLOCK_REALTIME && clock != CLOCK_MONOTONIC) {
+        return EINVAL;
+    }
+    return cond_wait(c, m, abstime, clock);
 }
 
 static int cond_wake(pthread_cond_t *c, uint32_t count) {
@@ -1840,6 +2161,45 @@ int pthread_barrier_destroy(pthread_barrier_t *b) {
     return 0;
 }
 
+/* SPIN LOCKS */
+
+ZDOS_WEAK int pthread_spin_init(pthread_spinlock_t *l, int shared) {
+    (void)shared;
+    *l = 0;
+    return 0;
+}
+
+ZDOS_WEAK int pthread_spin_destroy(pthread_spinlock_t *l) {
+    (void)l;
+    return 0;
+}
+
+ZDOS_WEAK int pthread_spin_lock(pthread_spinlock_t *l) {
+    for (unsigned spins = 0; __atomic_exchange_n(l, 1, __ATOMIC_ACQUIRE) != 0;) {
+        while (__atomic_load_n(l, __ATOMIC_RELAXED) != 0) {
+            /* the holder may be waiting for this CPU: */
+            if (++spins % 1024 == 0) {
+                sched_yield();
+            }
+#if defined(__i386__) || defined(__x86_64__)
+            __builtin_ia32_pause();
+#elif defined(__aarch64__)
+            __asm__ volatile("yield");
+#endif
+        }
+    }
+    return 0;
+}
+
+ZDOS_WEAK int pthread_spin_trylock(pthread_spinlock_t *l) {
+    return __atomic_exchange_n(l, 1, __ATOMIC_ACQUIRE) == 0 ? 0 : EBUSY;
+}
+
+ZDOS_WEAK int pthread_spin_unlock(pthread_spinlock_t *l) {
+    __atomic_store_n(l, 0, __ATOMIC_RELEASE);
+    return 0;
+}
+
 /* SEMAPHORES: the value is the futex word, SEM_SLEEPERS set while
    someone sleeps on it; a post then clears it and wakes them all
    (sem_t stays 4 bytes) */
@@ -1918,6 +2278,111 @@ int sem_post(sem_t *s) {
 int sem_getvalue(sem_t *s, int *value) {
     *value = (int)(__atomic_load_n(&s->value, __ATOMIC_RELAXED) & ~SEM_SLEEPERS);
     return 0;
+}
+
+/* Named ones: the program's own list. Unlinked, a name is gone for
+   sem_open; its semaphore lasts until the last sem_close. */
+struct named_sem {
+    sem_t sem; /* first: sem_close's pointer is the record's */
+    struct named_sem *next;
+    unsigned opens;
+    bool unlinked;
+    char name[];
+};
+static struct named_sem *named_sems;
+
+static struct named_sem *named_find(const char *name) {
+    for (struct named_sem *n = named_sems; n != NULL; n = n->next) {
+        if (!n->unlinked && strcmp(n->name, name) == 0) {
+            return n;
+        }
+    }
+    return NULL;
+}
+
+static void named_drop(struct named_sem *n) {
+    for (struct named_sem **p = &named_sems; *p != NULL; p = &(*p)->next) {
+        if (*p == n) {
+            *p = n->next;
+            free(n);
+            return;
+        }
+    }
+}
+
+ZDOS_WEAK sem_t *sem_open(const char *name, int flags, ...) {
+    if (name == NULL || name[0] == '\0') {
+        errno = EINVAL;
+        return SEM_FAILED;
+    }
+    unsigned value = 0;
+    if (flags & O_CREAT) {
+        va_list ap;
+        va_start(ap, flags);
+        (void)va_arg(ap, int); /* the mode */
+        value = va_arg(ap, unsigned);
+        va_end(ap);
+        if (value > SEM_VALUE_MAX) {
+            errno = EINVAL;
+            return SEM_FAILED;
+        }
+    }
+    zdos_init_lock_take();
+    struct named_sem *n = named_find(name);
+    int e = 0;
+    if (n != NULL && (flags & O_CREAT) && (flags & O_EXCL)) {
+        e = EEXIST;
+    } else if (n == NULL && !(flags & O_CREAT)) {
+        e = ENOENT;
+    } else if (n == NULL) {
+        size_t len = strlen(name);
+        n = malloc(sizeof(*n) + len + 1);
+        if (n == NULL) {
+            e = ENOMEM;
+        } else {
+            sem_init(&n->sem, 1, value);
+            n->opens = 0;
+            n->unlinked = false;
+            memcpy(n->name, name, len + 1);
+            n->next = named_sems;
+            named_sems = n;
+        }
+    }
+    if (e == 0) {
+        n->opens++;
+    }
+    zdos_init_lock_give();
+    if (e != 0) {
+        errno = e;
+        return SEM_FAILED;
+    }
+    return &n->sem;
+}
+
+ZDOS_WEAK int sem_close(sem_t *s) {
+    zdos_init_lock_take();
+    struct named_sem *n = named_sems;
+    while (n != NULL && &n->sem != s) {
+        n = n->next;
+    }
+    if (n != NULL && --n->opens == 0 && n->unlinked) {
+        named_drop(n);
+    }
+    zdos_init_lock_give();
+    return n != NULL ? 0 : fail(EINVAL);
+}
+
+ZDOS_WEAK int sem_unlink(const char *name) {
+    zdos_init_lock_take();
+    struct named_sem *n = name != NULL ? named_find(name) : NULL;
+    if (n != NULL) {
+        n->unlinked = true;
+        if (n->opens == 0) {
+            named_drop(n);
+        }
+    }
+    zdos_init_lock_give();
+    return n != NULL ? 0 : fail(ENOENT);
 }
 
 /* SCHEDULING: FIXED PRIORITIES 0-31 (HIGHER FIRST), FIFO OR ROUND ROBIN */
@@ -2016,6 +2481,8 @@ int sched_getattr(pid_t pid, struct sched_attr *attr, unsigned int size, unsigne
 
 int32_t zdos_fd_poll_handle(int fd); /* zdos_fs.c */
 
+static bool tty_pending(void); /* TERMINALS */
+
 int poll(struct pollfd *fds, nfds_t n, int timeout) {
     if (zdos == NULL) {
         return fail(ENOSYS);
@@ -2037,6 +2504,10 @@ int poll(struct pollfd *fds, nfds_t n, int timeout) {
         int32_t h = zdos_fd_poll_handle(fds[i].fd);
         if (h == -100) {
             fds[i].revents = POLLNVAL;
+            ready++;
+        } else if (h == ZDOS_POLL_STDIN && (fds[i].events & POLLIN) && tty_pending()) {
+            // a key's bytes not read yet (the rest of ESC [ A):
+            fds[i].revents = POLLIN;
             ready++;
         } else if (h == -3) {
             fds[i].revents = fds[i].events & (POLLIN | POLLOUT);
@@ -2075,7 +2546,12 @@ int poll(struct pollfd *fds, nfds_t n, int timeout) {
     return ready;
 }
 
-int select(int nfds, fd_set *rd, fd_set *wr, fd_set *ex, struct timeval *tv) {
+/* Weak: a Win32 program linking WS2.ZDL's stubs gets Windows' (same names) */
+#ifndef ZDOS_WS2_NAME
+#define ZDOS_WS2_NAME __attribute__((weak))
+#endif
+
+ZDOS_WS2_NAME int select(int nfds, fd_set *rd, fd_set *wr, fd_set *ex, struct timeval *tv) {
     if (nfds < 0 || nfds > FD_SETSIZE) {
         return fail(EINVAL);
     }
@@ -2132,6 +2608,53 @@ int select(int nfds, fd_set *rd, fd_set *wr, fd_set *ex, struct timeval *tv) {
     return bits;
 }
 
+/* The mask is set around the wait, not with it in one step */
+ZDOS_WEAK int ppoll(struct pollfd *fds, nfds_t n, const struct timespec *timeout, const sigset_t *sigmask) {
+    int ms = -1;
+    if (timeout != NULL) {
+        if (timeout->tv_sec < 0 || timeout->tv_nsec < 0 || timeout->tv_nsec >= 1000000000L) {
+            return fail(EINVAL);
+        }
+        uint64_t m = (uint64_t)timeout->tv_sec * 1000 + ((uint64_t)timeout->tv_nsec + 999999) / 1000000;
+        ms = m > INT_MAX ? INT_MAX : (int)m;
+    }
+    sigset_t old;
+    if (sigmask != NULL) {
+        sigprocmask(SIG_SETMASK, sigmask, &old);
+    }
+    int r = poll(fds, n, ms);
+    int e = errno;
+    if (sigmask != NULL) {
+        sigprocmask(SIG_SETMASK, &old, NULL);
+    }
+    errno = e;
+    return r;
+}
+
+ZDOS_WEAK int pselect(int nfds, fd_set *rd, fd_set *wr, fd_set *ex, const struct timespec *timeout,
+                      const uint64_t *sigmask) {
+    struct timeval tv, *tvp = NULL;
+    if (timeout != NULL) {
+        if (timeout->tv_sec < 0 || timeout->tv_nsec < 0 || timeout->tv_nsec >= 1000000000L) {
+            return fail(EINVAL);
+        }
+        tv.tv_sec = timeout->tv_sec;
+        tv.tv_usec = (suseconds_t)((timeout->tv_nsec + 999) / 1000);
+        tvp = &tv;
+    }
+    sigset_t old;
+    if (sigmask != NULL) {
+        sigprocmask(SIG_SETMASK, sigmask, &old);
+    }
+    int r = select(nfds, rd, wr, ex, tvp);
+    int e = errno;
+    if (sigmask != NULL) {
+        sigprocmask(SIG_SETMASK, &old, NULL);
+    }
+    errno = e;
+    return r;
+}
+
 /* TERMINALS
    One terminal: the keyboard and the screen. ICANON on (the default):
    stdin reads lines with zdos_fs.c's line editor. Off: keys as bytes, as a
@@ -2151,11 +2674,97 @@ static struct termios tty = {
 static unsigned char key_bytes[8];
 static size_t key_len, key_pos;
 
+static bool tty_pending(void) {
+    return !(tty.c_lflag & ICANON) && key_pos < key_len;
+}
+
 static bool is_tty(int fd) {
     return isatty(fd) != 0;
 }
 
+/* COM PORTS (/dev/ttyS0 ...: COM1 ...; /dev/ttyUSB0 ...): raw lines, their settings ZDOS's
+   (files->serial); the termios fields that count map to them */
+int32_t zdos_fd_poll_handle(int fd); /* zdos_fs.c */
+
+static const struct { speed_t code; uint32_t baud; } com_speeds[] = {
+    {B50, 50}, {B75, 75}, {B110, 110}, {B134, 134}, {B150, 150}, {B200, 200}, {B300, 300}, {B600, 600},
+    {B1200, 1200}, {B1800, 1800}, {B2400, 2400}, {B4800, 4800}, {B9600, 9600}, {B19200, 19200},
+    {B38400, 38400}, {B57600, 57600}, {B115200, 115200}, {B230400, 230400}, {B460800, 460800},
+    {B921600, 921600},
+};
+
+/* The port's handle, its settings in c; -1 if fd isn't a port */
+static int32_t com_handle(int fd, zdos_serial_config *c) {
+    if (zdos == NULL || zdos->files->serial == NULL) {
+        return -1;
+    }
+    int32_t h = zdos_fd_poll_handle(fd);
+    if (h < 0) {
+        return -1;
+    }
+    c->size = sizeof *c;
+    return zdos->files->serial(h, ZDOS_SERIAL_GET, c) ? h : -1;
+}
+
+static void com_to_termios(const zdos_serial_config *c, struct termios *t) {
+    memset(t, 0, sizeof *t);
+    t->c_cflag = CREAD | CLOCAL;
+    for (size_t k = 0; k < sizeof com_speeds / sizeof com_speeds[0]; k++) {
+        if (com_speeds[k].baud == c->baud) {
+            t->c_cflag |= com_speeds[k].code;
+        }
+    }
+    static const tcflag_t sizes[] = {CS5, CS6, CS7, CS8};
+    t->c_cflag |= sizes[(c->data_bits >= 5 && c->data_bits <= 8 ? c->data_bits : 8) - 5];
+    if (c->parity != 0) {
+        t->c_cflag |= PARENB | (c->parity == 1 ? PARODD : 0);
+    }
+    if (c->stop_bits >= 2) {
+        t->c_cflag |= CSTOPB;
+    }
+    /* VMIN 1, VTIME 0 (the default): a read waits for a byte, then
+       returns what is there; VTIME: tenths of a second */
+    t->c_cc[VMIN] = c->read_any ? 1 : 0;
+    t->c_cc[VTIME] = (cc_t)(c->read_total_ms > 0 ? c->read_total_ms / 100 : c->read_interval_ms > 0 ? c->read_interval_ms / 100 : 0);
+    if (!c->read_any && c->read_total_ms < 0 && c->read_interval_ms < 0) {
+        t->c_cc[VMIN] = 255;
+    }
+}
+
+static int com_from_termios(int32_t h, zdos_serial_config *c, const struct termios *t) {
+    speed_t code = t->c_cflag & CBAUD;
+    for (size_t k = 0; k < sizeof com_speeds / sizeof com_speeds[0]; k++) {
+        if (com_speeds[k].code == code) {
+            c->baud = com_speeds[k].baud;
+        }
+    }
+    c->data_bits = (uint8_t)(5 + ((t->c_cflag & CSIZE) >> 4));
+    c->parity = (t->c_cflag & PARENB) ? ((t->c_cflag & PARODD) ? 1 : 2) : 0;
+    c->stop_bits = (t->c_cflag & CSTOPB) ? 2 : 1;
+    cc_t vmin = t->c_cc[VMIN], vtime = t->c_cc[VTIME];
+    /* POSIX's four cases */
+    if (vmin == 0 && vtime == 0) {
+        c->read_total_ms = 0, c->read_interval_ms = -1, c->read_any = 0;
+    } else if (vmin == 0) {
+        c->read_total_ms = vtime * 100, c->read_interval_ms = -1, c->read_any = 1;
+    } else if (vtime == 0) {
+        c->read_total_ms = -1, c->read_interval_ms = -1, c->read_any = 1;
+    } else {
+        c->read_total_ms = -1, c->read_interval_ms = vtime * 100, c->read_any = 0;
+    }
+    if (code == B0) {
+        c->lines &= ~3u; /* hang up: DTR and RTS off */
+    }
+    c->size = sizeof *c;
+    return zdos->files->serial(h, ZDOS_SERIAL_SET, c) ? 0 : fail(EINVAL);
+}
+
 int tcgetattr(int fd, struct termios *t) {
+    zdos_serial_config c;
+    if (com_handle(fd, &c) >= 0) {
+        com_to_termios(&c, t);
+        return 0;
+    }
     if (!is_tty(fd)) {
         return fail(ENOTTY);
     }
@@ -2165,6 +2774,11 @@ int tcgetattr(int fd, struct termios *t) {
 
 int tcsetattr(int fd, int actions, const struct termios *t) {
     (void)actions;
+    zdos_serial_config c;
+    int32_t h = com_handle(fd, &c);
+    if (h >= 0) {
+        return com_from_termios(h, &c, t);
+    }
     if (!is_tty(fd)) {
         return fail(ENOTTY);
     }
@@ -2190,30 +2804,41 @@ void cfmakeraw(struct termios *t) {
     t->c_cc[VTIME] = 0;
 }
 
+/* The speed in c_cflag (CBAUD), one for both directions; the
+   keyboard's terminal: B38400 */
 speed_t cfgetispeed(const struct termios *t) {
-    (void)t;
-    return B38400;
+    speed_t s = t->c_cflag & CBAUD;
+    return s != 0 ? s : B38400;
 }
 
 speed_t cfgetospeed(const struct termios *t) {
-    (void)t;
-    return B38400;
+    return cfgetispeed(t);
 }
 
 int cfsetispeed(struct termios *t, speed_t s) {
-    (void)t;
-    (void)s;
+    if (s & ~(speed_t)CBAUD) {
+        return fail(EINVAL);
+    }
+    t->c_cflag = (t->c_cflag & ~(tcflag_t)CBAUD) | s;
     return 0;
 }
 
 int cfsetospeed(struct termios *t, speed_t s) {
-    (void)t;
-    (void)s;
-    return 0;
+    return cfsetispeed(t, s);
 }
 
 int tcflush(int fd, int queue) {
-    (void)queue;
+    zdos_serial_config c;
+    int32_t h = com_handle(fd, &c);
+    if (h >= 0) {
+        if (queue == TCIFLUSH || queue == TCIOFLUSH) {
+            zdos->files->serial(h, ZDOS_SERIAL_PURGE_RX, NULL);
+        }
+        if (queue == TCOFLUSH || queue == TCIOFLUSH) {
+            zdos->files->serial(h, ZDOS_SERIAL_PURGE_TX, NULL);
+        }
+        return 0;
+    }
     if (!is_tty(fd)) {
         return fail(ENOTTY);
     }
@@ -2225,13 +2850,37 @@ int tcflush(int fd, int queue) {
     return 0;
 }
 
+/* A port: until what was written has gone into the chip */
 int tcdrain(int fd) {
+    zdos_serial_config c;
+    if (com_handle(fd, &c) >= 0) {
+        while (c.tx_waiting > 0 && com_handle(fd, &c) >= 0) {
+            zdos->time->sleep(1);
+        }
+        return 0;
+    }
     return is_tty(fd) ? 0 : fail(ENOTTY);
 }
 
+/* A port: a break of a quarter second (duration 0, as Linux) */
 int tcsendbreak(int fd, int duration) {
-    (void)duration;
+    zdos_serial_config c;
+    int32_t h = com_handle(fd, &c);
+    if (h >= 0) {
+        zdos->files->serial(h, ZDOS_SERIAL_BREAK_ON, NULL);
+        zdos->time->sleep(duration > 0 ? (uint32_t)duration * 250 : 250);
+        zdos->files->serial(h, ZDOS_SERIAL_BREAK_OFF, NULL);
+        return 0;
+    }
     return is_tty(fd) ? 0 : fail(ENOTTY);
+}
+
+int tcflow(int fd, int action) {
+    if (action < TCOOFF || action > TCION) {
+        return fail(EINVAL);
+    }
+    zdos_serial_config c;
+    return com_handle(fd, &c) >= 0 || is_tty(fd) ? 0 : fail(ENOTTY);
 }
 
 int ioctl(int fd, unsigned long request, ...) {
@@ -2251,12 +2900,40 @@ int ioctl(int fd, unsigned long request, ...) {
         w->ws_ypixel = 0;
         return 0;
     }
+    zdos_serial_config c;
+    int32_t h = com_handle(fd, &c);
+    if (h >= 0 && request == FIONREAD) {
+        *(int *)arg = (int)c.rx_waiting;
+        return 0;
+    }
+    if (h >= 0 && (request == TIOCMGET || request == TIOCMSET || request == TIOCMBIS || request == TIOCMBIC)) {
+        /* ZDOS's lines: DTR 1, RTS 2, CTS 0x10, DSR 0x20, RI 0x40, DCD 0x80 */
+        if (request == TIOCMGET) {
+            int m = 0;
+            m |= (c.lines & 1) ? TIOCM_DTR : 0;
+            m |= (c.lines & 2) ? TIOCM_RTS : 0;
+            m |= (c.lines & 0x10) ? TIOCM_CTS : 0;
+            m |= (c.lines & 0x20) ? TIOCM_DSR : 0;
+            m |= (c.lines & 0x40) ? TIOCM_RI : 0;
+            m |= (c.lines & 0x80) ? TIOCM_CD : 0;
+            *(int *)arg = m;
+            return 0;
+        }
+        int m = *(int *)arg;
+        uint32_t want = (m & TIOCM_DTR ? 1u : 0u) | (m & TIOCM_RTS ? 2u : 0u);
+        uint32_t now = c.lines & 3;
+        c.lines = request == TIOCMSET ? want : request == TIOCMBIS ? (now | want) : (now & ~want);
+        c.size = sizeof c;
+        return zdos->files->serial(h, ZDOS_SERIAL_SET, &c) ? 0 : fail(EINVAL);
+    }
     if (request == FIONREAD) {
         *(int *)arg = (int)(key_len - key_pos);
         return 0;
     }
     return fail(EINVAL);
 }
+
+extern int zdos_tty_app_cursor; /* zdos_fs.c */
 
 // A key as a terminal sends it, into key_bytes
 static void key_to_bytes(zdos_key k) {
@@ -2268,10 +2945,19 @@ static void key_to_bytes(zdos_key k) {
         [ZDOS_SCAN_PAGE_DOWN] = "\x1b[6~", [ZDOS_SCAN_F1] = "\x1bOP", [ZDOS_SCAN_F1 + 1] = "\x1bOQ",
         [ZDOS_SCAN_F1 + 2] = "\x1bOR", [ZDOS_SCAN_F1 + 3] = "\x1bOS",
     };
+    /* after DECCKM (zdos_fs.c): arrows, Home and End as ESC O x */
+    static const char app[] = {
+        [ZDOS_SCAN_UP] = 'A', [ZDOS_SCAN_DOWN] = 'B', [ZDOS_SCAN_RIGHT] = 'C',
+        [ZDOS_SCAN_LEFT] = 'D', [ZDOS_SCAN_HOME] = 'H', [ZDOS_SCAN_END] = 'F',
+    };
     uint32_t c = k.char_;
     if (c == 0) {
         if (k.scan == ZDOS_SCAN_ESC) {
             key_bytes[key_len++] = 0x1b;
+        } else if (zdos_tty_app_cursor && k.scan < sizeof(app) && app[k.scan] != 0) {
+            key_bytes[key_len++] = 0x1b;
+            key_bytes[key_len++] = 'O';
+            key_bytes[key_len++] = (unsigned char)app[k.scan];
         } else if (k.scan < sizeof(seq) / sizeof(seq[0]) && seq[k.scan] != NULL) {
             for (const char *s = seq[k.scan]; *s; s++) {
                 key_bytes[key_len++] = (unsigned char)*s;

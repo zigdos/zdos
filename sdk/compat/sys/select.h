@@ -1,4 +1,5 @@
 #pragma once
+#pragma GCC system_header
 #ifndef _ZDOS_SYS_SELECT_H_
 #define _ZDOS_SYS_SELECT_H_
 
@@ -24,6 +25,11 @@ typedef struct {
    which may still be on its way (it includes this through sys/types.h) */
 struct timeval;
 int select(int nfds, fd_set *readfds, fd_set *writefds, fd_set *exceptfds, struct timeval *timeout);
+/* select with sigmask set meanwhile. sigmask is a sigset_t: signal.h
+   may not be read yet (it includes this through sys/types.h) */
+struct timespec;
+int pselect(int nfds, fd_set *readfds, fd_set *writefds, fd_set *exceptfds, const struct timespec *timeout,
+            const uint64_t *sigmask);
 
 #ifdef __cplusplus
 }

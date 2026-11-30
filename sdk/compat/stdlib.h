@@ -1,4 +1,5 @@
 #pragma once
+#pragma GCC system_header
 #ifndef _ZDOS_STDLIB_H_
 #define _ZDOS_STDLIB_H_
 
@@ -29,10 +30,12 @@ int posix_memalign(void **out, size_t alignment, size_t size);
 /* Multibyte text is UTF-8 (wide characters: wchar.h) */
 #define MB_CUR_MAX 4
 int mblen(const char *s, size_t n);
+#if __SIZEOF_WCHAR_T__ != 2
 int mbtowc(wchar_t *out, const char *s, size_t n);
 int wctomb(char *out, wchar_t c);
 size_t mbstowcs(wchar_t *out, const char *s, size_t n);
 size_t wcstombs(char *out, const wchar_t *s, size_t n);
+#endif /* 16-bit wchar_t: zdos_wchar16.h's (wchar.h, at the end) */
 void free(void *ptr);
 void *realloc(void *ptr, size_t size);
 void *calloc(size_t nmemb, size_t size);
@@ -81,6 +84,23 @@ void qsort_r(void *base, size_t count, size_t size, int (*compare)(const void *,
 void *bsearch(const void *key, const void *base, size_t count, size_t size, int (*compare)(const void *, const void *));
 int rand(void);
 void srand(unsigned int seed);
+/* rand's numbers and seed; initstate and setstate move them to a
+   state of the program's (8 bytes of it used) */
+long random(void);
+void srandom(unsigned int seed);
+char *initstate(unsigned int seed, char *state, size_t size);
+char *setstate(char *state);
+int rand_r(unsigned int *seed);
+/* The 48-bit generator: x = (a x + c) mod 2^48 */
+double drand48(void);
+double erand48(unsigned short xsubi[3]);
+long lrand48(void);
+long nrand48(unsigned short xsubi[3]);
+long mrand48(void);
+long jrand48(unsigned short xsubi[3]);
+void srand48(long seed);
+unsigned short *seed48(unsigned short seed16v[3]);
+void lcong48(unsigned short param[7]);
 /* Random numbers from getentropy (sys/random.h) */
 __UINT32_TYPE__ arc4random(void);
 void arc4random_buf(void *buf, size_t n);
@@ -107,12 +127,28 @@ int setenv(const char *name, const char *value, int overwrite);
 int unsetenv(const char *name);
 int putenv(char *string); /* "NAME=value"; "NAME" removes */
 
-/* The template's last six characters, XXXXXX, become letters and digits */
+/* The template's last six characters (mkstemps: before suffix_len more),
+   XXXXXX, become letters and digits. mkostemp's flags: O_APPEND, O_CLOEXEC */
 int mkstemp(char *template_name);
 char *mkdtemp(char *template_name);
+int mkostemp(char *template_name, int flags);
+int mkstemps(char *template_name, int suffix_len);
+int mkostemps(char *template_name, int suffix_len, int flags);
+
+void *reallocarray(void *ptr, size_t count, size_t size);
+/* OpenBSD's: a number in minval..maxval; else 0, with *errstr "invalid",
+   "too small" or "too large" */
+long long strtonum(const char *s, long long minval, long long maxval, const char **errstr);
+int getsubopt(char **optionp, char *const *tokens, char **valuep);
+
 
 #ifdef __cplusplus
 }
+#endif
+
+/* 16-bit wchar_t (-fshort-wchar): mbtowc ... from zdos_wchar16.h */
+#if __SIZEOF_WCHAR_T__ == 2
+#include <wchar.h>
 #endif
 
 #endif

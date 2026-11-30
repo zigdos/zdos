@@ -34,9 +34,16 @@ pub fn main() !void {
     var slot: usize = 1;
     var lines = std.mem.tokenizeAny(u8, list, "\r\n");
     while (lines.next()) |raw| {
-        const line = std.mem.trim(u8, raw, " \t");
-        if (line.len == 0 or line[0] == '#') continue;
+        var line = std.mem.trim(u8, raw, " \t");
+        if (line.len == 0 or line[0] == '#' or line[0] == '/' or line[0] == '*') continue;
+        // exports.def's X(name):
+        if (std.mem.startsWith(u8, line, "X(") and std.mem.endsWith(u8, line, ")")) line = line[2 .. line.len - 1];
         const off = slot * ptr;
+        // a slot without a stub (exports.def's P(name)):
+        if (std.mem.eql(u8, line, "-") or std.mem.startsWith(u8, line, "P(")) {
+            slot += 1;
+            continue;
+        }
         var names = std.mem.tokenizeAny(u8, line, " \t");
         while (names.next()) |fname| try stub(w, arch, name, fname, off);
         slot += 1;

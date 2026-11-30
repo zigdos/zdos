@@ -1,4 +1,5 @@
 #pragma once
+#pragma GCC system_header
 #ifndef _ZDOS_SETJMP_H_
 #define _ZDOS_SETJMP_H_
 
@@ -17,6 +18,9 @@ typedef struct {
    call, as it does for the real setjmp */
 int setjmp(jmp_buf env) __attribute__((returns_twice));
 void longjmp(jmp_buf env, int val) __attribute__((noreturn));
+/* The same: no signal mask is kept by setjmp either */
+int _setjmp(jmp_buf env) __attribute__((returns_twice));
+void _longjmp(jmp_buf env, int val) __attribute__((noreturn));
 
 /* sigsetjmp(env, 1) also keeps the signal mask, and
    siglongjmp restores it: the way out of a signal handler

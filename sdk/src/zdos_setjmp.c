@@ -145,3 +145,11 @@ __asm__(
 #else
 #error "zdos setjmp: this CPU has no implementation yet (see zdos_setjmp.c)"
 #endif
+
+/* BSD's _setjmp and _longjmp: the same entries (no signal mask kept) */
+__asm__(
+    ".globl _setjmp\n"
+    ".set _setjmp, setjmp\n"
+    ".globl _longjmp\n"
+    ".set _longjmp, longjmp\n"
+);

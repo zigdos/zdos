@@ -33,16 +33,20 @@ static bool zdos_file_readable[MAX_ZDOS_FILES];
 static bool zdos_file_writable[MAX_ZDOS_FILES];
 static char zdos_file_drive[MAX_ZDOS_FILES]; /* for fstatvfs */
 
-/* A descriptor whose bytes are in memory (fmemopen, open_memstream) instead
-   of a ZDOS file; its position is in zdos_file_positions. */
+/* A descriptor whose bytes are in memory (fmemopen, open_memstream,
+   memfd_create) or the program's functions (fopencookie) instead of a
+   ZDOS file; its position is in zdos_file_positions. */
 struct zdos_memfile {
     char *buf;
     size_t size;     /* fmemopen: the buffer's size; open_memstream: what is allocated */
     size_t len;      /* the bytes written or given */
     bool own_buf;    /* fmemopen with buf NULL: freed at close */
-    bool grows;      /* open_memstream: buf grows, and *out / *out_size follow it */
-    char **out;
+    bool grows;      /* open_memstream, memfd_create: buf grows */
+    char **out;      /* open_memstream: *out / *out_size follow buf */
     size_t *out_size;
+    bool cookie;     /* fopencookie: io's functions instead of buf */
+    void *c;
+    cookie_io_functions_t io;
 };
 static struct zdos_memfile *zdos_file_mem[MAX_ZDOS_FILES];
 /* dup of 0, 1 or 2 while that stream isn't redirected: 1 + the stream */
@@ -98,6 +102,7 @@ int zdos_errno_from_code(unsigned int code) {
         case ZDOS_ERROR_MESSAGE_TOO_LONG: return EMSGSIZE;
         case ZDOS_ERROR_HOST_NOT_FOUND: return EHOSTUNREACH;
         case ZDOS_ERROR_NOT_A_SOCKET: return ENOTSOCK;
+        case ZDOS_ERROR_NAME_TOO_LONG: return ENAMETOOLONG;
         default: return EIO; /* ZDOS_ERROR_DEVICE_ERROR and unknown codes */
     }
 }
@@ -234,8 +239,26 @@ static size_t history_at;
 static char tail_line[128];
 static size_t tail_len;
 
+/* DECCKM: ESC [ ? 1 h asks for cursor keys as ESC O A ..., ESC [ ? 1 l
+   back (raw mode's keys, zdos_posix.c); decckm_at: bytes of it seen */
+int zdos_tty_app_cursor;
+static unsigned char decckm_at;
+
+static void note_decckm(unsigned char c) {
+    static const char lead[] = "\x1b[?1";
+    if (decckm_at == 4 && (c == 'h' || c == 'l')) {
+        zdos_tty_app_cursor = c == 'h';
+        decckm_at = 0;
+    } else if (decckm_at < 4 && c == (unsigned char)lead[decckm_at]) {
+        decckm_at++;
+    } else {
+        decckm_at = c == 0x1b;
+    }
+}
+
 static void note_output(const char *s, size_t n) {
     for (size_t i = 0; i < n; i++) {
+        note_decckm((unsigned char)s[i]);
         if (s[i] == '\n' || s[i] == '\r') {
             tail_len = 0;
         } else if (tail_len < sizeof(tail_line)) {
@@ -488,7 +511,7 @@ static int free_fd(void) {
 
 // open_memstream: *out and *out_size show the text so far (with a 0 after it)
 static void mem_publish(struct zdos_memfile *m) {
-    if (m->grows) {
+    if (m->grows && m->out != NULL) {
         *m->out = m->buf;
         *m->out_size = m->len;
     }
@@ -496,6 +519,13 @@ static void mem_publish(struct zdos_memfile *m) {
 
 static ssize_t mem_read(int fd, void *buf, size_t count) {
     struct zdos_memfile *m = zdos_file_mem[fd];
+    if (m->cookie) {
+        ssize_t n = m->io.read != NULL ? m->io.read(m->c, buf, count) : 0;
+        if (n > 0) {
+            zdos_file_positions[fd] += (uint64_t)n;
+        }
+        return n < 0 ? -1 : n;
+    }
     uint64_t pos = zdos_file_positions[fd];
     size_t n = pos >= m->len ? 0 : m->len - (size_t)pos;
     if (n > count) {
@@ -508,6 +538,17 @@ static ssize_t mem_read(int fd, void *buf, size_t count) {
 
 static ssize_t mem_write(int fd, const void *buf, size_t count) {
     struct zdos_memfile *m = zdos_file_mem[fd];
+    if (m->cookie) {
+        /* no write function: the bytes go nowhere: */
+        ssize_t n = m->io.write != NULL ? m->io.write(m->c, buf, count) : (ssize_t)count;
+        if (n == 0 && count > 0) {
+            return fail(EIO);
+        }
+        if (n > 0) {
+            zdos_file_positions[fd] += (uint64_t)n;
+        }
+        return n < 0 ? -1 : n;
+    }
     size_t pos = zdos_file_append[fd] ? m->len : (size_t)zdos_file_positions[fd];
     size_t end = pos + count;
     if (m->grows && end + 1 > m->size) { /* room for the text and its 0 */
@@ -544,6 +585,18 @@ static ssize_t mem_write(int fd, const void *buf, size_t count) {
 
 static off_t mem_seek(int fd, off_t offset, int whence) {
     struct zdos_memfile *m = zdos_file_mem[fd];
+    if (m->cookie) {
+        if (m->io.seek == NULL) {
+            /* ftell's question answered from what went through: */
+            return whence == SEEK_CUR && offset == 0 ? (off_t)zdos_file_positions[fd] : fail(ESPIPE);
+        }
+        off_t at = offset;
+        if (m->io.seek(m->c, &at, whence) != 0) {
+            return -1;
+        }
+        zdos_file_positions[fd] = (uint64_t)at;
+        return at;
+    }
     int64_t base = whence == SEEK_SET ? 0 : whence == SEEK_CUR ? (int64_t)zdos_file_positions[fd] :
                    whence == SEEK_END ? (int64_t)m->len : -1;
     if (base < 0 || base + offset < 0 || (!m->grows && (uint64_t)(base + offset) > m->size)) {
@@ -553,10 +606,12 @@ static off_t mem_seek(int fd, off_t offset, int whence) {
     return (off_t)(base + offset);
 }
 
-static void mem_close(int fd) {
+// What the cookie's close returned (0 for the others)
+static int mem_close(int fd) {
     struct zdos_memfile *m = zdos_file_mem[fd];
     mem_publish(m);
-    if (m->own_buf) {
+    int result = m->cookie && m->io.close != NULL ? m->io.close(m->c) : 0;
+    if (m->own_buf || (m->grows && m->out == NULL)) {
         free(m->buf);
     }
     free(m);
@@ -566,6 +621,31 @@ static void mem_close(int fd) {
     zdos_file_append[fd] = false;
     zdos_file_readable[fd] = false;
     zdos_file_writable[fd] = false;
+    return result;
+}
+
+// memfd_create's sizes (the others: EINVAL)
+static int mem_truncate(int fd, off_t length) {
+    struct zdos_memfile *m = zdos_file_mem[fd];
+    if (m->cookie || !m->grows || m->out != NULL || (uint64_t)length >= SIZE_MAX) {
+        return fail(EINVAL);
+    }
+    size_t n = (size_t)length;
+    if (n + 1 > m->size) {
+        char *bigger = realloc(m->buf, n + 1);
+        if (bigger == NULL) {
+            return fail(ENOMEM);
+        }
+        memset(bigger + m->size, 0, n + 1 - m->size);
+        m->buf = bigger;
+        m->size = n + 1;
+    }
+    if (n > m->len) {
+        memset(m->buf + m->len, 0, n - m->len);
+    }
+    m->len = n;
+    m->buf[n] = '\0';
+    return 0;
 }
 
 // A descriptor over m, or -1 (m is freed then)
@@ -656,11 +736,23 @@ static int open_file(const char *pathname, int flags) {
     // update mode creates a missing file, which POSIX does only with O_CREAT
     zdos_dir_entry entry;
     zdos_open_mode mode;
-    if (zdos->files->stat(pathname, len, &entry)) {
+    /* a COM port (/dev/ttyS0 ... 8, COM1 ... 9, /dev/ttyUSB0 ..., /dev/ttyACM0 ...): opened as it is */
+    bool port = (len == 10 && memcmp(pathname, "/dev/ttyS", 9) == 0 && pathname[9] >= '0' && pathname[9] <= '8') ||
+                (len == 12 && (memcmp(pathname, "/dev/ttyUSB", 11) == 0 || memcmp(pathname, "/dev/ttyACM", 11) == 0) &&
+                 pathname[11] >= '0' && pathname[11] <= '9') ||
+                ((len == 4 || (len == 5 && pathname[4] == ':')) && (pathname[0] | 0x20) == 'c' &&
+                 (pathname[1] | 0x20) == 'o' && (pathname[2] | 0x20) == 'm' && pathname[3] >= '1' && pathname[3] <= '9');
+    if (port) {
+        mode = ZDOS_UPDATE;
+    } else if (zdos->files->stat(pathname, len, &entry)) {
         if ((flags & O_CREAT) && (flags & O_EXCL)) {
             return fail(EEXIST);
         }
         if (entry.is_dir) {
+            /* read only: a directory descriptor, as POSIX: */
+            if (!want_write && zdos_open_dir_hook != NULL) {
+                return zdos_open_dir_hook(pathname);
+            }
             return fail(EISDIR);
         }
         mode = !want_write ? ZDOS_READ : (flags & O_TRUNC) ? ZDOS_WRITE : ZDOS_UPDATE;
@@ -818,8 +910,11 @@ int ftruncate(int fd, off_t length) {
     if (is_std_fd(fd)) {
         return fail(EINVAL); /* not a file */
     }
-    if (!valid_fd(fd) || !zdos_file_writable[fd] || zdos_file_mem[fd] != NULL) {
+    if (!valid_fd(fd) || !zdos_file_writable[fd]) {
         return fail(EBADF);
+    }
+    if (zdos_file_mem[fd] != NULL) {
+        return mem_truncate(fd, length);
     }
     if (zdos->files->set_size == NULL) {
         return fail(ENOSYS); /* an older zdos */
@@ -899,8 +994,7 @@ int close(int fd) {
         return 0;
     }
     if (zdos_file_mem[fd] != NULL) {
-        mem_close(fd);
-        return 0;
+        return mem_close(fd);
     }
     zdos->files->close(zdos_file_handles[fd]);
     uint32_t code = last_code();
@@ -916,6 +1010,8 @@ int close(int fd) {
 }
 
 // The keyboard and screen are terminals; redirected streams and files are not
+int32_t zdos_fd_poll_handle(int fd); /* below */
+
 int isatty(int fd) {
     fd = resolve_fd(fd);
     if (is_std_fd(fd) && std_handle[fd] >= 0) {
@@ -933,6 +1029,14 @@ int isatty(int fd) {
     }
     if (zdos != NULL && (fd == STDOUT_FILENO || fd == STDERR_FILENO)) {
         return zdos->console->output_redirected == NULL || !zdos->console->output_redirected();
+    }
+    /* a COM port (/dev/ttyS0 ...): a terminal line */
+    if (zdos != NULL && zdos->files->serial != NULL && valid_fd(fd)) {
+        zdos_serial_config c = {.size = sizeof c};
+        int32_t h = zdos_fd_poll_handle(fd);
+        if (h >= 0 && zdos->files->serial(h, ZDOS_SERIAL_GET, &c)) {
+            return 1;
+        }
     }
     errno = valid_fd(fd) ? ENOTTY : EBADF;
     return 0;
@@ -998,6 +1102,11 @@ int fstat(int fd, struct stat *st) {
     memset(st, 0, sizeof(*st));
     st->st_nlink = 1;
     fd = resolve_fd(fd);
+    /* a directory descriptor: the directory's own */
+    const char *dir = zdos_dirfd_path_hook != NULL ? zdos_dirfd_path_hook(fd) : NULL;
+    if (dir != NULL) {
+        return stat(dir, st);
+    }
     if (is_std_fd(fd) && std_handle[fd] >= 0) {
         zdos_stat_ex x = {.size = sizeof(x)};
         if (!zdos->files->fstat_ex(std_handle[fd], &x)) {
@@ -1044,7 +1153,8 @@ static int drive_statvfs(dev_t letter, struct statvfs *sv) {
     sv->f_bfree = info.free / bs;
     sv->f_bavail = sv->f_bfree;
     sv->f_fsid = info.has_serial ? info.serial : (unsigned long)letter;
-    sv->f_namemax = NAME_MAX;
+    /* Minix 3 keeps 60 bytes of a name; the others' 255: */
+    sv->f_namemax = info.file_system == ZDOS_FS_MINIX3 ? 60 : NAME_MAX;
     return 0;
 }
 
@@ -1143,22 +1253,47 @@ int fchmod(int fd, mode_t mode) {
     return fstat(fd, &st);
 }
 
-long pathconf(const char *path, int name) {
-    (void)path;
+static mode_t umask_value = 022;
+
+mode_t umask(mode_t mask) {
+    mode_t old = umask_value;
+    umask_value = mask & 0777;
+    return old;
+}
+
+// _PC_NAME_MAX: the drive's (statvfs's), NAME_MAX if it can't tell;
+// a Minix drive (60 stored) takes 255 and keeps their first 60, as
+// Minix 3 (_PC_NO_TRUNC 0 there)
+static long conf(int name, int r, const struct statvfs *sv) {
+    bool minix = r == 0 && sv->f_namemax == 60;
     switch (name) {
+        case _PC_NO_TRUNC: return minix ? 0 : 1;
+        case _PC_CHOWN_RESTRICTED: return 1;
+        case _PC_VDISABLE: return 0;
         case _PC_LINK_MAX: return 1;
         case _PC_MAX_CANON:
         case _PC_MAX_INPUT: return 255;
-        case _PC_NAME_MAX: return NAME_MAX;
+        case _PC_NAME_MAX: return minix ? 255 : r == 0 ? (long)sv->f_namemax : NAME_MAX;
         case _PC_PATH_MAX: return PATH_MAX;
         case _PC_PIPE_BUF: return 4096;
         default: return fail(EINVAL);
     }
 }
 
+long pathconf(const char *path, int name) {
+    struct statvfs sv;
+    int e = errno;
+    int r = path != NULL ? statvfs(path, &sv) : -1;
+    errno = e;
+    return conf(name, r, &sv);
+}
+
 long fpathconf(int fd, int name) {
-    (void)fd;
-    return pathconf(NULL, name);
+    struct statvfs sv;
+    int e = errno;
+    int r = fstatvfs(fd, &sv);
+    errno = e;
+    return conf(name, r, &sv);
 }
 
 // (uid_t)-1 or (gid_t)-1 leaves one as it is; FAT has no owners (EOPNOTSUPP)
@@ -1187,10 +1322,14 @@ struct zdos_dir {
     int32_t handle;
     char *path; /* for rewinddir */
     struct dirent entry;
+    long pos;   /* the entries read: telldir's */
 };
 
 void (*zdos_close_hook)(int fd);
 void (*zdos_closedir_hook)(DIR *dir);
+int (*zdos_open_dir_hook)(const char *path);
+const char *(*zdos_dirfd_path_hook)(int fd);
+void (*zdos_dirfd_dup_hook)(int fd, int new_fd);
 
 const char *zdos_dir_path(DIR *dir) {
     return dir->path;
@@ -1217,6 +1356,7 @@ DIR *opendir(const char *path) {
     }
     d->handle = handle;
     d->path = copy;
+    d->pos = 0;
     return d;
 }
 
@@ -1237,6 +1377,7 @@ struct dirent *readdir(DIR *d) {
     d->entry.d_name[n] = '\0';
     d->entry.d_type = x.is_dir ? DT_DIR : DT_REG;
     d->entry.d_ino = (ino_t)x.ino;
+    d->pos++;
     return &d->entry;
 }
 
@@ -1245,6 +1386,22 @@ void rewinddir(DIR *d) {
         zdos->files->close(d->handle);
     }
     d->handle = zdos->files->open_dir(d->path, zdos_strlen(d->path));
+    d->pos = 0;
+}
+
+ZDOS_WEAK long telldir(DIR *d) {
+    return d->pos;
+}
+
+/* ZDOS lists from the start only: read again up to pos */
+ZDOS_WEAK void seekdir(DIR *d, long pos) {
+    if (pos < d->pos) {
+        rewinddir(d);
+    }
+    int e = errno;
+    while (d->pos < pos && readdir(d) != NULL) {
+    }
+    errno = e;
 }
 
 int closedir(DIR *d) {
@@ -1404,7 +1561,12 @@ char *realpath(const char *path, char *resolved) {
 }
 
 /* Process IDs are task numbers (the first task is 1) */
+/* The program's task (the start's, set before main): each thread is
+   a task of its own, getpid the same in all of them */
+uint32_t zdos_main_task;
+
 pid_t getpid(void) {
+    if (zdos_main_task != 0) return (pid_t)zdos_main_task;
     return zdos != NULL && zdos->tasks->id != NULL ? (pid_t)zdos->tasks->id() : 1;
 }
 
@@ -1493,6 +1655,9 @@ static int dup_at_least(int fd, int min_fd) {
         zdos_file_drive[n] = zdos_file_drive[src];
         zdos_file_socket[n] = zdos_file_socket[src];
         zdos_file_nonblock[n] = zdos_file_nonblock[src];
+        if (zdos_dirfd_dup_hook != NULL) {
+            zdos_dirfd_dup_hook(src, n);
+        }
     }
     return n;
 }
@@ -1552,6 +1717,70 @@ int dup2(int fd, int new_fd) {
     return n;
 }
 
+// fcntl's F_GETLK, F_SETLK, F_SETLKW (fcntl.h)
+static int record_lock(int fd, int cmd, struct flock *l) {
+    if (l == NULL || (l->l_type != F_RDLCK && l->l_type != F_WRLCK && l->l_type != F_UNLCK)) {
+        return fail(EINVAL);
+    }
+    int32_t h = zdos_fd_spawn_handle(fd);
+    if (h == -100) {
+        return fail(EBADF);
+    }
+    off_t base = 0;
+    if (l->l_whence == SEEK_CUR || l->l_whence == SEEK_END) {
+        base = lseek(fd, 0, l->l_whence);
+        if (base < 0) {
+            return -1;
+        }
+    } else if (l->l_whence != SEEK_SET) {
+        return fail(EINVAL);
+    }
+    // A negative length: the bytes before start:
+    int64_t start = (int64_t)base + l->l_start;
+    int64_t len = l->l_len;
+    if (len < 0) {
+        start += len;
+        len = -len;
+    }
+    if (start < 0) {
+        return fail(EINVAL);
+    }
+    if (h < 0) {
+        if (cmd == F_GETLK) {
+            l->l_type = F_UNLCK;
+        }
+        return 0; /* a standard stream: nothing to lock */
+    }
+    uint32_t flags = l->l_type == F_WRLCK ? ZDOS_LOCK_EXCLUSIVE : 0;
+    bool ok;
+    if (l->l_type == F_UNLCK) {
+        if (cmd == F_GETLK) {
+            return fail(EINVAL);
+        }
+        ok = zdos->files->unlock(h, (uint64_t)start, (uint64_t)len);
+    } else {
+        ok = zdos->files->lock(h, (uint64_t)start, (uint64_t)len, flags, cmd == F_SETLKW ? -1 : 0);
+    }
+    uint32_t e = ok ? ZDOS_ERROR_NONE : zdos->programs->last_error();
+    if (cmd == F_GETLK) {
+        if (ok) {
+            zdos->files->unlock(h, (uint64_t)start, (uint64_t)len);
+            l->l_type = F_UNLCK;
+        } else if (e == ZDOS_ERROR_WOULD_BLOCK) {
+            l->l_pid = -1;
+        } else if (e == ZDOS_ERROR_NOT_SUPPORTED) {
+            l->l_type = F_UNLCK;
+        } else {
+            return fail(zdos_errno_from_code(e));
+        }
+        return 0;
+    }
+    if (ok || e == ZDOS_ERROR_NOT_SUPPORTED || (l->l_type == F_UNLCK && e == ZDOS_ERROR_INVALID_ARGUMENT)) {
+        return 0; /* nothing held, or nothing to hold it with */
+    }
+    return fail(e == ZDOS_ERROR_WOULD_BLOCK ? EAGAIN : zdos_errno_from_code(e));
+}
+
 int fcntl(int fd, int cmd, ...) {
     va_list ap;
     va_start(ap, cmd);
@@ -1591,6 +1820,10 @@ int fcntl(int fd, int cmd, ...) {
                 }
             }
             return 0;
+        case F_GETLK:
+        case F_SETLK:
+        case F_SETLKW:
+            return record_lock(fd, cmd, (struct flock *)arg);
         default:
             return fail(EINVAL);
     }
@@ -2569,6 +2802,144 @@ FILE *open_memstream(char **ptr, size_t *size) {
     return f;
 }
 
+ZDOS_WEAK int memfd_create(const char *name, unsigned int flags) {
+    (void)name;
+    if (flags & ~(unsigned)(MFD_CLOEXEC | MFD_ALLOW_SEALING)) {
+        return fail(EINVAL);
+    }
+    struct zdos_memfile *m = calloc(1, sizeof(*m));
+    char *buf = calloc(1, 64);
+    if (m == NULL || buf == NULL) {
+        free(m);
+        free(buf);
+        return fail(ENOMEM);
+    }
+    m->buf = buf;
+    m->size = 64;
+    m->grows = true;
+    return mem_fd(m, true, true, false, 0);
+}
+
+/* STREAMS ON THE PROGRAM'S FUNCTIONS */
+
+ZDOS_WEAK FILE *fopencookie(void *cookie, const char *mode, cookie_io_functions_t io) {
+    int stream_flags;
+    if (mode == NULL || parse_mode(mode, &stream_flags) < 0) {
+        errno = EINVAL;
+        return NULL;
+    }
+    struct zdos_memfile *m = calloc(1, sizeof(*m));
+    if (m == NULL) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    m->cookie = true;
+    m->c = cookie;
+    m->io = io;
+    int fd = mem_fd(m, (stream_flags & STREAM_READ) != 0, (stream_flags & STREAM_WRITE) != 0, false, 0);
+    if (fd < 0) {
+        return NULL;
+    }
+    FILE *f = new_stream(fd, stream_flags);
+    if (f == NULL) {
+        zdos_file_mem[fd]->io.close = NULL; /* the caller keeps it */
+        close(fd);
+    }
+    return f;
+}
+
+/* funopen's functions, called through fopencookie's */
+struct bsd_cookie {
+    void *c;
+    int (*read)(void *, char *, int);
+    int (*write)(void *, const char *, int);
+    off_t (*seek)(void *, off_t, int);
+    int (*close)(void *);
+};
+
+static ssize_t bsd_read(void *p, char *buf, size_t size) {
+    struct bsd_cookie *b = p;
+    return b->read(b->c, buf, size > INT_MAX ? INT_MAX : (int)size);
+}
+
+static ssize_t bsd_write(void *p, const char *buf, size_t size) {
+    struct bsd_cookie *b = p;
+    return b->write(b->c, buf, size > INT_MAX ? INT_MAX : (int)size);
+}
+
+static int bsd_seek(void *p, off_t *offset, int whence) {
+    struct bsd_cookie *b = p;
+    off_t at = b->seek(b->c, *offset, whence);
+    if (at < 0) {
+        return -1;
+    }
+    *offset = at;
+    return 0;
+}
+
+static int bsd_close(void *p) {
+    struct bsd_cookie *b = p;
+    int r = b->close != NULL ? b->close(b->c) : 0;
+    free(b);
+    return r;
+}
+
+ZDOS_WEAK FILE *funopen(const void *cookie, int (*readfn)(void *, char *, int), int (*writefn)(void *, const char *, int),
+                        off_t (*seekfn)(void *, off_t, int), int (*closefn)(void *)) {
+    if (readfn == NULL && writefn == NULL) {
+        errno = EINVAL;
+        return NULL;
+    }
+    struct bsd_cookie *b = malloc(sizeof(*b));
+    if (b == NULL) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    *b = (struct bsd_cookie){(void *)cookie, readfn, writefn, seekfn, closefn};
+    cookie_io_functions_t io = {readfn != NULL ? bsd_read : NULL, writefn != NULL ? bsd_write : NULL,
+                                seekfn != NULL ? bsd_seek : NULL, bsd_close};
+    FILE *f = fopencookie(b, readfn == NULL ? "w" : writefn == NULL ? "r" : "r+", io);
+    if (f == NULL) {
+        free(b);
+    }
+    return f;
+}
+
+/* TO A DESCRIPTOR */
+
+ZDOS_WEAK int vdprintf(int fd, const char *format, va_list ap) {
+    char small[256];
+    va_list copy;
+    va_copy(copy, ap);
+    int n = vsnprintf(small, sizeof(small), format, copy);
+    va_end(copy);
+    char *text = small;
+    if (n < 0 || ((size_t)n >= sizeof(small) && vasprintf(&text, format, ap) < 0)) {
+        return -1;
+    }
+    int result = n;
+    for (size_t done = 0; done < (size_t)n;) {
+        ssize_t w = write(fd, text + done, (size_t)n - done);
+        if (w <= 0) {
+            result = -1;
+            break;
+        }
+        done += (size_t)w;
+    }
+    if (text != small) {
+        free(text);
+    }
+    return result;
+}
+
+ZDOS_WEAK int dprintf(int fd, const char *format, ...) {
+    va_list ap;
+    va_start(ap, format);
+    int n = vdprintf(fd, format, ap);
+    va_end(ap);
+    return n;
+}
+
 /* LINES OF ANY LENGTH */
 
 ssize_t getdelim(char **line, size_t *size, int delim, FILE *f) {
@@ -2722,15 +3093,20 @@ int pclose(FILE *file) {
 }
 
 /* UNIQUE TEMPORARY NAMES FROM A TEMPLATE
-   The last six characters of template must be XXXXXX; they become letters
-   and digits that make a name not yet there. */
-static char *temp_suffix(char *template) {
+   The last six characters of template (before suffix_len more) must be
+   XXXXXX; they become letters and digits that make a name not yet there. */
+static char *temp_suffix_at(char *template, int suffix_len) {
     size_t n = template != NULL ? strlen(template) : 0;
-    if (n < 6 || strcmp(template + n - 6, "XXXXXX") != 0) {
+    if (suffix_len < 0 || n < 6 + (size_t)suffix_len ||
+        memcmp(template + n - suffix_len - 6, "XXXXXX", 6) != 0) {
         errno = EINVAL;
         return NULL;
     }
-    return template + n - 6;
+    return template + n - suffix_len - 6;
+}
+
+static char *temp_suffix(char *template) {
+    return temp_suffix_at(template, 0);
 }
 
 static void temp_fill(char *suffix) {
@@ -2747,19 +3123,111 @@ static void temp_fill(char *suffix) {
 }
 
 // A new file at a free name, opened for reading and writing: its descriptor
-int mkstemp(char *template) {
-    char *suffix = temp_suffix(template);
+static int make_temp(char *template, int suffix_len, int flags) {
+    if (flags & ~(O_APPEND | O_CLOEXEC)) {
+        return fail(EINVAL);
+    }
+    char *suffix = temp_suffix_at(template, suffix_len);
     if (suffix == NULL) {
         return -1;
     }
     for (int i = 0; i < TMP_TRIES; i++) {
         temp_fill(suffix);
-        int fd = open(template, O_RDWR | O_CREAT | O_EXCL);
+        int fd = open(template, O_RDWR | O_CREAT | O_EXCL | flags);
         if (fd >= 0 || errno != EEXIST) {
             return fd;
         }
     }
     return fail(EEXIST);
+}
+
+int mkstemp(char *template) {
+    return make_temp(template, 0, 0);
+}
+
+ZDOS_WEAK int mkostemp(char *template, int flags) {
+    return make_temp(template, 0, flags);
+}
+
+ZDOS_WEAK int mkstemps(char *template, int suffix_len) {
+    return make_temp(template, suffix_len, 0);
+}
+
+ZDOS_WEAK int mkostemps(char *template, int suffix_len, int flags) {
+    return make_temp(template, suffix_len, flags);
+}
+
+static bool is_folder(const char *path) {
+    zdos_dir_entry e;
+    return path != NULL && path[0] != '\0' && zdos != NULL && zdos->files->stat(path, zdos_strlen(path), &e) &&
+           e.is_dir;
+}
+
+ZDOS_WEAK char *tempnam(const char *dir, const char *prefix) {
+    const char *in = getenv("TMPDIR");
+    if (!is_folder(in)) {
+        in = is_folder(dir) ? dir : getenv("TEMP");
+    }
+    if (in == NULL || in[0] == '\0') {
+        errno = ENOENT;
+        return NULL;
+    }
+    size_t n = strlen(in), p = prefix != NULL ? strnlen(prefix, 5) : 0;
+    char *name = malloc(n + p + 8);
+    if (name == NULL) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    memcpy(name, in, n);
+    if (n > 0 && name[n - 1] != '\\' && name[n - 1] != '/') {
+        name[n++] = '\\';
+    }
+    if (p > 0) {
+        memcpy(name + n, prefix, p);
+    }
+    name[n + p + 6] = '\0';
+    for (int i = 0; i < TMP_TRIES; i++) {
+        temp_fill(name + n + p);
+        zdos_dir_entry e;
+        if (!zdos->files->stat(name, zdos_strlen(name), &e)) {
+            return name;
+        }
+    }
+    free(name);
+    errno = EEXIST;
+    return NULL;
+}
+
+/* shm_open's objects: NAME.SHM files in TEMP */
+static int shm_path(const char *name, char *out, size_t size) {
+    const char *temp = getenv("TEMP");
+    if (name == NULL || name[0] == '/') {
+        name = name != NULL ? name + 1 : NULL;
+    }
+    if (name == NULL || name[0] == '\0' || strchr(name, '/') != NULL || strchr(name, '\\') != NULL) {
+        return fail(EINVAL);
+    }
+    if (temp == NULL || temp[0] == '\0') {
+        return fail(ENOENT);
+    }
+    if (!is_folder(temp) && mkdir(temp, 0777) != 0) {
+        return -1;
+    }
+    int n = snprintf(out, size, "%s%s%s.SHM", temp, temp[strlen(temp) - 1] == '\\' ? "" : "\\", name);
+    return n < 0 || (size_t)n >= size ? fail(ENAMETOOLONG) : 0;
+}
+
+ZDOS_WEAK int shm_open(const char *name, int flags, mode_t mode) {
+    char path[PATH_MAX];
+    if ((flags & O_ACCMODE) == O_WRONLY) {
+        return fail(EINVAL);
+    }
+    return shm_path(name, path, sizeof(path)) == 0 ? open(path, flags, mode) : -1;
+}
+
+ZDOS_WEAK int shm_unlink(const char *name) {
+    char path[PATH_MAX];
+    return shm_path(name, path, sizeof(path)) == 0 ? unlink(path) : -1;
 }
 
 // A new folder at a free name: template

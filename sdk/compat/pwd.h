@@ -1,4 +1,5 @@
 #pragma once
+#pragma GCC system_header
 #ifndef _ZDOS_PWD_H_
 #define _ZDOS_PWD_H_
 
@@ -25,6 +26,7 @@ struct passwd {
 struct passwd *getpwuid(uid_t uid);
 int getpwuid_r(uid_t uid, struct passwd *pw, char *buf, size_t size, struct passwd **result);
 struct passwd *getpwnam(const char *name);
+int getpwnam_r(const char *name, struct passwd *pw, char *buf, size_t size, struct passwd **result);
 struct passwd *getpwent(void); /* the users in turn, NULL at the end */
 void setpwent(void);
 void endpwent(void);

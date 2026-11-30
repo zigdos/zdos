@@ -4,6 +4,14 @@
 # The CPU: --arch= first, else ZDOS_ARCH, else the command's name
 # (i686-, x86_64-, aarch64-zdos-cc), else x86_64. libzdos.a and the C++
 # libraries are cached per CPU in ZDOS_SDK_CACHE (~/.cache/zdos-sdk).
+# --win32: a Win32 program (Windows' headers in sdk/win, -D_WIN32
+# -DWIN32, 16-bit wchar_t; linked with WinMain's start and the
+# Win32 libraries' stubs). -D_WIN32 alone: the headers and flags only.
+# --win32-libs: linked with those stubs, without the start (a C
+# program with its own main calling Win32 libraries).
+# --fullscreen: the program's kind full screen (ZDOS_PROGRAM_FULLSCREEN,
+# zdos.h): a space of its own, EXPLORER starts it without a console
+# window. --gui: GUI (ZDOS_PROGRAM_GUI): a window, no console window.
 set -euo pipefail
 
 # zdos-c++ passes its own:
@@ -49,9 +57,12 @@ if [ "${1:-}" = --app ]; then
 fi
 
 # PIE: ZDOS loads programs anywhere; no stack protector: no guard
-# value to check; the SDK's headers before the compiler's.
+# value to check; the SDK's headers before the compiler's. Windows'
+# headers (sdk/win) only for Win32 programs: -D_WIN32 or --win32.
 cflags=($target -ffreestanding -fPIE -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables -D__zdos__=1
     -I"$SDK/compat" -I"$SDK/src")
+# the C library's own (not a program's: --win32, -fshort-wchar ...)
+libflags=("${cflags[@]}")
 
 # Made when missing or older than the SDK, in a folder of its own and
 # then moved, so parallel makes don't collide.
@@ -59,7 +70,7 @@ library() {
     local cache=${ZDOS_SDK_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/zdos-sdk}/$arch
     local stamp=$cache/sdk-path
     if [ -f "$cache/libzdos.a" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$SDK" ] &&
-        [ -z "$(find "$SDK/src" "$SDK/compat" "$self" -newer "$cache/libzdos.a" -print -quit)" ]; then
+        [ -z "$(find "$SDK/src" "$SDK/win/src" "$SDK/compat" "$self" -newer "$cache/libzdos.a" -print -quit)" ]; then
         return
     fi
     mkdir -p "$cache"
@@ -68,8 +79,12 @@ library() {
     local src
     # Sections per function: --gc-sections links (C++, Rust) keep
     # only what is used:
-    for src in "$SDK"/src/*.c; do
-        zig cc "${cflags[@]}" -Os -ffunction-sections -fdata-sections -c "$src" -o "$tmp/$(basename "$src" .c).o"
+    # Windows' formatting (wsprintf, _snwprintf ...) too: win/src's
+    # but WinMain's start (--win32 programs': their main);
+    # zdos_wchar16.c: in the -fshort-wchar libc++ only:
+    for src in "$SDK"/src/*.c "$SDK"/win/src/*.c; do
+        case $(basename "$src") in zdos_winmain.c | zdos_wchar16.c) continue ;; esac
+        zig cc "${libflags[@]}" -Os -ffunction-sections -fdata-sections -c "$src" -o "$tmp/$(basename "$src" .c).o"
     done
     # NetBSD's math (src/libm/README.md says why these flags):
     for src in "$SDK"/src/libm/*.c; do
@@ -77,12 +92,12 @@ library() {
         if [ $arch = x86 ]; then
             case $(basename "$src") in s_rint.c | s_rintf.c | lrint.c | lrintf.c | llrint.c | llrintf.c) continue ;; esac
         fi
-        zig cc "${cflags[@]}" -Os -fno-builtin -D_IEEE_LIBM -D__HAVE_LONG_DOUBLE -include sys/cdefs.h -include endian.h \
+        zig cc "${libflags[@]}" -Os -fno-builtin -D_IEEE_LIBM -D__HAVE_LONG_DOUBLE -include sys/cdefs.h -include endian.h \
             -I"$SDK/src/libm" -w -c "$src" -o "$tmp/zdos_m_$(basename "$src" .c).o"
     done
     # long double math: musl's and FreeBSD's:
     for src in "$SDK"/src/libml/*.c; do
-        zig cc "${cflags[@]}" -Os -c "$src" -o "$tmp/zdos_ml_$(basename "$src" .c).o"
+        zig cc "${libflags[@]}" -Os -c "$src" -o "$tmp/zdos_ml_$(basename "$src" .c).o"
     done
     mv "$tmp/zdos_crt0.o" "$tmp/crt0.o"
     zig ar rcs "$tmp/libzdos.a" "$tmp"/zdos_*.o
@@ -104,12 +119,21 @@ cxxbase=($target -fhosted -fPIE -fno-stack-protector -D__zdos__=1 -nostdinc++ -I
     -I"$zig_lib/libcxxabi/include" -I"$SDK/compat" -I"$SDK/src" "${cxx_config[@]}")
 cxxflags=("${cxxbase[@]}" -fno-asynchronous-unwind-tables -fno-unwind-tables -fexceptions -frtti)
 
+# C++ with 16-bit wchar_t (-fshort-wchar, Win32's): libraries of their
+# own (std::wstring, the wide locale's parts: two bytes a character),
+# in $arch-w16, built so: w16=1
+w16=0
+cxx_cache() {
+    echo "${ZDOS_SDK_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/zdos-sdk}/$arch$([ $w16 = 1 ] && echo -w16)"
+}
+
 cxx_libraries() {
-    local cache=${ZDOS_SDK_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/zdos-sdk}/$arch
+    local cache
+    cache=$(cxx_cache)
     local stamp=$cache/cxx-sources
     if [ -f "$cache/libc++.a" ] && [ -f "$cache/libc++abi.a" ] && [ -f "$cache/libunwind.a" ] &&
         [ "$(cat "$stamp" 2>/dev/null)" = "$SDK $zig_lib" ] &&
-        [ -z "$(find "$SDK/compat" "$self" -newer "$cache/libc++.a" -print -quit)" ]; then
+        [ -z "$(find "$SDK/compat" "$SDK/src/zdos_wchar16.c" "$self" -newer "$cache/libc++.a" -print -quit)" ]; then
         return
     fi
     mkdir -p "$cache"
@@ -118,6 +142,7 @@ cxx_libraries() {
     mkdir "$tmp/cxx" "$tmp/abi" "$tmp/unwind"
     local lib=("${cxxbase[@]}" -Os -DNDEBUG -ffunction-sections -fdata-sections -fvisibility=hidden
         -fvisibility-inlines-hidden -Wno-user-defined-literals -w)
+    [ $w16 = 1 ] && lib+=(-fshort-wchar)
     # new / delete and the exception classes are libc++abi's; not support/,
     # nor the tz database:
     local cxx=("${lib[@]}" -std=c++23 -D_LIBCPP_BUILDING_LIBRARY -DLIBCXX_BUILDING_LIBCXXABI
@@ -151,6 +176,8 @@ cxx_libraries() {
         case $src in *.cpp) std=-std=c++17 ;; *.c) std=-std=c99 ;; *) std= ;; esac
         job zig cc "${unw[@]}" $std -c "$zig_lib/libunwind/src/$src" -o "$tmp/unwind/${src%.*}.o"
     done
+    # 16-bit wchar_t: wcslen ... of that size (the C library's: 32-bit):
+    [ $w16 = 1 ] && job zig cc "${lib[@]}" -x c -std=c11 -c "$SDK/src/zdos_wchar16.c" -o "$tmp/cxx/zdos_wchar16.o"
     while [ $jobs -gt 0 ]; do wait -n || exit 1; jobs=$((jobs - 1)); done
     zig ar rcs "$tmp/libc++.a" "$tmp"/cxx/*.o
     zig ar rcs "$tmp/libc++abi.a" "$tmp"/abi/*.o
@@ -161,8 +188,55 @@ cxx_libraries() {
     rm -rf "$tmp"
 }
 
+# --win32's start (zdos_winmain.c: main calls WinMain or wWinMain) and
+# the Win32 libraries' import stubs, from the ZDOS tree's exports.def:
+# in $cache/win32; -lws2 ... find the others there
+win32_libs=(KERNEL:kernel USER:user GDI:gdi COMCTL:comctl OLE:ole ADVAPI:advapi SHELL:shell COMDLG:comdlg
+    UXTHEME:uxtheme VERSION:version SHLWAPI:shlwapi WINMM:winmm LEGACY:legacy OLEAUT:oleaut
+    WININET:wininet GDIPLUS:gdiplus)
+win32_more=(WS2:ws2 DSOUND:dsound DINPUT:dinput XINPUT:xinput DDRAW:ddraw) # on request: sockets' names are the C library's too
+win32_aliases=(iphlpapi:ws2 dnsapi:ws2 userenv:advapi wtsapi32:advapi netapi32:advapi crypt32:advapi)
+win32_runtime() {
+    local dir=$1 l name def out tmp part
+    mkdir -p "$dir"
+    if [ ! -f "$dir/winmain.o" ] || [ -n "$(find "$SDK/win" "$self" -newer "$dir/winmain.o" -print -quit)" ]; then
+        tmp=$(mktemp "$dir/winmain.XXXXXX")
+        zig cc $target -ffreestanding -fPIE -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
+            -D__zdos__=1 -I"$SDK/win" -I"$SDK/compat" -I"$SDK/src" -D_WIN32 -DWIN32 -fshort-wchar -fdeclspec -Os \
+            -c "$SDK/win/src/zdos_winmain.c" -o "$tmp"
+        mv -f "$tmp" "$dir/winmain.o"
+    fi
+    for l in "${win32_libs[@]}" "${win32_more[@]}"; do
+        name=${l%%:*}
+        def=$SDK/../libs/${l##*:}/exports.def
+        out=$dir/lib${l##*:}.a
+        # a static part as Windows' import libraries have (dinput8.lib's
+        # data formats): sdk/win/lib/NAME.c
+        part=$SDK/win/lib/${l##*:}.c
+        [ -f "$def" ] || { echo "$me: --win32 needs ZDOS's libs/ (no $def)" >&2; exit 1; }
+        if [ ! -f "$out" ] || [ "$def" -nt "$out" ] || { [ -f "$part" ] && [ "$part" -nt "$out" ]; }; then
+            tmp=$(mktemp "$dir/stubs.XXXXXX")
+            "$SDK/bin/zdos-stubs" --arch="$arch" "$name" "$def" "$tmp" >/dev/null
+            if [ -f "$part" ]; then
+                zig cc $target -ffreestanding -fPIE -fno-stack-protector -fno-asynchronous-unwind-tables \
+                    -fno-unwind-tables -D__zdos__=1 -I"$SDK/win" -I"$SDK/compat" -I"$SDK/src" -D_WIN32 -DWIN32 \
+                    -fshort-wchar -fdeclspec -Os -c "$part" -o "$tmp.o"
+                zig ar rs "$tmp" "$tmp.o"
+                rm -f "$tmp.o"
+            fi
+            mv -f "$tmp" "$out"
+        fi
+    done
+    # Windows' import libraries' names for the ZDLs that hold them:
+    for l in "${win32_aliases[@]}"; do
+        [ -L "$dir/lib${l%%:*}.a" ] || ln -sf "lib${l##*:}.a" "$dir/lib${l%%:*}.a"
+    done
+}
+
 if [ "${1:-}" = --build-cxx ]; then
     library
+    cxx_libraries
+    w16=1
     cxx_libraries
     exit 0
 fi
@@ -175,6 +249,12 @@ args=()
 cxx=0
 libcxx=1
 xlang=0
+# Win32: 1 -D_WIN32 given (Windows' headers, C++ takes it after
+# libc++'s configuration); 2 --win32 (also -DWIN32, 16-bit wchar_t,
+# and linked: WinMain's start and the Win32 libraries' stubs)
+win32=0
+win32libs=0
+kind=
 case $me in *++) cxx=1 ;; esac
 while [ $# -gt 0 ]; do
     a=$1
@@ -192,6 +272,12 @@ while [ $# -gt 0 ]; do
             ;;
         -print-prog-name=* | -print-file-name=* | --print-file-name=*) echo "${a#*=}"; exit 0 ;;
         -nostdlib++) libcxx=0 ;;
+        -D_WIN32 | -D_WIN32=*) [ $win32 = 0 ] && win32=1 ;;
+        --win32) win32=2 ;;
+        --win32-libs) win32libs=1 ;;
+        --fullscreen) kind=2 ;;
+        --gui) kind=1 ;;
+        -D) if [ "${1:-}" = _WIN32 ] || [[ "${1:-}" == _WIN32=* ]]; then win32=1; shift; else args+=("$a"); fi ;;
         -x) [ "${1:-}" = c++ ] && cxx=1; xlang=1; args+=("$a") ;;
         -x?*) [ "$a" = -xc++ ] && cxx=1; xlang=1; args+=("$a") ;;
         *.cpp | *.cc | *.cxx | *.c++ | *.cp | *.CPP | *.C | *.ii) cxx=1; args+=("$a") ;;
@@ -200,16 +286,71 @@ while [ $# -gt 0 ]; do
 done
 
 [ $cxx = 1 ] && cflags=("${cxxflags[@]}")
+for a in ${args[@]+"${args[@]}"}; do [ "$a" = -fshort-wchar ] && w16=1; done
+
+# _WIN32: in C++ after libc++ has been configured for ZDOS's C library
+# (defined, it assumes Microsoft's runtime), in C as given
+# and __declspec(...) as Windows' compilers take it
+if [ $win32 != 0 ]; then
+    cflags+=(-I"$SDK/win")
+    if [ $cxx = 1 ]; then cflags+=(-include "$SDK/win/zdos_win32_cxx.h"); else cflags+=(-D_WIN32); fi
+    # Microsoft's compiler's keywords and runtime's names, everywhere
+    # (Windows programs have them from the compiler and its C headers):
+    cflags+=(-fdeclspec -include "$SDK/win/zdos_msvc.h" -include "$SDK/win/zdos_mscrt.h")
+fi
+if [ $win32 = 2 ]; then
+    cflags+=(-DWIN32 -fshort-wchar)
+    [ "$arch" != x86 ] && cflags+=(-D_WIN64) # as Windows' 64-bit compilers
+    w16=1
+fi
 
 # The ports' libraries in build/sdk-ports, found as a system's
 # are (<SDL2/SDL.h>, -lSDL2). -isystem comes after a build's own
-# -I, so a port rebuilding itself takes its own headers:
+# -I, so a port rebuilding itself takes its own headers; include/<arch>
+# first: headers that differ by CPU
 ports=${ZDOS_SDK_PORTS:-$SDK/../build/sdk-ports}
+[ -d "$ports/include/$arch" ] && cflags+=(-isystem "$ports/include/$arch")
 [ -d "$ports/include" ] && cflags+=(-isystem "$ports/include")
+
+# Win32 objects: #pragma comment(lib, "x.lib") cleared
+# (Windows' import libraries; the stubs are them here) by
+# tools/no-deplibs.zig, built once into the cache
+no_deplibs() {
+    local tool=${ZDOS_SDK_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/zdos-sdk}/no-deplibs
+    if [ ! -x "$tool" ] || [ "$SDK/tools/no-deplibs.zig" -nt "$tool" ]; then
+        mkdir -p "$(dirname "$tool")"
+        local tmp
+        tmp=$(mktemp -d "$(dirname "$tool")/build.XXXXXX")
+        (cd "$tmp" && zig build-exe -OReleaseSmall "$SDK/tools/no-deplibs.zig" -femit-bin="$tmp/no-deplibs") &&
+            mv -f "$tmp/no-deplibs" "$tool"
+        rm -rf "$tmp"
+    fi
+    local objs=() i a o=
+    for ((i = 0; i < ${#args[@]}; i++)); do
+        a=${args[$i]}
+        case $a in
+            -o) o=${args[$((i + 1))]} ;;
+            -o*) o=${a#-o} ;;
+        esac
+    done
+    if [ -n "$o" ]; then
+        objs=("$o")
+    else
+        for a in "${args[@]}"; do
+            case $a in *.c | *.cpp | *.cc | *.cxx | *.c++ | *.cp | *.C | *.m) b=${a##*/}; objs+=("${b%.*}.o") ;; esac
+        done
+    fi
+    "$tool" "${objs[@]}"
+}
 
 if [ $link = 0 ] || [ ${#args[@]} -eq 0 ] || [[ " ${args[*]} " == *" -v "* ]] ||
     [[ " ${args[*]} " == *" --version "* ]] || [[ " ${args[*]} " == *" -dumpversion "* ]] ||
     [[ " ${args[*]} " == *" -dumpmachine "* ]]; then
+    if [ $win32 != 0 ] && [[ " ${args[*]} " == *" -c "* ]]; then
+        zig cc "${cflags[@]}" "${args[@]}"
+        no_deplibs
+        exit 0
+    fi
     exec zig cc "${cflags[@]}" ${args[@]+"${args[@]}"}
 fi
 
@@ -220,13 +361,36 @@ fi
 library
 cache=${ZDOS_SDK_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/zdos-sdk}/$arch
 ldflags=(-pie -nostdlib -Wl,-e,zdos_entry -Wl,-T,"$linker" "$cache/crt0.o")
+# --fullscreen: the flags from an object of their own (as zdos.h's
+# ZDOS_PROGRAM_FLAGS; ld's --defsym doesn't reach zig cc's linker):
+if [ -n "$kind" ]; then
+    kobj=$cache/kind$kind.o
+    if [ ! -f "$kobj" ]; then
+        ktmp=$(mktemp -d "$cache/kind.XXXXXX")
+        printf '__asm__(".globl zdos_program_flags\\n.set zdos_program_flags, %s\\n");\n' "$kind" > "$ktmp/kind.c"
+        zig cc "${cflags[@]}" -c "$ktmp/kind.c" -o "$ktmp/kind.o" && mv "$ktmp/kind.o" "$kobj"
+        rm -rf "$ktmp"
+    fi
+    ldflags+=("$kobj")
+fi
 [ -d "$ports/lib/$arch" ] && ldflags+=(-L"$ports/lib/$arch")
 libs=("$cache/libzdos.a")
 [ $xlang = 1 ] && args+=(-x none) # the libraries are not sources
 if [ $cxx = 1 ] && [ $libcxx = 1 ]; then
     cxx_libraries
     ldflags+=(-Wl,--gc-sections)
-    libs=("$cache/libc++.a" "$cache/libc++abi.a" "$cache/libunwind.a" "$cache/libzdos.a")
+    cxxlib=$(cxx_cache)
+    libs=("$cxxlib/libc++.a" "$cxxlib/libc++abi.a" "$cxxlib/libunwind.a" "$cache/libzdos.a")
+fi
+# --win32: WinMain's start and the libraries' stubs before the C
+# library's; --win32-libs: the stubs alone
+if [ $win32 = 2 ] || [ $win32libs = 1 ]; then
+    win32_runtime "$cache/win32"
+    ldflags+=(-L"$cache/win32")
+    stubs=()
+    for l in "${win32_libs[@]}"; do stubs+=("$cache/win32/lib${l##*:}.a"); done
+    libs=("${stubs[@]}" "${libs[@]}")
+    [ $win32 = 2 ] && libs=("$cache/win32/winmain.o" "${libs[@]}")
 fi
 case ${out,,} in
     *.zdl)

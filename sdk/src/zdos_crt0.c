@@ -42,9 +42,23 @@ static int split_args(const char *args, size_t len) {
         argv_table[argc++] = &arg_text[out];
         bool quoted = false;
         while (i < len && (quoted || (args[i] != ' ' && args[i] != '\t'))) {
-            if (args[i] == '\\' && i + 1 < len && args[i + 1] == '"') {
-                arg_text[out++] = '"';
-                i += 2;
+            if (args[i] == '\\') {
+                /* 2n backslashes and a quote: n and the quote's own work;
+                   2n+1: n and a quote; else as they are: */
+                size_t k = 0;
+                while (i + k < len && args[i + k] == '\\') {
+                    ++k;
+                }
+                bool before_quote = i + k < len && args[i + k] == '"';
+                size_t keep = before_quote ? k / 2 : k;
+                for (size_t j = 0; j < keep && out + 1 < sizeof(arg_text); j++) {
+                    arg_text[out++] = '\\';
+                }
+                i += k;
+                if (before_quote && k % 2 == 1) {
+                    arg_text[out++] = '"';
+                    ++i;
+                }
             } else if (args[i] == '"') {
                 quoted = !quoted;
                 ++i;
@@ -66,6 +80,7 @@ static int split_args(const char *args, size_t len) {
 
 ZDOS_CALL unsigned char zdos_entry(const zdos_start *start) {
     zdos_init(start);
+    zdos_main_task = zdos->tasks->id(); /* getpid's for every thread */
     if (!zdos_load_imports_offering(zdos_imports_runtime())) zdos->programs->exit(1);
 
     size_t n = zdos->programs->program_path(program_name, sizeof(program_name) - 1);

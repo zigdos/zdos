@@ -1,4 +1,5 @@
 #pragma once
+#pragma GCC system_header
 #ifndef _ZDOS_SCHED_H_
 #define _ZDOS_SCHED_H_
 

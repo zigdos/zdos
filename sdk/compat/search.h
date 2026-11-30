@@ -1,4 +1,5 @@
 #pragma once
+#pragma GCC system_header
 #ifndef _ZDOS_SEARCH_H_
 #define _ZDOS_SEARCH_H_
 
@@ -26,6 +27,14 @@ void hdestroy(void);
 ENTRY *hsearch(ENTRY item, ACTION action);
 void *lfind(const void *key, const void *base, size_t *count, size_t size, int (*compare)(const void *, const void *));
 void *lsearch(const void *key, void *base, size_t *count, size_t size, int (*compare)(const void *, const void *));
+/* Elements start with a struct qelem's two links */
+struct qelem {
+    struct qelem *q_forw;
+    struct qelem *q_back;
+    char q_data[1];
+};
+void insque(void *element, void *pred);
+void remque(void *element);
 
 #ifdef __cplusplus
 }

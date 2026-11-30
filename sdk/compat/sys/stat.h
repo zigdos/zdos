@@ -1,4 +1,5 @@
 #pragma once
+#pragma GCC system_header
 #ifndef _ZDOS_SYS_STAT_H_
 #define _ZDOS_SYS_STAT_H_
 
@@ -50,6 +51,9 @@ struct stat {
 #define S_ISBLK(m) (((m) & S_IFMT) == S_IFBLK)
 #define S_ISSOCK(m) (((m) & S_IFMT) == S_IFSOCK)
 
+#define S_ISUID 04000 /* kept on ext2, never acted on */
+#define S_ISGID 02000
+#define S_ISVTX 01000
 #define S_IRWXU 0700
 #define S_IRUSR 0400
 #define S_IWUSR 0200
@@ -71,6 +75,8 @@ int mkdir(const char *path, mode_t mode); /* mode is ignored */
    becomes read-only, with one writable again */
 int chmod(const char *path, mode_t mode);
 int fchmod(int fd, mode_t mode); /* accepted, changes nothing: ZDOS sets modes by path */
+/* Kept and returned; new files don't get it (ZDOS's own modes) */
+mode_t umask(mode_t mask);
 
 /* The modification time of an open file to times[1] (NULL or UTIME_NOW:
    now; UTIME_OMIT: unchanged); times[0], the access time, is not kept.
@@ -83,6 +89,10 @@ int fstatat(int dirfd, const char *path, struct stat *st, int flags);
 int mkdirat(int dirfd, const char *path, mode_t mode);
 int fchmodat(int dirfd, const char *path, mode_t mode, int flags);
 int mkfifo(const char *path, mode_t mode); /* no FIFOs: EPERM */
+int mkfifoat(int dirfd, const char *path, mode_t mode);
+/* Creates a regular file (S_IFREG or no kind); EPERM for devices, FIFOs */
+int mknod(const char *path, mode_t mode, dev_t dev);
+int mknodat(int dirfd, const char *path, mode_t mode, dev_t dev);
 /* The same by path (dirfd AT_FDCWD or a directory descriptor; flags ignored) */
 int utimensat(int dirfd, const char *path, const struct timespec times[2], int flags);
 

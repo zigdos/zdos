@@ -1,4 +1,5 @@
 #pragma once
+#pragma GCC system_header
 #ifndef _ALLOCA_H_
 #define _ALLOCA_H_
 

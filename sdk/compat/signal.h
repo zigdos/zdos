@@ -1,4 +1,5 @@
 #pragma once
+#pragma GCC system_header
 #ifndef _ZDOS_SIGNAL_H_
 #define _ZDOS_SIGNAL_H_
 
@@ -16,6 +17,8 @@ extern "C" {
    calls the handler while stdin reads a line. */
 typedef int sig_atomic_t;
 typedef uint64_t sigset_t; /* bit n: signal n */
+typedef void (*sighandler_t)(int);
+typedef sighandler_t sig_t;
 
 #define SIG_DFL ((void (*)(int))0)
 #define SIG_IGN ((void (*)(int))1)
@@ -56,10 +59,12 @@ typedef uint64_t sigset_t; /* bit n: signal n */
 /* sigaction's flags: SA_RESETHAND, SA_SIGINFO and SA_NOCLDWAIT (for SIGCHLD:
    children leave no status for wait, as with SIGCHLD ignored) act;
    SA_RESTART, SA_NOCLDSTOP, SA_NODEFER are accepted (calls a signal
-   interrupted fail with EINTR) */
+   interrupted fail with EINTR), SA_ONSTACK too (handlers run on the
+   thread's own stack) */
 #define SA_NOCLDSTOP 0x00000001
 #define SA_NOCLDWAIT 0x00000002
 #define SA_SIGINFO 0x00000004
+#define SA_ONSTACK 0x08000000
 #define SA_RESTART 0x10000000
 #define SA_NODEFER 0x40000000
 #define SA_RESETHAND 0x80000000
@@ -68,6 +73,22 @@ typedef uint64_t sigset_t; /* bit n: signal n */
 #define SIG_UNBLOCK 1
 #define SIG_SETMASK 2
 
+/* si_code */
+#define SI_USER 0
+#define SI_QUEUE (-1)
+#define SI_TIMER (-2)
+#define CLD_EXITED 1
+#define CLD_KILLED 2
+#define CLD_DUMPED 3
+#define CLD_TRAPPED 4
+#define CLD_STOPPED 5
+#define CLD_CONTINUED 6
+
+union sigval {
+    int sival_int;
+    void *sival_ptr;
+};
+
 typedef struct {
     int si_signo;
     int si_code;
@@ -75,13 +96,12 @@ typedef struct {
     pid_t si_pid; /* 0: unknown */
     int si_status;
     void *si_addr;
+    uid_t si_uid; /* 0 (root, ZDOS's user) */
+    long si_band;
+    union sigval si_value;
 } siginfo_t;
 
 /* For timer_create: SIGEV_SIGNAL (sigev_signo) or SIGEV_NONE */
-union sigval {
-    int sival_int;
-    void *sival_ptr;
-};
 #define SIGEV_SIGNAL 0
 #define SIGEV_NONE 1
 #define SIGEV_THREAD 2 /* not supported (EINVAL) */
@@ -116,6 +136,15 @@ int sigfillset(sigset_t *set);
 int sigaddset(sigset_t *set, int sig);
 int sigdelset(sigset_t *set, int sig);
 int sigismember(const sigset_t *set, int sig);
+/* A pending signal of set taken without its handler (set blocked
+   beforehand, as POSIX asks); sigtimedwait's timeout NULL: none */
+struct timespec;
+int sigwait(const sigset_t *set, int *sig);
+int sigwaitinfo(const sigset_t *set, siginfo_t *info);
+int sigtimedwait(const sigset_t *set, siginfo_t *info, const struct timespec *timeout);
+/* kill's: the value isn't passed on */
+int sigqueue(pid_t pid, int sig, const union sigval value);
+void psignal(int sig, const char *s);
 
 #ifdef __cplusplus
 }

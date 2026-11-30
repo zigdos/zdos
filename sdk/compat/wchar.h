@@ -1,4 +1,5 @@
 #pragma once
+#pragma GCC system_header
 #ifndef _ZDOS_WCHAR_H_
 #define _ZDOS_WCHAR_H_
 
@@ -31,6 +32,11 @@ typedef struct {
     unsigned char pad[2];
 } mbstate_t;
 
+#if __SIZEOF_WCHAR_T__ == 2
+/* 16-bit wide characters (-fshort-wchar, Win32's WCHAR): UTF-16 units;
+   the C library's functions take 32 bits, so these instead */
+#include "zdos_wchar16.h"
+#else
 int mbsinit(const mbstate_t *st);
 size_t mbrtowc(wchar_t *out, const char *s, size_t n, mbstate_t *st);
 size_t mbrlen(const char *s, size_t n, mbstate_t *st);
@@ -109,6 +115,7 @@ int vfwprintf(FILE *f, const wchar_t *format, va_list ap);
 int wprintf(const wchar_t *format, ...);
 int vwprintf(const wchar_t *format, va_list ap);
 size_t wcsftime(wchar_t *out, size_t n, const wchar_t *format, const struct tm *tm);
+#endif
 
 #ifdef __cplusplus
 }

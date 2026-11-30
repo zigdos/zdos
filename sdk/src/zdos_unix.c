@@ -10,6 +10,8 @@
 #include <dlfcn.h>
 #include <err.h>
 #include <errno.h>
+#include <error.h>
+#include <fcntl.h>
 #include <grp.h>
 #include <iconv.h>
 #include <langinfo.h>
@@ -197,6 +199,60 @@ void errx(int code, const char *format, ...) {
     verrx(code, format, ap);
 }
 
+/* error.h */
+
+ZDOS_WEAK unsigned int error_message_count;
+ZDOS_WEAK int error_one_per_line;
+ZDOS_WEAK void (*error_print_progname)(void);
+
+static void error_report(int status, int errnum, const char *file, unsigned int line, const char *format,
+                         va_list ap) {
+    fflush(stdout);
+    if (error_print_progname != NULL) {
+        error_print_progname();
+    } else {
+        fprintf(stderr, "%s:", getprogname());
+    }
+    if (file != NULL) {
+        fprintf(stderr, "%s:%u:", file, line);
+    }
+    fputc(' ', stderr);
+    vfprintf(stderr, format, ap);
+    if (errnum != 0) {
+        fprintf(stderr, ": %s", strerror(errnum));
+    }
+    fputc('\n', stderr);
+    error_message_count++;
+    if (status != 0) {
+        exit(status);
+    }
+}
+
+ZDOS_WEAK void error(int status, int errnum, const char *format, ...) {
+    va_list ap;
+    va_start(ap, format);
+    error_report(status, errnum, NULL, 0, format, ap);
+    va_end(ap);
+}
+
+ZDOS_WEAK void error_at_line(int status, int errnum, const char *file, unsigned int line, const char *format, ...) {
+    static const char *last_file;
+    static unsigned int last_line;
+    if (error_one_per_line && file != NULL && line == last_line && last_file != NULL &&
+        (file == last_file || strcmp(file, last_file) == 0)) {
+        if (status != 0) {
+            exit(status);
+        }
+        return;
+    }
+    last_file = file;
+    last_line = line;
+    va_list ap;
+    va_start(ap, format);
+    error_report(status, errnum, file, line, format, ap);
+    va_end(ap);
+}
+
 /* sys/resource.h, sys/times.h */
 
 static rlim_t soft_limits[RLIM_NLIMITS];
@@ -283,6 +339,17 @@ int getpriority(int which, id_t who) {
     }
     errno = 0;
     return (16 - (int)info.base_priority) * 20 / 16;
+}
+
+ZDOS_WEAK int nice(int inc) {
+    int now = getpriority(PRIO_PROCESS, 0);
+    if (now == -1 && errno != 0) {
+        return -1;
+    }
+    if (setpriority(PRIO_PROCESS, 0, now + inc) != 0) {
+        return -1;
+    }
+    return getpriority(PRIO_PROCESS, 0);
 }
 
 int setpriority(int which, id_t who, int prio) {
@@ -618,6 +685,30 @@ int flock(int fd, int operation) {
     return -1;
 }
 
+/* unistd.h's lockf: fcntl's write locks from the position on */
+ZDOS_WEAK int lockf(int fd, int cmd, off_t len) {
+    struct flock l = {F_WRLCK, SEEK_CUR, 0, len, 0};
+    if (len < 0) { /* the len bytes before the position: */
+        l.l_start = len;
+        l.l_len = -len;
+    }
+    switch (cmd) {
+        case F_ULOCK: l.l_type = F_UNLCK; return fcntl(fd, F_SETLK, &l);
+        case F_LOCK: return fcntl(fd, F_SETLKW, &l);
+        case F_TLOCK: return fcntl(fd, F_SETLK, &l);
+        case F_TEST:
+            if (fcntl(fd, F_GETLK, &l) != 0) {
+                return -1;
+            }
+            if (l.l_type != F_UNLCK) {
+                errno = EACCES;
+                return -1;
+            }
+            return 0;
+        default: errno = EINVAL; return -1;
+    }
+}
+
 /* dlfcn.h: no shared libraries; dlsym answers from the tables the
    program registers */
 
@@ -711,12 +802,17 @@ int inet_aton(const char *text, struct in_addr *out) {
     return 1;
 }
 
-in_addr_t inet_addr(const char *text) {
+/* Weak: a Win32 program linking WS2.ZDL's stubs gets Windows' (same names) */
+#ifndef ZDOS_WS2_NAME
+#define ZDOS_WS2_NAME __attribute__((weak))
+#endif
+
+ZDOS_WS2_NAME in_addr_t inet_addr(const char *text) {
     struct in_addr a;
     return inet_aton(text, &a) ? a.s_addr : INADDR_NONE;
 }
 
-char *inet_ntoa(struct in_addr addr) {
+ZDOS_WS2_NAME char *inet_ntoa(struct in_addr addr) {
     static char buf[INET_ADDRSTRLEN];
     uint32_t a = ntohl(addr.s_addr);
     snprintf(buf, sizeof(buf), "%u.%u.%u.%u", a >> 24, (a >> 16) & 255, (a >> 8) & 255, a & 255);
@@ -813,7 +909,7 @@ static int pton6(const char *s, uint8_t *out) {
     return 1;
 }
 
-int inet_pton(int family, const char *text, void *out) {
+ZDOS_WS2_NAME int inet_pton(int family, const char *text, void *out) {
     if (family == AF_INET) {
         return pton4(text, out);
     }
@@ -824,7 +920,7 @@ int inet_pton(int family, const char *text, void *out) {
     return -1;
 }
 
-const char *inet_ntop(int family, const void *addr, char *out, socklen_t size) {
+ZDOS_WS2_NAME const char *inet_ntop(int family, const void *addr, char *out, socklen_t size) {
     char buf[INET6_ADDRSTRLEN];
     const uint8_t *a = addr;
     if (family == AF_INET) {
@@ -867,6 +963,39 @@ const char *inet_ntop(int family, const void *addr, char *out, socklen_t size) {
     strcpy(out, buf);
     return out;
 }
+
+ZDOS_WS2_NAME in_addr_t inet_network(const char *s) {
+    in_addr_t v = 0;
+    for (int parts = 1;; parts++) {
+        uint32_t part = 0;
+        int base = 10, digits = 0, d;
+        if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
+            base = 16;
+            s += 2;
+        } else if (s[0] == '0') {
+            base = 8;
+        }
+        for (; (d = hex_digit(*s)) >= 0 && d < base; s++, digits++) {
+            part = part * (uint32_t)base + (uint32_t)d;
+            if (part > 255) {
+                return INADDR_NONE;
+            }
+        }
+        if (digits == 0) {
+            return INADDR_NONE;
+        }
+        v = v << 8 | part;
+        if (*s == '\0') {
+            return v;
+        }
+        if (*s++ != '.' || parts == 4) {
+            return INADDR_NONE;
+        }
+    }
+}
+
+ZDOS_WEAK const struct in6_addr in6addr_any = IN6ADDR_ANY_INIT;
+ZDOS_WEAK const struct in6_addr in6addr_loopback = IN6ADDR_LOOPBACK_INIT;
 
 /* netdb.h: NUMBERS, LOCALHOST, THEN ZDOS (HOSTS.CFG, DNS) */
 
@@ -918,7 +1047,7 @@ static const struct {
     {"pop3", 110}, {"ntp", 123}, {"imap", 143}, {"https", 443}, {"submission", 587},
 };
 
-int getaddrinfo(const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **res) {
+ZDOS_WS2_NAME int getaddrinfo(const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **res) {
     int family = hints != NULL ? hints->ai_family : AF_UNSPEC;
     uint16_t port = 0;
     if (service != NULL) {
@@ -984,7 +1113,7 @@ int getaddrinfo(const char *node, const char *service, const struct addrinfo *hi
     return 0;
 }
 
-void freeaddrinfo(struct addrinfo *res) {
+ZDOS_WS2_NAME void freeaddrinfo(struct addrinfo *res) {
     while (res != NULL) {
         struct addrinfo *next = res->ai_next;
         free(res);
@@ -1002,7 +1131,7 @@ const char *gai_strerror(int code) {
     }
 }
 
-int getnameinfo(const struct sockaddr *addr, socklen_t len, char *host, socklen_t hostlen, char *serv, socklen_t servlen,
+ZDOS_WS2_NAME int getnameinfo(const struct sockaddr *addr, socklen_t len, char *host, socklen_t hostlen, char *serv, socklen_t servlen,
                 int flags) {
     (void)len;
     (void)flags;
@@ -1028,35 +1157,228 @@ int getnameinfo(const struct sockaddr *addr, socklen_t len, char *host, socklen_
     return 0;
 }
 
-struct hostent *gethostbyname(const char *name) {
-    static struct in_addr addr[OWN_MAX];
-    static char *addrs[OWN_MAX + 1];
-    static struct hostent h;
-    static char *no_aliases[1];
-    static char host[256];
-    int n = 1;
+int h_errno;
+
+// name's IPv4 addresses (up to max): how many, 0 if none
+static int name_addrs(const char *name, struct in_addr *out, int max) {
     if (strcmp(name, "localhost") == 0) {
-        addr[0].s_addr = htonl(INADDR_LOOPBACK);
-    } else if ((n = own_name4(name, addr, OWN_MAX)) == 0) {
-        n = 1;
-        if (!inet_aton(name, &addr[0]) && !resolve4(name, &addr[0])) {
-            return NULL;
+        out[0].s_addr = htonl(INADDR_LOOPBACK);
+        return 1;
+    }
+    int n = own_name4(name, out, max);
+    if (n > 0) {
+        return n;
+    }
+    return inet_aton(name, &out[0]) || resolve4(name, &out[0]) ? 1 : 0;
+}
+
+// A hostent of the names and addresses in buf: 0, or ERANGE
+static int pack_host(struct hostent *h, char *buf, size_t size, char *const *names, int count,
+                     const struct in_addr *addrs, int n) {
+    size_t need = (size_t)(count + n + 1) * sizeof(char *) + (size_t)n * 4;
+    for (int i = 0; i < count; i++) {
+        need += strlen(names[i]) + 1;
+    }
+    size_t pad = (size_t)(-(uintptr_t)buf & (sizeof(char *) - 1));
+    if (size < pad || size - pad < need) {
+        return ERANGE;
+    }
+    char **p = (char **)(void *)(buf + pad);
+    char *at = (char *)(p + count + n + 1);
+    h->h_aliases = p;
+    h->h_addr_list = p + count;
+    for (int i = 0; i < n; i++) {
+        memcpy(at, &addrs[i].s_addr, 4);
+        h->h_addr_list[i] = at;
+        at += 4;
+    }
+    h->h_addr_list[n] = NULL;
+    for (int i = 0; i < count; i++) {
+        size_t len = strlen(names[i]) + 1;
+        memcpy(at, names[i], len);
+        if (i == 0) {
+            h->h_name = at;
+        } else {
+            p[i - 1] = at;
+        }
+        at += len;
+    }
+    p[count - 1] = NULL;
+    h->h_addrtype = AF_INET;
+    h->h_length = 4;
+    return 0;
+}
+
+#define HOSTS_TEXT 8192 /* ZDOS reads as much of HOSTS.CFG */
+#define HOST_NAMES 9    /* a name and its aliases */
+
+// addr's line in \CONF\HOSTS.CFG, read into text: its names (up to max)
+// in names, how many; 0 if not there
+static int hosts_names(struct in_addr addr, char *text, char **names, int max) {
+    const char *spec = getenv("COMSPEC");
+    char path[] = "C:\\CONF\\HOSTS.CFG";
+    if (spec != NULL && spec[0] != '\0' && spec[1] == ':') {
+        path[0] = spec[0];
+    }
+    FILE *f = fopen(path, "r");
+    if (f == NULL) {
+        return 0;
+    }
+    size_t len = fread(text, 1, HOSTS_TEXT - 1, f);
+    fclose(f);
+    text[len] = '\0';
+    for (char *line = text, *next; line != NULL; line = next) {
+        next = strchr(line, '\n');
+        if (next != NULL) {
+            *next++ = '\0';
+        }
+        char *hash = strchr(line, '#');
+        if (hash != NULL) {
+            *hash = '\0';
+        }
+        char *save, *word = strtok_r(line, " \t\r", &save);
+        struct in_addr a;
+        if (word == NULL || !inet_aton(word, &a) || a.s_addr != addr.s_addr) {
+            continue;
+        }
+        int n = 0;
+        while (n < max && (word = strtok_r(NULL, " \t\r", &save)) != NULL) {
+            names[n++] = word;
+        }
+        if (n > 0) {
+            return n;
         }
     }
-    snprintf(host, sizeof(host), "%s", name);
-    for (int i = 0; i < n; i++) {
-        addrs[i] = (char *)&addr[i];
+    return 0;
+}
+
+// addr's names into h and buf: 0, ERANGE, or ENOENT with *err set
+static int host_by_addr(const void *addr, socklen_t len, int family, struct hostent *h, char *buf, size_t size,
+                        int *err) {
+    static const uint8_t mapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
+    struct in_addr a;
+    if (addr != NULL && family == AF_INET && len >= 4) {
+        memcpy(&a.s_addr, addr, 4);
+    } else if (addr != NULL && family == AF_INET6 && len >= 16 && memcmp(addr, mapped, 12) == 0) {
+        memcpy(&a.s_addr, (const uint8_t *)addr + 12, 4);
+    } else {
+        *err = family == AF_INET || family == AF_INET6 ? HOST_NOT_FOUND : NO_RECOVERY;
+        return ENOENT;
     }
-    addrs[n] = NULL;
-    h.h_name = host;
-    h.h_aliases = no_aliases;
-    h.h_addrtype = AF_INET;
-    h.h_length = 4;
-    h.h_addr_list = addrs;
+    char *names[HOST_NAMES], own[256];
+    char *text = malloc(HOSTS_TEXT);
+    int n = text != NULL ? hosts_names(a, text, names, HOST_NAMES) : 0;
+    if (n == 0 && (ntohl(a.s_addr) >> 24) == 127) {
+        names[n++] = "localhost";
+    }
+    if (n == 0 && gethostname(own, sizeof(own)) == 0) {
+        struct in_addr mine[OWN_MAX];
+        int k = own_name4(own, mine, OWN_MAX);
+        for (int i = 0; i < k && n == 0; i++) {
+            if (mine[i].s_addr == a.s_addr) {
+                names[n++] = own;
+            }
+        }
+    }
+    int r = n > 0 ? pack_host(h, buf, size, names, n, &a, 1) : ENOENT;
+    free(text);
+    if (r == ENOENT) {
+        *err = HOST_NOT_FOUND;
+    }
+    return r;
+}
+
+ZDOS_WS2_NAME struct hostent *gethostbyname(const char *name) {
+    static struct hostent h;
+    static char buf[(OWN_MAX + 2) * (sizeof(char *) + 4) + 1024];
+    struct in_addr addr[OWN_MAX];
+    int n = name_addrs(name, addr, OWN_MAX);
+    char *names[1] = {(char *)name};
+    if (n == 0) {
+        h_errno = HOST_NOT_FOUND;
+        return NULL;
+    }
+    if (pack_host(&h, buf, sizeof(buf), names, 1, addr, n) != 0) {
+        h_errno = NO_RECOVERY;
+        return NULL;
+    }
     return &h;
 }
 
-struct servent *getservbyname(const char *name, const char *proto) {
+ZDOS_WEAK struct hostent *gethostbyname2(const char *name, int family) {
+    if (family == AF_INET) {
+        return gethostbyname(name);
+    }
+    h_errno = family == AF_INET6 ? NO_ADDRESS : NETDB_INTERNAL;
+    if (family != AF_INET6) {
+        errno = EAFNOSUPPORT;
+    }
+    return NULL;
+}
+
+ZDOS_WEAK int gethostbyname_r(const char *name, struct hostent *h, char *buf, size_t size, struct hostent **result,
+                              int *err) {
+    struct in_addr addr[OWN_MAX];
+    int n = name_addrs(name, addr, OWN_MAX);
+    char *names[1] = {(char *)name};
+    *result = NULL;
+    if (n == 0) {
+        *err = HOST_NOT_FOUND;
+        return ENOENT;
+    }
+    int r = pack_host(h, buf, size, names, 1, addr, n);
+    if (r != 0) {
+        *err = NETDB_INTERNAL;
+        return r;
+    }
+    *result = h;
+    return 0;
+}
+
+ZDOS_WS2_NAME struct hostent *gethostbyaddr(const void *addr, socklen_t len, int family) {
+    static struct hostent h;
+    static char buf[HOST_NAMES * (sizeof(char *) + 256) + 16];
+    int r = host_by_addr(addr, len, family, &h, buf, sizeof(buf), &h_errno);
+    if (r == ERANGE) {
+        h_errno = NO_RECOVERY;
+    }
+    return r == 0 ? &h : NULL;
+}
+
+ZDOS_WEAK int gethostbyaddr_r(const void *addr, socklen_t len, int family, struct hostent *h, char *buf,
+                              size_t size, struct hostent **result, int *err) {
+    *result = NULL;
+    int r = host_by_addr(addr, len, family, h, buf, size, err);
+    if (r == ERANGE) {
+        *err = NETDB_INTERNAL;
+    }
+    if (r == 0) {
+        *result = h;
+    }
+    return r;
+}
+
+ZDOS_WEAK const char *hstrerror(int err) {
+    switch (err) {
+        case NETDB_SUCCESS: return "Resolver Error 0 (no error)";
+        case HOST_NOT_FOUND: return "Unknown host";
+        case TRY_AGAIN: return "Host name lookup failure";
+        case NO_RECOVERY: return "Unknown server error";
+        case NO_DATA: return "No address associated with name";
+        case NETDB_INTERNAL: return "Resolver internal error";
+        default: return "Unknown resolver error";
+    }
+}
+
+ZDOS_WEAK void herror(const char *s) {
+    if (s != NULL && s[0] != '\0') {
+        fprintf(stderr, "%s: %s\n", s, hstrerror(h_errno));
+    } else {
+        fprintf(stderr, "%s\n", hstrerror(h_errno));
+    }
+}
+
+ZDOS_WS2_NAME struct servent *getservbyname(const char *name, const char *proto) {
     static struct servent se;
     static char *no_aliases[1];
     static char tcp[] = "tcp";
@@ -1067,6 +1389,53 @@ struct servent *getservbyname(const char *name, const char *proto) {
             se.s_port = htons(services[i].port);
             se.s_proto = proto != NULL ? (char *)proto : tcp;
             return &se;
+        }
+    }
+    return NULL;
+}
+
+ZDOS_WS2_NAME struct servent *getservbyport(int port, const char *proto) {
+    for (size_t i = 0; i < sizeof(services) / sizeof(services[0]); i++) {
+        if (htons(services[i].port) == (uint16_t)port) {
+            return getservbyname(services[i].name, proto);
+        }
+    }
+    return NULL;
+}
+
+static const struct {
+    const char *name, *alias;
+    int number;
+} protocols[] = {
+    {"ip", "IP", IPPROTO_IP}, {"icmp", "ICMP", IPPROTO_ICMP}, {"tcp", "TCP", IPPROTO_TCP},
+    {"udp", "UDP", IPPROTO_UDP}, {"ipv6", "IPv6", IPPROTO_IPV6}, {"ipv6-icmp", "IPv6-ICMP", IPPROTO_ICMPV6},
+    {"raw", "RAW", IPPROTO_RAW},
+};
+
+static struct protoent *protocol(size_t i) {
+    static struct protoent pe;
+    static char *aliases[2];
+    aliases[0] = (char *)protocols[i].alias;
+    pe.p_name = (char *)protocols[i].name;
+    pe.p_aliases = aliases;
+    pe.p_proto = protocols[i].number;
+    return &pe;
+}
+
+ZDOS_WS2_NAME struct protoent *getprotobyname(const char *name) {
+    for (size_t i = 0; name != NULL && i < sizeof(protocols) / sizeof(protocols[0]); i++) {
+        if (strcmp(protocols[i].name, name) == 0 || strcmp(protocols[i].alias, name) == 0 ||
+            (protocols[i].number == IPPROTO_ICMPV6 && strcmp(name, "icmpv6") == 0)) {
+            return protocol(i);
+        }
+    }
+    return NULL;
+}
+
+ZDOS_WS2_NAME struct protoent *getprotobynumber(int proto) {
+    for (size_t i = 0; i < sizeof(protocols) / sizeof(protocols[0]); i++) {
+        if (protocols[i].number == proto) {
+            return protocol(i);
         }
     }
     return NULL;
@@ -1534,6 +1903,30 @@ void *lsearch(const void *key, void *base, size_t *count, size_t size, int (*com
     return end;
 }
 
+ZDOS_WEAK void insque(void *element, void *pred) {
+    struct qelem *e = element, *p = pred;
+    if (p == NULL) { /* the first of a list that isn't a ring: */
+        e->q_forw = e->q_back = NULL;
+        return;
+    }
+    e->q_forw = p->q_forw;
+    e->q_back = p;
+    if (p->q_forw != NULL) {
+        p->q_forw->q_back = e;
+    }
+    p->q_forw = e;
+}
+
+ZDOS_WEAK void remque(void *element) {
+    struct qelem *e = element;
+    if (e->q_forw != NULL) {
+        e->q_forw->q_back = e->q_back;
+    }
+    if (e->q_back != NULL) {
+        e->q_back->q_forw = e->q_forw;
+    }
+}
+
 /* GETENTROPY, ARC4RANDOM: THE CPU'S GENERATOR, ELSE CLOCKS MIXED */
 
 static uint64_t mix64(uint64_t x) { /* splitmix64's finalizer */
@@ -1658,6 +2051,13 @@ uint32_t arc4random_uniform(uint32_t bound) {
 
 /* TTYNAME */
 /* The console is the only terminal (/dev/tty, sdk/README.md's POSIX paths) */
+
+ZDOS_WEAK char *ctermid(char *s) {
+    static char name[L_ctermid];
+    char *out = s != NULL ? s : name;
+    memcpy(out, "/dev/tty", sizeof("/dev/tty"));
+    return out;
+}
 
 int ttyname_r(int fd, char *buf, size_t len) {
     static const char tty[] = "/dev/tty";

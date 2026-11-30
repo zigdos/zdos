@@ -2,7 +2,8 @@
 # zdos-stubs [--arch=CPU] NAME LIST libNAME.a: a library's import
 # stubs, for C programs that call its functions by name (-lNAME).
 # LIST: the export table's order, as exports.def X(function) lines or
-# one slot a line (# comments).
+# one slot a line (# comments). P(function): a slot without a stub
+# (Windows' own programs': C programs take the C library's).
 set -euo pipefail
 self=$(readlink -f "$0")
 SDK=$(cd "$(dirname "$self")/.." && pwd)
@@ -19,7 +20,7 @@ name=$1 list=$2 out=$3
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 if grep -q '^X(' "$list"; then
-    sed -n 's/^X(\([^)]*\))[[:space:]]*$/\1/p' "$list" >"$tmp/funcs.txt"
+    sed -n -e 's/^X(\([^)]*\))[[:space:]]*$/\1/p' -e 's/^P([^)]*)[[:space:]]*$/-/p' "$list" >"$tmp/funcs.txt"
 else
     cp "$list" "$tmp/funcs.txt"
 fi

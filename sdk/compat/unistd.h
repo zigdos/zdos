@@ -1,4 +1,5 @@
 #pragma once
+#pragma GCC system_header
 #ifndef _ZDOS_UNISTD_H_
 #define _ZDOS_UNISTD_H_
 
@@ -23,6 +24,28 @@ extern "C" {
 #define SEEK_CUR 1
 #define SEEK_END 2
 #endif
+
+/* POSIX options the C library has */
+#ifndef _POSIX_THREADS
+#define _POSIX_THREADS 200809L
+#endif
+#define _POSIX_THREAD_ATTR_STACKSIZE 200809L
+#define _POSIX_THREAD_PRIO_INHERIT 200809L
+#define _POSIX_THREAD_PRIORITY_SCHEDULING 200809L
+#define _POSIX_THREAD_SAFE_FUNCTIONS 200809L
+#define _POSIX_PRIORITY_SCHEDULING 200809L
+#define _POSIX_TIMERS 200809L
+#define _POSIX_MONOTONIC_CLOCK 200809L
+#define _POSIX_CLOCK_SELECTION 200809L
+#define _POSIX_TIMEOUTS 200809L
+#define _POSIX_SEMAPHORES 200809L
+#define _POSIX_SPIN_LOCKS 200809L
+#define _POSIX_BARRIERS 200809L
+#define _POSIX_READER_WRITER_LOCKS 200809L
+#define _POSIX_MAPPED_FILES 200809L
+#define _POSIX_SPAWN 200809L
+#define _POSIX_FSYNC 200809L
+#define _POSIX_SAVED_IDS 1
 
 #define F_OK 0
 #define X_OK 1
@@ -101,6 +124,9 @@ int getpagesize(void);
 #define _SC_NPROCESSORS_ONLN 84
 #define _SC_PHYS_PAGES 85
 #define _SC_AVPHYS_PAGES 86
+#define _SC_GETGR_R_SIZE_MAX 69 /* -1: no fixed size */
+#define _SC_GETPW_R_SIZE_MAX 70
+#define _SC_TTY_NAME_MAX 72
 /* Limits of a file or folder: the same for all (limits.h) */
 long pathconf(const char *path, int name);
 long fpathconf(int fd, int name);
@@ -110,6 +136,9 @@ long fpathconf(int fd, int name);
 #define _PC_NAME_MAX 3
 #define _PC_PATH_MAX 4
 #define _PC_PIPE_BUF 5
+#define _PC_CHOWN_RESTRICTED 6
+#define _PC_NO_TRUNC 7
+#define _PC_VDISABLE 8
 
 /* The user the program runs as (ZDOS's users: \CONF\USERS.CFG, see pwd.h):
    real, effective and saved, as on Unix; root (0) may change them, others
@@ -131,6 +160,15 @@ char *getlogin(void);
 /* ext2 keeps owners: (uid_t)-1 / (gid_t)-1 leave one as it is; FAT has none */
 int chown(const char *path, uid_t owner, gid_t group);
 int gethostname(char *name, size_t len);
+int getlogin_r(char *buf, size_t size);
+/* EPERM: HOSTNAME is set with SET; no domain: "(none)" */
+int sethostname(const char *name, size_t len);
+int getdomainname(char *name, size_t len);
+int setdomainname(const char *name, size_t len);
+/* _CS_PATH: the boot drive's \APPS */
+#define _CS_PATH 0
+size_t confstr(int name, char *buf, size_t len);
+int nice(int inc); /* setpriority's */
 
 /* FAT has no links: readlink finds none (EINVAL; ENOENT if the path isn't
    there), symlink and link fail with EPERM */
@@ -150,11 +188,29 @@ pid_t gettid(void); /* the task's id */
    id, setpgid does nothing) */
 pid_t setsid(void);
 int setpgid(pid_t pid, pid_t pgid);
+pid_t getpgrp(void);
+pid_t getpgid(pid_t pid);
+pid_t getsid(pid_t pid);
+/* The console's group is the caller's */
+pid_t tcgetpgrp(int fd);
+int tcsetpgrp(int fd, pid_t pgrp);
+/* No fork: the program goes on in front, its standard streams /dev/null
+   (unless noclose) and the current directory the root (unless nochdir) */
+int daemon(int nochdir, int noclose);
 int chroot(const char *path); /* EPERM */
 int fchown(int fd, uid_t owner, gid_t group); /* a directory descriptor's only */
 int lchown(const char *path, uid_t owner, gid_t group);
 int fdatasync(int fd);
 int pipe2(int fds[2], int flags); /* O_NONBLOCK, O_CLOEXEC */
+int dup3(int fd, int new_fd, int flags); /* O_CLOEXEC */
+/* Read and written over (offsets NULL: the files' positions) */
+ssize_t copy_file_range(int in, off_t *in_off, int out, off_t *out_off, size_t len, unsigned int flags);
+/* fcntl's record locks from the file position, len bytes (0: to the end) */
+#define F_ULOCK 0
+#define F_LOCK 1
+#define F_TLOCK 2
+#define F_TEST 3
+int lockf(int fd, int cmd, off_t len);
 int getdtablesize(void); /* sysconf(_SC_OPEN_MAX) */
 
 /* The *at functions: path relative to a directory descriptor (openat with
@@ -164,6 +220,8 @@ int faccessat(int dirfd, const char *path, int mode, int flags);
 int unlinkat(int dirfd, const char *path, int flags);
 ssize_t readlinkat(int dirfd, const char *path, char *buf, size_t size);
 int linkat(int olddirfd, const char *old, int newdirfd, const char *new_, int flags); /* EPERM */
+int symlinkat(const char *target, int dirfd, const char *path); /* EPERM */
+int fchownat(int dirfd, const char *path, uid_t owner, gid_t group, int flags);
 
 /* getopt and its variables (getopt.h has getopt_long too) */
 extern char *optarg;

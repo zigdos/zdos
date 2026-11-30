@@ -1,4 +1,5 @@
 #pragma once
+#pragma GCC system_header
 #ifndef _ZDOS_PTHREAD_H_
 #define _ZDOS_PTHREAD_H_
 
@@ -40,6 +41,10 @@ typedef int pthread_once_t;
 #define PTHREAD_PROCESS_PRIVATE 0
 #define PTHREAD_PROCESS_SHARED 1
 #define PTHREAD_BARRIER_SERIAL_THREAD (-1)
+#define PTHREAD_SCOPE_SYSTEM 0
+#define PTHREAD_SCOPE_PROCESS 1 /* ENOTSUP: each thread is a task */
+#define PTHREAD_MUTEX_STALLED 0
+#define PTHREAD_MUTEX_ROBUST 1
 
 typedef struct {
     size_t stack_size; /* 0: 64 KiB */
@@ -84,6 +89,9 @@ typedef struct {
 } pthread_rwlock_t;
 #define PTHREAD_RWLOCK_INITIALIZER {0, 0, 0, 0}
 
+/* Spins on a word, yielding the CPU now and then */
+typedef volatile uint32_t pthread_spinlock_t;
+
 typedef struct {
     unsigned count;
     uint32_t waiting; /* arrived this round */
@@ -99,7 +107,18 @@ pthread_t pthread_self(void);
 int pthread_equal(pthread_t a, pthread_t b);
 int pthread_kill(pthread_t thread, int sig);
 int pthread_cancel(pthread_t thread);
+/* Accepted, *old ENABLE and DEFERRED: nothing is cancelled */
+#define PTHREAD_CANCEL_ENABLE 0
+#define PTHREAD_CANCEL_DISABLE 1
+#define PTHREAD_CANCEL_DEFERRED 0
+#define PTHREAD_CANCEL_ASYNCHRONOUS 1
+int pthread_setcancelstate(int state, int *old);
+int pthread_setcanceltype(int type, int *old);
+void pthread_testcancel(void);
 int pthread_once(pthread_once_t *once, void (*init)(void));
+int pthread_yield(void);
+/* No fork: the handlers are kept, never called */
+int pthread_atfork(void (*prepare)(void), void (*parent)(void), void (*child)(void));
 int pthread_setschedparam(pthread_t thread, int policy, const struct sched_param *param);
 int pthread_getschedparam(pthread_t thread, int *policy, struct sched_param *param);
 int pthread_setaffinity_np(pthread_t thread, size_t size, const cpu_set_t *set);
@@ -113,6 +132,10 @@ int pthread_attr_setstacksize(pthread_attr_t *attr, size_t size);
 int pthread_attr_getstacksize(const pthread_attr_t *attr, size_t *size);
 /* The stack's size only (its address: NULL); no guard size to set */
 int pthread_attr_getstack(const pthread_attr_t *attr, void **addr, size_t *size);
+/* The size only: ZDOS gives the thread a stack of its own */
+int pthread_attr_setstack(pthread_attr_t *attr, void *addr, size_t size);
+int pthread_attr_setscope(pthread_attr_t *attr, int scope);
+int pthread_attr_getscope(const pthread_attr_t *attr, int *scope);
 int pthread_attr_getguardsize(const pthread_attr_t *attr, size_t *size);
 int pthread_attr_setguardsize(pthread_attr_t *attr, size_t size);
 int pthread_getattr_np(pthread_t thread, pthread_attr_t *attr); /* ENOSYS */
@@ -137,6 +160,11 @@ int pthread_mutexattr_gettype(const pthread_mutexattr_t *attr, int *type);
 int pthread_mutexattr_setprotocol(pthread_mutexattr_t *attr, int protocol);
 int pthread_mutexattr_getprotocol(const pthread_mutexattr_t *attr, int *protocol);
 int pthread_mutexattr_setpshared(pthread_mutexattr_t *attr, int shared);
+/* Robust is kept as asked, but an owner that ends isn't noticed: no
+   EOWNERDEAD, so pthread_mutex_consistent always fails (EINVAL) */
+int pthread_mutexattr_setrobust(pthread_mutexattr_t *attr, int robust);
+int pthread_mutexattr_getrobust(const pthread_mutexattr_t *attr, int *robust);
+int pthread_mutex_consistent(pthread_mutex_t *m);
 int pthread_mutex_init(pthread_mutex_t *m, const pthread_mutexattr_t *attr);
 int pthread_mutex_lock(pthread_mutex_t *m);
 int pthread_mutex_trylock(pthread_mutex_t *m);
@@ -151,6 +179,8 @@ int pthread_condattr_getclock(const pthread_condattr_t *attr, clockid_t *clock);
 int pthread_cond_init(pthread_cond_t *c, const pthread_condattr_t *attr);
 int pthread_cond_wait(pthread_cond_t *c, pthread_mutex_t *m);
 int pthread_cond_timedwait(pthread_cond_t *c, pthread_mutex_t *m, const struct timespec *abstime);
+/* abstime on clock (CLOCK_REALTIME or CLOCK_MONOTONIC) */
+int pthread_cond_clockwait(pthread_cond_t *c, pthread_mutex_t *m, clockid_t clock, const struct timespec *abstime);
 int pthread_cond_signal(pthread_cond_t *c);
 int pthread_cond_broadcast(pthread_cond_t *c);
 int pthread_cond_destroy(pthread_cond_t *c);
@@ -168,6 +198,12 @@ int pthread_rwlock_destroy(pthread_rwlock_t *l);
 int pthread_barrier_init(pthread_barrier_t *b, const void *attr, unsigned count);
 int pthread_barrier_wait(pthread_barrier_t *b);
 int pthread_barrier_destroy(pthread_barrier_t *b);
+
+int pthread_spin_init(pthread_spinlock_t *l, int shared);
+int pthread_spin_destroy(pthread_spinlock_t *l);
+int pthread_spin_lock(pthread_spinlock_t *l);
+int pthread_spin_trylock(pthread_spinlock_t *l);
+int pthread_spin_unlock(pthread_spinlock_t *l);
 
 #ifdef __cplusplus
 }

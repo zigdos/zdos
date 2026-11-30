@@ -4,6 +4,7 @@
    On the API's groups gfx, keyb, console and sound; sdk/README.md has more. */
 #ifndef ZDOS_MEDIA_H
 #define ZDOS_MEDIA_H
+#pragma GCC system_header
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -29,15 +30,23 @@ typedef struct {
     int out_w, out_h;    /* what ZDOS is given (scaled to fit) */
     bool true_color;     /* false: VGA (BIOS without VESA) */
     int colors;          /* true color: 0, else 256 or 16 */
+    bool windowed;       /* in a ZWIN window: zdos_input_poll has its events */
 } zdos_display_info;
 
 /* Graphics for pictures of width x height in format, again for another size.
+   With ZWIN running, in a window of its own (full screen when the picture
+   would fill the screen anyway; F11 switches), else on the screen.
    A picture larger than the screen is scaled down to fit (nearest pixel, the
    shape kept), a smaller one is shown centered, scaled up by a whole number.
    BIOS: 320 x 200 in 256 colors (palette pictures as they are, others dithered
    to 3-3-2), larger ones in 640 x 480 with 16 colors (dithered). False with the
    reason in programs->last_error. */
 bool zdos_display_open(int width, int height, int format);
+/* The program's own choice in a ZWIN window, now and for the next
+   open: full screen (minimized when another window is activated, as
+   a game on Windows) or a window; F11 is then the program's key.
+   Without ZWIN nothing */
+void zdos_display_fullscreen(bool on);
 /* INDEX8: colors first.. as red, green, blue bytes */
 void zdos_display_palette(int first, int count, const uint8_t *rgb);
 /* Shows a picture: rows of pitch bytes (0: width times the pixel size) */
@@ -45,6 +54,11 @@ void zdos_display_present(const void *pixels, int pitch);
 /* ZDOS's arrow pointer (as gfx.zig's) drawn into each picture at x, y
    (the picture's pixels) */
 void zdos_display_cursor(int x, int y, bool shown);
+/* The pointer's shape (the arrow until set; a link's hand, text's
+   I-beam): ZWIN's over its window, else drawn into the picture at
+   zdos_display_cursor's place */
+enum { ZDOS_POINTER_NONE, ZDOS_POINTER_ARROW, ZDOS_POINTER_HAND, ZDOS_POINTER_TEXT };
+void zdos_display_pointer(int shape);
 void zdos_display_get(zdos_display_info *info);
 /* Back to text (the program's end does it too) */
 void zdos_display_close(void);
@@ -59,6 +73,11 @@ enum {
     ZDOS_EVENT_MOUSE_WHEEL,   /* dy steps, positive toward the user */
     ZDOS_EVENT_FOCUS_GAINED,  /* the program's tab came to the front */
     ZDOS_EVENT_FOCUS_LOST,    /* ... went behind another (Alt+Tab) */
+    ZDOS_EVENT_QUIT,          /* the window's close button (in ZWIN); a
+                                 second one ends the program */
+    ZDOS_EVENT_RESIZE,        /* x, y: the picture size that fills the
+                                 window now (zdos_display_open with it);
+                                 else the picture is scaled to it */
 };
 
 typedef struct {

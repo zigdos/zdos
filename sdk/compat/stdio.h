@@ -1,4 +1,5 @@
 #pragma once
+#pragma GCC system_header
 #ifndef _ZDOS_STDIO_H_
 #define _ZDOS_STDIO_H_
 
@@ -103,6 +104,11 @@ int vsscanf(const char *str, const char *format, va_list ap);
 /* The text in new memory (*out, free it with free); its length, or -1 */
 int asprintf(char **out, const char *format, ...);
 int vasprintf(char **out, const char *format, va_list ap);
+/* To a descriptor (not for Win32 programs, whose code has its own) */
+#ifndef _WIN32
+int dprintf(int fd, const char *format, ...);
+int vdprintf(int fd, const char *format, va_list ap);
+#endif
 
 /* POSIX getline / getdelim: *line grows with realloc. */
 ssize_t getline(char **line, size_t *size, FILE *stream);
@@ -111,6 +117,22 @@ ssize_t getdelim(char **line, size_t *size, int delim, FILE *stream);
 /* Streams in memory, as POSIX (fmemopen writing past the end: ENOSPC). */
 FILE *fmemopen(void *buf, size_t size, const char *mode);
 FILE *open_memstream(char **ptr, size_t *size);
+
+/* Streams on the program's functions: glibc's fopencookie (a NULL
+   function: EOF, or EBADF for seek) and BSD's funopen */
+typedef ssize_t cookie_read_function_t(void *cookie, char *buf, size_t size);
+typedef ssize_t cookie_write_function_t(void *cookie, const char *buf, size_t size);
+typedef int cookie_seek_function_t(void *cookie, off_t *offset, int whence);
+typedef int cookie_close_function_t(void *cookie);
+typedef struct {
+    cookie_read_function_t *read;
+    cookie_write_function_t *write;
+    cookie_seek_function_t *seek;
+    cookie_close_function_t *close;
+} cookie_io_functions_t;
+FILE *fopencookie(void *cookie, const char *mode, cookie_io_functions_t io);
+FILE *funopen(const void *cookie, int (*readfn)(void *, char *, int), int (*writefn)(void *, const char *, int),
+              off_t (*seekfn)(void *, off_t, int), int (*closefn)(void *));
 
 /* "w": the command runs at pclose with what was written (one program
    at a time). pclose returns the command's ERRORLEVEL, or -1. */
@@ -146,6 +168,11 @@ void perror(const char *s);
 int remove(const char *path); /* a file, or an empty directory */
 int rename(const char *from, const char *to); /* an existing file at to is replaced */
 int renameat(int fromdir, const char *from, int todir, const char *to); /* fcntl.h's AT_FDCWD */
+/* RENAME_NOREPLACE only (EINVAL for the others) */
+#define RENAME_NOREPLACE 1
+#define RENAME_EXCHANGE 2
+#define RENAME_WHITEOUT 4
+int renameat2(int fromdir, const char *from, int todir, const char *to, unsigned int flags);
 
 /* Temporary files go in the TEMP variable's folder (ENOENT when TEMP is
    unset or empty), named ZDnnnnnn.TMP. No exclusive create: checking and
@@ -157,6 +184,11 @@ FILE *tmpfile(void);
 /* zdos: an empty file at a free name in TEMP, its path written to
    out (size bytes). 0, or -1 with errno. Used for os.tmpname. */
 int zdos_tmpname_create(char *out, size_t size);
+#define L_ctermid 16
+char *ctermid(char *s); /* "/dev/tty" */
+/* A free name in TMPDIR, else dir, else TEMP, starting with prefix (at
+   most five characters of it); in new memory */
+char *tempnam(const char *dir, const char *prefix);
 
 #ifdef __cplusplus
 }

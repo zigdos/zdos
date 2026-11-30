@@ -1,4 +1,5 @@
 #pragma once
+#pragma GCC system_header
 #ifndef _ZDOS_NETINET_TCP_H_
 #define _ZDOS_NETINET_TCP_H_
 

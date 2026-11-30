@@ -22,6 +22,7 @@
 #include "wchar.h"
 #include "getopt.h"
 #include "fnmatch.h"
+#include "malloc.h"
 #include "pwd.h"
 #include "sys/utsname.h"
 #include "zdos.h"
@@ -273,6 +274,20 @@ void *memalign(size_t alignment, size_t size) {
 
 void *valloc(size_t size) {
     return aligned_alloc(4096, size);
+}
+
+ZDOS_WEAK void *pvalloc(size_t size) {
+    if (size > SIZE_MAX - 4095) {
+        zdos_errno = ENOMEM;
+        return NULL;
+    }
+    return aligned_alloc(4096, size == 0 ? 4096 : (size + 4095) & ~(size_t)4095);
+}
+
+ZDOS_WEAK struct mallinfo mallinfo(void) {
+    struct mallinfo m;
+    memset(&m, 0, sizeof(m));
+    return m;
 }
 
 size_t malloc_usable_size(void *ptr) {
@@ -1328,15 +1343,51 @@ void *bsearch(const void *key, const void *base, size_t count, size_t size, int 
     return NULL;
 }
 
-static uint64_t rand_state = 1;
+/* rand_seed, or the program's bytes (8 of them, maybe unaligned) that
+   initstate and setstate point it at */
+static uint64_t rand_seed = 1;
+static unsigned char *rand_state = (unsigned char *)&rand_seed;
 
 int rand(void) {
-    rand_state = rand_state * 6364136223846793005ULL + 1442695040888963407ULL;
-    return (int)(rand_state >> 33);
+    uint64_t x;
+    __builtin_memcpy(&x, rand_state, sizeof(x));
+    x = x * 6364136223846793005ULL + 1442695040888963407ULL;
+    __builtin_memcpy(rand_state, &x, sizeof(x));
+    return (int)(x >> 33);
 }
 
 void srand(unsigned int seed) {
-    rand_state = seed;
+    uint64_t x = seed;
+    __builtin_memcpy(rand_state, &x, sizeof(x));
+}
+
+ZDOS_WEAK char *initstate(unsigned int seed, char *state, size_t size) {
+    if (state == NULL || size < 8) {
+        zdos_errno = EINVAL;
+        return NULL;
+    }
+    char *old = (char *)rand_state;
+    rand_state = (unsigned char *)state;
+    srand(seed);
+    return old;
+}
+
+ZDOS_WEAK char *setstate(char *state) {
+    if (state == NULL) {
+        zdos_errno = EINVAL;
+        return NULL;
+    }
+    char *old = (char *)rand_state;
+    rand_state = (unsigned char *)state;
+    return old;
+}
+
+long random(void) {
+    return rand();
+}
+
+void srandom(unsigned int seed) {
+    srand(seed);
 }
 
 /* VARIABLES AND COMMANDS */
@@ -1669,6 +1720,8 @@ void __assert_fail(const char *expr, const char *file, int line) {
 void (*zdos_signal_handlers[ZDOS_NSIG])(int);
 uint64_t zdos_signal_masks[ZDOS_NSIG]; /* sigaction's sa_mask */
 int zdos_signal_flags[ZDOS_NSIG];      /* sigaction's sa_flags */
+uint64_t zdos_signals_waited;
+bool (*zdos_sigwait_hook)(int sig);
 #define signal_handlers zdos_signal_handlers
 
 static void sync_ctrl_c(void) {
@@ -1682,6 +1735,9 @@ static void sync_ctrl_c(void) {
    ZDOS meanwhile */
 static void ZDOS_CALL signal_dispatch(int sig) {
     if (sig <= 0 || sig >= ZDOS_NSIG) {
+        return;
+    }
+    if (zdos_sigwait_hook != NULL && zdos_sigwait_hook(sig)) {
         return;
     }
     void (*handler)(int) = signal_handlers[sig];
@@ -1722,7 +1778,9 @@ void zdos_signals_sync(void) {
         ignored |= 1; /* bit 0: no status kept for this program's ended children */
     }
     for (int sig = 1; sig < ZDOS_NSIG - 1; sig++) {
-        if (signal_handlers[sig] == SIG_IGN) {
+        if ((zdos_signals_waited >> sig) & 1) {
+            caught |= (uint64_t)1 << sig;
+        } else if (signal_handlers[sig] == SIG_IGN) {
             ignored |= (uint64_t)1 << sig;
         } else if (signal_handlers[sig] != SIG_DFL) {
             caught |= (uint64_t)1 << sig;
@@ -2219,6 +2277,10 @@ time_t mktime(struct tm *tm) {
     return t;
 }
 
+ZDOS_WEAK time_t timelocal(struct tm *tm) {
+    return mktime(tm);
+}
+
 // Sleeps ms; a signal (metal) ends it early: the milliseconds left then
 static uint64_t sleep_ms(uint64_t ms) {
     if (zdos == NULL || zdos->time->nap == NULL) {
@@ -2302,10 +2364,11 @@ static uint64_t mono_step(void) {
 
 /* The clock's seconds at the first call, then the counter on top of them:
    fractions of a second, and it never runs backwards */
+static bool have_base; /* cleared when the clock is set */
+
 static void realtime(struct timespec *ts) {
     static time_t base_sec;
     static uint64_t base_ns;
-    static bool have_base;
     uint64_t now = mono_nanos();
     if (!have_base) {
         base_sec = time(NULL);
@@ -2384,6 +2447,38 @@ int gettimeofday(struct timeval *tv, void *tz) {
     tv->tv_sec = ts.tv_sec;
     tv->tv_usec = (suseconds_t)(ts.tv_nsec / 1000);
     return 0;
+}
+
+/* ZDOS's clock keeps local time, to the second */
+ZDOS_WEAK int clock_settime(clockid_t id, const struct timespec *ts) {
+    struct tm tm;
+    time_t t = ts != NULL ? ts->tv_sec : 0;
+    if (id != CLOCK_REALTIME || ts == NULL || ts->tv_nsec < 0 || ts->tv_nsec >= 1000000000L ||
+        localtime_r(&t, &tm) == NULL || tm.tm_year + 1900 < 1 || tm.tm_year + 1900 > 65535) {
+        zdos_errno = EINVAL;
+        return -1;
+    }
+    zdos_time zt = {(uint16_t)(tm.tm_year + 1900), (uint8_t)(tm.tm_mon + 1), (uint8_t)tm.tm_mday,
+                    (uint8_t)tm.tm_hour, (uint8_t)tm.tm_min, (uint8_t)tm.tm_sec, 0};
+    if (zdos == NULL || zdos->time->set == NULL || !zdos->time->set(&zt)) {
+        zdos_errno = EPERM;
+        return -1;
+    }
+    have_base = false;
+    return 0;
+}
+
+ZDOS_WEAK int settimeofday(const struct timeval *tv, const void *tz) {
+    (void)tz;
+    if (tv == NULL) {
+        return 0;
+    }
+    if (tv->tv_usec < 0 || tv->tv_usec >= 1000000) {
+        zdos_errno = EINVAL;
+        return -1;
+    }
+    struct timespec ts = {tv->tv_sec, (long)tv->tv_usec * 1000};
+    return clock_settime(CLOCK_REALTIME, &ts);
 }
 
 /* strftime in the "C" locale; E and O modifiers ignored. %z and %Z
@@ -3134,6 +3229,26 @@ static void fmt_float(fmt_out *o, const fmt_spec *sp, double v, char conv) {
 enum { LEN_NONE, LEN_HH, LEN_H, LEN_L, LEN_LL, LEN_J, LEN_Z, LEN_T, LEN_BIG_L };
 
 /* c as UTF-8 into out (up to 4 bytes); the count. Not a character: U+FFFD */
+/* The program's wchar_t in bits: 16 for a Win32 one (its start sets
+   it), whose %ls and %lc are UTF-16, as on Windows */
+int zdos_wchar_bits = 32;
+
+/* A wide string's next character: s's 16-bit or 32-bit units */
+static uint32_t wide_next(const void **s) {
+    if (zdos_wchar_bits == 16) {
+        const uint16_t *p = *s;
+        uint32_t c = *p++;
+        if (c >= 0xD800 && c < 0xDC00 && *p >= 0xDC00 && *p < 0xE000)
+            c = 0x10000 + ((c - 0xD800) << 10) + (*p++ - 0xDC00);
+        *s = p;
+        return c;
+    }
+    const uint32_t *p = *s;
+    uint32_t c = *p++;
+    *s = p;
+    return c;
+}
+
 static size_t utf8_put(uint32_t c, char *out) {
     if (c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF)) {
         c = 0xFFFD;
@@ -3276,15 +3391,17 @@ static void format(fmt_out *o, const char *f, va_list *ap) {
             }
             case 's': {
                 if (len == LEN_L) { /* %ls: a wide string, as UTF-8; precision in bytes */
-                    const wchar_t *w = va_arg(*ap, const wchar_t *);
+                    const void *w = va_arg(*ap, const void *);
+                    static const uint16_t null16[] = {'(', 'n', 'u', 'l', 'l', ')', 0};
+                    static const uint32_t null32[] = {'(', 'n', 'u', 'l', 'l', ')', 0};
                     if (w == NULL) {
-                        w = L"(null)";
+                        w = zdos_wchar_bits == 16 ? (const void *)null16 : (const void *)null32;
                     }
                     char buf[512];
                     size_t n = 0;
-                    for (; *w != 0; ++w) {
+                    for (uint32_t c; (c = wide_next(&w)) != 0;) {
                         char u[4];
-                        size_t k = utf8_put((uint32_t)*w, u);
+                        size_t k = utf8_put(c, u);
                         if (n + k > sizeof(buf) || (sp.precision >= 0 && n + k > (size_t)sp.precision)) {
                             break;
                         }
@@ -4235,7 +4352,12 @@ int uname(struct utsname *u) {
     return 0;
 }
 
-int gethostname(char *name, size_t len) {
+/* Weak: a Win32 program linking WS2.ZDL's stubs gets Windows' (same names) */
+#ifndef ZDOS_WS2_NAME
+#define ZDOS_WS2_NAME __attribute__((weak))
+#endif
+
+ZDOS_WS2_NAME int gethostname(char *name, size_t len) {
     const char *host = env_or("HOSTNAME", "zdos");
     if (strlen(host) >= len) {
         errno = ENAMETOOLONG;

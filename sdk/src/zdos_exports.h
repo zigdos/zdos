@@ -21,9 +21,20 @@ enum { zdos_exports_count_ = 0
 };
 #undef X
 
+/* After the slots (past what the count covers, so no reader
+ * sees them): ZNAM and the list itself, the functions' names for
+ * KERNEL.ZDL's GetProcAddress (Win32 programs' own DLLs) */
+#define X(f) "X(" #f ")\n"
+static const char zdos_exports_names_[] =
+#include ZDOS_EXPORTS
+    "";
+#undef X
+
 #define X(f) (const void *)f,
 const void *const zdos_library[] = {
     (const void *)(uintptr_t)zdos_exports_count_,
 #include ZDOS_EXPORTS
+    (const void *)(uintptr_t)0x4D414E5AU, /* "ZNAM" */
+    zdos_exports_names_,
 };
 #undef X

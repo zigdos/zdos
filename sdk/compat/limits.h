@@ -1,4 +1,5 @@
 #pragma once
+#pragma GCC system_header
 #ifndef _ZDOS_LIMITS_H_
 #define _ZDOS_LIMITS_H_
 

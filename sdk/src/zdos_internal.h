@@ -106,7 +106,19 @@ bool zdos_spawn_env_works(void);
 /* Directory descriptors (zdos_linux.c) are told of close and closedir
    through these, set once the first is made; a DIR's path, for dirfd */
 extern void (*zdos_close_hook)(int fd);
+/* The hook's function (zdos_fdwatch.c): directory descriptors,
+   timerfds and inotify instances forget fd */
+void zdos_fd_closed(int fd);
+/* The program's first task: getpid's (zdos_crt0.c sets it) */
+extern uint32_t zdos_main_task;
+bool zdos_dirfd_forget(int fd);
 extern void (*zdos_closedir_hook)(DIR *dir);
+/* open of a directory for reading: a directory descriptor (set by
+   zdos_linux.c's constructor; NULL: EISDIR); fstat's path of one */
+extern int (*zdos_open_dir_hook)(const char *path);
+extern const char *(*zdos_dirfd_path_hook)(int fd);
+/* dup's: new_fd a directory descriptor too if fd is one */
+extern void (*zdos_dirfd_dup_hook)(int fd, int new_fd);
 const char *zdos_dir_path(DIR *dir);
 
 /* setenv and unsetenv (value NULL) tell environ (zdos_linux.c) through this;
@@ -158,6 +170,15 @@ extern void (*zdos_signal_handlers[ZDOS_NSIG])(int);
 extern uint64_t zdos_signal_masks[ZDOS_NSIG];
 extern int zdos_signal_flags[ZDOS_NSIG];
 void zdos_signals_sync(void);
+/* sigwait's (zdos_posix.c): the signals waited for count as caught, and
+   the hook takes one of them for the waiting thread (true) before its
+   handler would run */
+extern uint64_t zdos_signals_waited;
+extern bool (*zdos_sigwait_hook)(int sig);
+
+/* BSD and glibc names that programs also define for themselves: weak,
+   so a program's own wins */
+#define ZDOS_WEAK __attribute__((weak))
 
 /* The running task's CPU milliseconds (clock_gettime, getrusage) */
 uint64_t zdos_own_cpu_ms(void);

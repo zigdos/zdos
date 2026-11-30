@@ -209,7 +209,7 @@ fn compile(b: *std.Build, e: Edition, binutils: []const u8) *std.Build.Step {
     }
 
     // C APPS (apps/posix, on the C SDK)
-    const sdk_sources = [_][]const u8{ "zdos_crt0.c", "zdos_libc.c", "zdos_fs.c", "zdos_posix.c", "zdos_setjmp.c", "zdos_mathl.c", "zdos_math_x87.c", "zdos_wchar.c", "zdos_unix.c", "zdos_regex.c", "zdos_net.c", "zdos_complex.c", "zdos_fenv.c", "zdos_cxx.c", "zdos_tls.c", "zdos_display.c", "zdos_input.c", "zdos_audio.c", "zdos_linux.c", "zdos_kqueue.c" };
+    const sdk_sources = [_][]const u8{ "zdos_crt0.c", "zdos_libc.c", "zdos_fs.c", "zdos_posix.c", "zdos_setjmp.c", "zdos_mathl.c", "zdos_math_x87.c", "zdos_wchar.c", "zdos_unix.c", "zdos_regex.c", "zdos_net.c", "zdos_complex.c", "zdos_fenv.c", "zdos_cxx.c", "zdos_tls.c", "zdos_display.c", "zdos_input.c", "zdos_audio.c", "zdos_linux.c", "zdos_kqueue.c", "zdos_fdwatch.c", "zdos_extras.c" };
     const libm_sources = sourceFiles(b, "sdk/src/libm");
     // Pre-included headers by full path, so the build cache follows them:
     const libm_flags = &.{ "-ffreestanding", "-fno-builtin", "-D_IEEE_LIBM", "-D__HAVE_LONG_DOUBLE", "-include", b.pathFromRoot("sdk/compat/sys/cdefs.h"), "-include", b.pathFromRoot("sdk/compat/endian.h"), "-w" };

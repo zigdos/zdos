@@ -1,4 +1,5 @@
 #pragma once
+#pragma GCC system_header
 #ifndef _ZDOS_SPAWN_H_
 #define _ZDOS_SPAWN_H_
 
@@ -12,7 +13,7 @@ extern "C" {
 
 /* Metal editions only (elsewhere ENOSYS). The child gets only descriptors
    0-2 (as the file actions leave them); envp is ignored; of the attributes
-   only the priority counts. */
+   only the priority and the scheduling policy count. */
 
 struct zdos_spawn_action;
 
@@ -26,6 +27,7 @@ typedef struct {
     sigset_t sigmask;
     sigset_t sigdefault;
     int priority; /* -1: the parent's */
+    int policy;   /* -1: the parent's */
 } posix_spawnattr_t;
 
 #define POSIX_SPAWN_RESETIDS 0x01
@@ -57,6 +59,8 @@ int posix_spawnattr_getsigdefault(const posix_spawnattr_t *attr, sigset_t *set);
 int posix_spawnattr_setschedparam(posix_spawnattr_t *attr, const struct sched_param *param);
 int posix_spawnattr_getschedparam(const posix_spawnattr_t *attr, struct sched_param *param);
 int posix_spawnattr_setpgroup(posix_spawnattr_t *attr, pid_t group);
+int posix_spawnattr_setschedpolicy(posix_spawnattr_t *attr, int policy);
+int posix_spawnattr_getschedpolicy(const posix_spawnattr_t *attr, int *policy);
 
 #ifdef __cplusplus
 }

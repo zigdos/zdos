@@ -1,4 +1,5 @@
 #pragma once
+#pragma GCC system_header
 #ifndef _ZDOS_NETDB_H_
 #define _ZDOS_NETDB_H_
 
@@ -37,6 +38,12 @@ struct servent {
     char *s_proto;
 };
 
+struct protoent {
+    char *p_name;
+    char **p_aliases;
+    int p_proto;
+};
+
 #define AI_PASSIVE 1
 #define AI_CANONNAME 2
 #define AI_NUMERICHOST 4
@@ -59,7 +66,34 @@ void freeaddrinfo(struct addrinfo *res);
 const char *gai_strerror(int code);
 int getnameinfo(const struct sockaddr *addr, socklen_t len, char *host, socklen_t hostlen, char *serv, socklen_t servlen, int flags);
 struct hostent *gethostbyname(const char *name);
+/* AF_INET only (AF_INET6: NULL, NO_ADDRESS) */
+struct hostent *gethostbyname2(const char *name, int family);
+/* An address's name: HOSTS.CFG's, "localhost" or the machine's own, else
+   NULL with HOST_NOT_FOUND (no reverse DNS) */
+struct hostent *gethostbyaddr(const void *addr, socklen_t len, int family);
+/* Into buf: 0, ERANGE when buf is too small, or ENOENT when not found
+   (*err says why) */
+int gethostbyname_r(const char *name, struct hostent *h, char *buf, size_t size, struct hostent **result,
+                    int *err);
+int gethostbyaddr_r(const void *addr, socklen_t len, int family, struct hostent *h, char *buf, size_t size,
+                    struct hostent **result, int *err);
+/* Why gethostbyname failed: */
+extern int h_errno;
+#define NETDB_INTERNAL (-1)
+#define NETDB_SUCCESS 0
+#define HOST_NOT_FOUND 1
+#define TRY_AGAIN 2
+#define NO_RECOVERY 3
+#define NO_DATA 4
+#define NO_ADDRESS NO_DATA
+const char *hstrerror(int err);
+void herror(const char *s);
 struct servent *getservbyname(const char *name, const char *proto);
+/* port in network order */
+struct servent *getservbyport(int port, const char *proto);
+/* ip icmp tcp udp ipv6 icmpv6 raw */
+struct protoent *getprotobyname(const char *name);
+struct protoent *getprotobynumber(int proto);
 
 #ifdef __cplusplus
 }

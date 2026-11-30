@@ -1,4 +1,5 @@
 #pragma once
+#pragma GCC system_header
 #ifndef _ZDOS_SYS_MMAN_H_
 #define _ZDOS_SYS_MMAN_H_
 
@@ -69,6 +70,15 @@ int munlockall(void);
 #define MREMAP_MAYMOVE 1
 #define MREMAP_FIXED 2
 void *mremap(void *old_address, size_t old_size, size_t new_size, int flags, ...);
+
+/* memfd_create: a file in memory (ftruncate sizes it). shm_open: a file
+   in TEMP's folder, so other programs see a mapping's writes after
+   msync or munmap */
+#define MFD_CLOEXEC 1
+#define MFD_ALLOW_SEALING 2
+int memfd_create(const char *name, unsigned int flags);
+int shm_open(const char *name, int flags, mode_t mode);
+int shm_unlink(const char *name);
 
 #ifdef __cplusplus
 }

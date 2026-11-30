@@ -182,7 +182,76 @@ static void poll_presses(void) {
     }
 }
 
+/* Another source of events instead of ZDOS's keys and mouse (the
+   display's ZWIN window, zdos_display.c): pump calls it, it feeds
+   them in with zdos_input_feed_* */
+void (*zdos_input_source)(void);
+
+static bool feed_held[256];
+
+void zdos_input_feed_key(bool down, uint16_t code, uint16_t mods) {
+    uint16_t hid = zdos_key_to_hid(code);
+    if (hid == 0 || hid > 255) return;
+    in.mods = mods;
+    push_key(down, down && feed_held[hid], hid, code);
+    feed_held[hid] = down;
+}
+
+void zdos_input_feed_text(uint32_t c, uint16_t mods) {
+    if (!in.text || c < 0x20 || c == 0x7F || (mods & (ZDOS_MOD_CTRL | ZDOS_MOD_ALT))) return;
+    char u[4];
+    size_t n;
+    if (c < 0x80) u[0] = (char)c, n = 1;
+    else if (c < 0x800) u[0] = (char)(0xC0 | c >> 6), u[1] = (char)(0x80 | (c & 63)), n = 2;
+    else if (c < 0x10000) u[0] = (char)(0xE0 | c >> 12), u[1] = (char)(0x80 | ((c >> 6) & 63)), u[2] = (char)(0x80 | (c & 63)), n = 3;
+    else u[0] = (char)(0xF0 | c >> 18), u[1] = (char)(0x80 | ((c >> 12) & 63)), u[2] = (char)(0x80 | ((c >> 6) & 63)), u[3] = (char)(0x80 | (c & 63)), n = 4;
+    push_text(u, n);
+}
+
+/* The pointer at x, y of the picture, buttons held (ZDOS_MOUSE_*) */
+void zdos_input_feed_mouse(int x, int y, uint32_t buttons) {
+    if (x != in.x || y != in.y) {
+        int dx = x - in.x, dy = y - in.y;
+        in.x = x;
+        in.y = y;
+        zdos_input_event *e = push(ZDOS_EVENT_MOUSE_MOTION);
+        if (e != NULL) e->dx = dx, e->dy = dy, e->button = buttons;
+    }
+    for (uint32_t b = 1; b <= 4; b <<= 1) {
+        if ((buttons ^ in.buttons) & b) {
+            zdos_input_event *e = push(buttons & b ? ZDOS_EVENT_MOUSE_DOWN : ZDOS_EVENT_MOUSE_UP);
+            if (e != NULL) e->button = b;
+        }
+    }
+    in.buttons = buttons;
+}
+
+/* dy steps, positive toward the user */
+void zdos_input_feed_wheel(int dy) {
+    zdos_input_event *e = push(ZDOS_EVENT_MOUSE_WHEEL);
+    if (e != NULL) e->dy = dy;
+}
+
+void zdos_input_feed_focus(bool on) {
+    if (in.focus == (int)on) return;
+    in.focus = on;
+    push(on ? ZDOS_EVENT_FOCUS_GAINED : ZDOS_EVENT_FOCUS_LOST);
+}
+
+void zdos_input_feed_quit(void) {
+    push(ZDOS_EVENT_QUIT);
+}
+
+void zdos_input_feed_resize(int width, int height) {
+    zdos_input_event *e = push(ZDOS_EVENT_RESIZE);
+    if (e != NULL) e->x = width, e->y = height;
+}
+
 static void pump(void) {
+    if (zdos_input_source != NULL) {
+        zdos_input_source();
+        return;
+    }
     bool front = zdos->gfx->visible();
     if (in.focus != (int)front) {
         if (in.focus >= 0 || !front) push(front ? ZDOS_EVENT_FOCUS_GAINED : ZDOS_EVENT_FOCUS_LOST);

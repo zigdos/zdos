@@ -1,4 +1,5 @@
 #pragma once
+#pragma GCC system_header
 #ifndef _ZDOS_DLFCN_H_
 #define _ZDOS_DLFCN_H_
 
@@ -30,6 +31,14 @@ void *dlopen(const char *file, int mode);
 void *dlsym(void *handle, const char *name);
 int dlclose(void *handle);
 char *dlerror(void);
+/* 0: no symbol tables to find addr in */
+typedef struct {
+    const char *dli_fname;
+    void *dli_fbase;
+    const char *dli_sname;
+    void *dli_saddr;
+} Dl_info;
+int dladdr(const void *addr, Dl_info *info);
 
 /* zdos: a table of names and addresses, ended by {NULL, NULL};
    it must stay (static). 0, or -1 when 16 are registered already. */

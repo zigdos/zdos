@@ -2,6 +2,7 @@
    change both together. */
 #ifndef ZDOS_H
 #define ZDOS_H
+#pragma GCC system_header
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -20,12 +21,26 @@ extern "C" {
 #define ZDOS_CALL __attribute__((cdecl))
 #endif
 
-#define ZDOS_SDK_API_VERSION 1 /* abi.version: the API version this SDK provides */
+#define ZDOS_SDK_API_VERSION 2 /* abi.version this SDK provides */
 
 /* The file's own version in its header (VER FILE.APP), once at file level:
    ZDOS_FILE_VERSION(1, 2, 0, 0); each part 0-255 */
 #define ZDOS_FILE_VERSION(major, minor, patch, build) \
     __asm__(".globl zdos_file_version\n.set zdos_file_version, (" #major ")*16777216+(" #minor ")*65536+(" #patch ")*256+(" #build ")\n")
+
+/* The program's flags, at file level (docs/GUI.md):
+   ZDOS_PROGRAM_FLAGS(ZDOS_PROGRAM_GUI | ZDOS_PROGRAM_DPI_AWARE); without it 0,
+   a text program. Plain numbers: the assembler sees them. */
+#define ZDOS_PROGRAM_TEXT 0
+#define ZDOS_PROGRAM_GUI 1
+#define ZDOS_PROGRAM_FULLSCREEN 2
+#define ZDOS_PROGRAM_DPI_AWARE 4
+#define ZDOS_PROGRAM_DPI_SHARP_TEXT 8
+#define ZDOS_PROGRAM_PER_MONITOR 16
+#define ZDOS_PROGRAM_PER_MONITOR_V2 32
+#define ZDOS_PROGRAM_STACK(log2) ((log2) << 6)
+#define ZDOS_PROGRAM_FLAGS(f) __asm__(".globl zdos_program_flags\n.set zdos_program_flags, " ZDOS_STR_(f) "\n")
+#define ZDOS_STR_(x) #x
 
 /* The API version the program needs, at file level: ZDOS_API_VERSION(2);
    without it 1. A newer one than ZDOS has: the program isn't loaded. */
@@ -78,6 +93,8 @@ enum {
     ZDOS_SCAN_F1 = 0x0b,
     ZDOS_SCAN_F11 = 0x15, ZDOS_SCAN_F12 = 0x16, ZDOS_SCAN_ESC = 0x17,
     ZDOS_SCAN_REDRAW = 0xFE, /* not a key: see console->edit_line */
+    /* not a key: see system->term_resize_at */
+    ZDOS_SCAN_RESIZED = 0xFD,
 };
 
 typedef struct {
@@ -131,6 +148,7 @@ typedef enum {
     ZDOS_ERROR_MESSAGE_TOO_LONG = 32,
     ZDOS_ERROR_HOST_NOT_FOUND = 33,
     ZDOS_ERROR_NOT_A_SOCKET = 34,
+    ZDOS_ERROR_NAME_TOO_LONG = 35,
 } zdos_error;
 
 #define ZDOS_ATTR_READ_ONLY 0x01
@@ -274,6 +292,31 @@ typedef struct {
     zdos_time changed;
 } zdos_stat_ex;
 
+/* files->serial: a COM port. A read returns once len bytes came, or
+   read_total_ms passed (-1: no limit; 0: what is there now), or a byte
+   came and then read_interval_ms passed without another (-1: no such
+   limit), or, with read_any, as soon as one is there. A write waits
+   only while its 4 KiB buffer is full. */
+typedef struct {
+    uint32_t size; /* sizeof(zdos_serial_config), as the caller's */
+    uint32_t baud; /* 50 ... 115200 (115200 / a whole divisor) */
+    uint8_t data_bits; /* 5 ... 8 */
+    uint8_t parity; /* 0 none, 1 odd, 2 even, 3 mark, 4 space */
+    uint8_t stop_bits; /* 1 or 2 (2 with 5 data bits: 1.5) */
+    uint8_t read_any; /* 1: a read returns once a byte is there */
+    uint32_t lines; /* out: DTR 1, RTS 2; get also CTS 0x10, DSR 0x20, RI 0x40, DCD 0x80 */
+    int32_t read_total_ms;
+    int32_t read_interval_ms;
+    uint32_t rx_waiting; /* get: bytes received not read yet */
+    uint32_t tx_waiting; /* get: bytes written not sent yet */
+} zdos_serial_config;
+ZDOS_API_ASSERT(sizeof(zdos_serial_config) == 32, "zdos_serial_config: as abi.SerialConfig");
+
+enum {
+    ZDOS_SERIAL_GET = 0, ZDOS_SERIAL_SET, ZDOS_SERIAL_PURGE_RX, ZDOS_SERIAL_PURGE_TX,
+    ZDOS_SERIAL_BREAK_ON, ZDOS_SERIAL_BREAK_OFF
+};
+
 #define ZDOS_STAT_MODE 0x01u /* the file system's mode, not one made up */
 #define ZDOS_STAT_OWNER 0x02u
 #define ZDOS_STAT_LINKS 0x04u
@@ -299,7 +342,9 @@ typedef struct {
        other tasks then goes there, the line is cleared for it,
        and read_key gives ZDOS_SCAN_REDRAW: print the prompt and
        the line again where the cursor is. Only for the task
-       that reads the keyboard. */
+       that reads the keyboard. On a terminal resized by
+       term_resize_at: ZDOS_SCAN_RESIZED, the cursor where the
+       terminal put it. */
     void (ZDOS_CALL *edit_line)(int32_t row);
     zdos_reserved reserved_console[3];
 
@@ -365,6 +410,23 @@ typedef struct {
     uint32_t pad;
     uint64_t data;
 } zdos_queue_event;
+
+/* files->queue_watch: a queue's watch of a futex word (ready, ZDOS_QUEUE_IN,
+   while *target isn't value: one futex_wake on it after a change tells) or
+   of a task (target its id; ready once it has ended, or if there is no such
+   task). ONCE, EDGE as with handles; op ZDOS_QUEUE_ADD ... (MODIFY: value,
+   events, data); one watch a target and kind a queue. */
+#define ZDOS_WATCH_FUTEX 1
+#define ZDOS_WATCH_TASK 2
+typedef struct {
+    uint32_t kind;
+    uint32_t op;
+    uint64_t target;
+    uint32_t value;
+    uint32_t events;
+    uint64_t data;
+} zdos_queue_watch;
+ZDOS_API_ASSERT(sizeof(zdos_queue_watch) == 32, "zdos_queue_watch: as abi.QueueWatch");
 
 #define ZDOS_QUEUE_ADD 1
 #define ZDOS_QUEUE_MODIFY 2
@@ -442,7 +504,25 @@ typedef struct {
     bool (ZDOS_CALL *lock)(int32_t handle, uint64_t offset, uint64_t length, uint32_t flags, int32_t timeout_ms);
     /* The handle's lock of exactly that range goes (INVALID_ARGUMENT: none) */
     bool (ZDOS_CALL *unlock)(int32_t handle, uint64_t offset, uint64_t length);
-    zdos_reserved reserved_files[4];
+    /* Changes to files and folders on every drive (made, written, resized,
+       deleted, renamed, their attributes, times, mode or owner): a counter
+       that grows with each, its waiters woken (threads->futex_wait on it);
+       read it, wait while it holds that, then look at what changed. NULL
+       from a ZDOS without it */
+    const uint32_t *(ZDOS_CALL *changes)(void);
+    /* Watches of a queue that aren't handles (zdos_queue_watch): a futex
+       word or a task, then waited for with queue_events with the queue's
+       handles: false on an error (INVALID_ARGUMENT, INVALID_HANDLE,
+       ALREADY_EXISTS, NOT_FOUND, OUT_OF_MEMORY; the ones before it stay).
+       They go with the queue. */
+    bool (ZDOS_CALL *queue_watch)(int32_t queue, const zdos_queue_watch *watches, uint32_t count);
+    /* A COM port's settings and state (open "COM1" ... "COM4",
+       "/dev/ttyS0" ...; x86 BIOS and metal): ZDOS_SERIAL_GET fills cfg,
+       ZDOS_SERIAL_SET takes it, PURGE_RX / PURGE_TX drop what is
+       buffered, BREAK_ON / BREAK_OFF (cfg unused); false: not a port,
+       INVALID_ARGUMENT */
+    bool (ZDOS_CALL *serial)(int32_t handle, uint32_t op, zdos_serial_config *cfg);
+    zdos_reserved reserved_files[1];
 
     /* Folders */
     int32_t (ZDOS_CALL *open_dir)(const char *path, size_t len);
@@ -577,7 +657,13 @@ typedef struct {
     int32_t (ZDOS_CALL *term_create)(uint32_t cols, uint32_t rows);
     /* Its size changed: its tasks get SIGWINCH */
     bool (ZDOS_CALL *term_resize)(int32_t handle, uint32_t cols, uint32_t rows);
-    zdos_reserved reserved_system[2];
+    /* A local console (CONSOLE, TERM): its tasks may show graphics, with the
+       keyboard while in front. Not from a remote console (ACCESS_DENIED). */
+    bool (ZDOS_CALL *term_set_local)(int32_t handle);
+    /* Resized by a terminal that rewrapped its lines (CONSOLE):
+       its cursor now at col, row; a line editor's read_key gives
+       ZDOS_SCAN_RESIZED */
+    bool (ZDOS_CALL *term_resize_at)(int32_t handle, uint32_t cols, uint32_t rows, uint32_t col, uint32_t row);
 
     /* Power and boot */
     /* All file systems synced first; a failure cancels it */
@@ -639,7 +725,13 @@ typedef struct {
     bool (ZDOS_CALL *visible)(void);
     /* The tab's name (SDL's window title); its program's name until set */
     void (ZDOS_CALL *set_title)(const char *title, size_t len);
-    zdos_reserved reserved_gfx[3];
+    /* As draw_rgb, but only rectangle x, y, w, h goes to the screen */
+    void (ZDOS_CALL *draw_rgb_rect)(const uint32_t *pixels, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
+    /* Until key events, text input, the mouse or (window server) display
+       events may wait, at most ms. False: timed out, or INTERRUPTED. Unread
+       input wakes it again. */
+    bool (ZDOS_CALL *wait_input)(uint32_t ms);
+    zdos_reserved reserved_gfx[1];
 
     /* Key presses and releases */
     bool (ZDOS_CALL *key_event)(zdos_key_event *event);
@@ -654,6 +746,79 @@ typedef struct {
     bool (ZDOS_CALL *mouse)(zdos_mouse *state);
     zdos_reserved reserved_mouse[2];
 } zdos_gfx_api;
+
+#define ZDOS_WAIT_FOREVER 0xFFFFFFFFu
+
+typedef struct {
+    uint32_t id; /* never 0 */
+    uint32_t task;
+    uint32_t width;
+    uint32_t height;
+    uint8_t kind; /* ZDOS_TAB_* */
+    bool front;
+    bool server; /* the window server's own */
+    uint8_t title_len;
+    char title[32];
+} zdos_tab_info;
+
+enum { ZDOS_TAB_INDEXED = 0, ZDOS_TAB_DOS = 1, ZDOS_TAB_RGB = 2 };
+
+typedef struct {
+    uint32_t kind; /* ZDOS_DISPLAY_* */
+    uint32_t id;
+    uint32_t arg;
+    uint32_t pad;
+} zdos_display_event;
+
+enum {
+    ZDOS_DISPLAY_TAB_ADDED = 1,     /* id: the tab */
+    ZDOS_DISPLAY_TAB_REMOVED = 2,
+    ZDOS_DISPLAY_TAB_CHANGED = 3,   /* title or size */
+    ZDOS_DISPLAY_FRONT_CHANGED = 4, /* id 0: the console */
+    /* Alt+Tab elsewhere brought the server's tab back (arg: mods) */
+    ZDOS_DISPLAY_SWITCH_KEY = 5, /* id: the tab it came from */
+    ZDOS_DISPLAY_TASK_ENDED = 6,    /* id: task or thread */
+    ZDOS_DISPLAY_PROGRAM_ENDED = 7, /* arg: its task */
+    ZDOS_DISPLAY_LOST = 8,          /* the queue overflowed */
+};
+
+/* For the window server, ZWIN: tabs as its spaces, the switch keys, ends of
+   tasks (group "display") */
+typedef struct {
+    uintptr_t slots;
+
+    /* The window server */
+    /* Root only, one program until it ends. Alt+Tab is then its,
+       Ctrl+Alt+F12 the console's. */
+    bool (ZDOS_CALL *claim)(void);
+    /* On: new tabs stay behind (locked, logon) */
+    void (ZDOS_CALL *set_hold)(bool on);
+    /* The server's memory for its clients; cleared when it ends */
+    bool (ZDOS_CALL *publish)(void *data);
+    /* What the server published; NULL: no server */
+    void *(ZDOS_CALL *server)(void);
+
+    /* Tabs: the spaces */
+    uint32_t (ZDOS_CALL *tab_count)(void);
+    bool (ZDOS_CALL *tab_info)(uint32_t index, zdos_tab_info *info);
+    /* id 0: the text console */
+    bool (ZDOS_CALL *show_tab)(uint32_t id);
+    /* The last picture scaled to width x height 0x00RRGGBB */
+    bool (ZDOS_CALL *tab_picture)(uint32_t id, uint32_t *pixels, uint32_t width, uint32_t height);
+    zdos_reserved reserved_tabs[2];
+
+    /* Events */
+    /* Oldest first; false: none */
+    bool (ZDOS_CALL *next_event)(zdos_display_event *event);
+    /* Wakes the server's wait_input (a request waits); any program may */
+    void (ZDOS_CALL *notify)(void);
+    zdos_reserved reserved_events[1];
+
+    /* Programs */
+    /* Never 0 nor reused; any program may ask */
+    uint32_t (ZDOS_CALL *program_id)(void);
+    zdos_reserved reserved_programs[2];
+} zdos_display_api;
 
 /* Raw disks, for the disk tools (CHKDSK, FORMAT, FDISK, SYS) (group "disks") */
 typedef struct {
@@ -887,7 +1052,12 @@ typedef struct {
        *addr isn't expected; INVALID_ARGUMENT) */
     int32_t (ZDOS_CALL *futex_requeue)(const uint32_t *addr, uint32_t expected, uint32_t count, const uint32_t *addr2,
                                        uint32_t move_count);
-    zdos_reserved reserved_conds[2];
+    /* The calling thread's Windows thread block (TEB) for Windows' programs
+       (KERNEL.ZDL's): x86's FS base, x86_64's GS base (its first word then
+       ZDOS's); 0: none. A new thread or a program started from this one starts
+       without one. False where the platform has none (ARM64, UEFI) */
+    bool (ZDOS_CALL *set_windows_block)(uintptr_t teb);
+    zdos_reserved reserved_conds[1];
 
     /* Semaphores */
     int32_t (ZDOS_CALL *sem_create)(uint32_t value);
@@ -1090,7 +1260,12 @@ typedef struct {
     /* The index-th interface (info: the first) / route; false past the last */
     bool (ZDOS_CALL *interface)(uint32_t index, zdos_net_info *out);
     bool (ZDOS_CALL *route)(uint32_t index, zdos_net_route *out);
-    zdos_reserved reserved_interface[3];
+    /* Card number's interface by DHCP, or at address, netmask,
+       gateway; until the next start (admins) */
+    bool (ZDOS_CALL *set_address)(uint32_t number, bool dhcp, const uint8_t address[4], const uint8_t netmask[4], const uint8_t gateway[4]);
+    /* The DNS servers in place of DHCP's (0.0.0.0 unused) */
+    bool (ZDOS_CALL *set_dns)(const uint8_t dns[8][4]);
+    zdos_reserved reserved_interface[1];
 
     /* Names, ping, ARP, connections */
     /* Written out, localhost, HOSTS.CFG, then DNS (HOST_NOT_FOUND) */
@@ -1156,6 +1331,28 @@ typedef struct {
     zdos_reserved reserved_samples[6];
 } zdos_sound_api;
 
+/* Services (group "services"): SERVICES.CFG's programs, run by ZDOS as root,
+   apart from any session (started at boot when their line says true, or
+   by start). Start and stop: admins (ACCESS_DENIED). */
+typedef struct {
+    char name[32]; /* not 0-terminated: name_len bytes */
+    uint32_t name_len;
+    uint32_t enabled; /* 1: started at boot (NAME=true) */
+    uint32_t task; /* its task now, 0: not running */
+} zdos_service_info;
+
+typedef struct {
+    uintptr_t slots;
+    /* The index-th service of SERVICES.CFG (from 0); false past the last */
+    bool (ZDOS_CALL *info)(uint32_t index, zdos_service_info *out);
+    /* Started as at boot (its line's priority and policy);
+       one running already: true. NOT_FOUND: not in SERVICES.CFG */
+    bool (ZDOS_CALL *start)(const char *name, size_t len);
+    /* TERM to its task; one not running: true */
+    bool (ZDOS_CALL *stop)(const char *name, size_t len);
+    zdos_reserved reserved_services[5];
+} zdos_services_api;
+
 /* The groups a program uses (abi.Api), filled by zdos_init when
    the program starts: a group this ZDOS lacks, or has fewer slots
    of, is padded so its missing functions fail with NOT_SUPPORTED. */
@@ -1176,6 +1373,8 @@ typedef struct {
     const zdos_signals_api *signals;
     const zdos_net_api *net;
     const zdos_sound_api *sound;
+    const zdos_display_api *display;
+    const zdos_services_api *services;
 } zdos_api;
 
 /* Each group's slot count (abi.zig checks the same): a function put into a
@@ -1201,6 +1400,10 @@ ZDOS_ASSERT(sizeof(zdos_threads_api) == (26 + 1) * sizeof(void *), "group thread
 ZDOS_ASSERT(sizeof(zdos_signals_api) == (12 + 1) * sizeof(void *), "group signals: shrink the reserve the new function went into");
 ZDOS_ASSERT(sizeof(zdos_net_api) == (34 + 1) * sizeof(void *), "group net: shrink the reserve the new function went into");
 ZDOS_ASSERT(sizeof(zdos_sound_api) == (16 + 1) * sizeof(void *), "group sound: shrink the reserve the new function went into");
+ZDOS_ASSERT(sizeof(zdos_display_api) == (16 + 1) * sizeof(void *), "group display: shrink the reserve the new function went into");
+ZDOS_ASSERT(sizeof(zdos_services_api) == (8 + 1) * sizeof(void *), "group services: shrink the reserve the new function went into");
+ZDOS_ASSERT(sizeof(zdos_service_info) == 44, "zdos_service_info must match the kernel's ServiceInfo");
+ZDOS_ASSERT(sizeof(zdos_tab_info) == 52 && sizeof(zdos_display_event) == 16, "the display records must match the kernel's");
 ZDOS_ASSERT(sizeof(zdos_net_info) == 112 && sizeof(zdos_connection) == 28 && sizeof(zdos_net_route) == 16 && sizeof(zdos_net_via) == 8, "the net records must match the kernel's");
 ZDOS_ASSERT(sizeof(zdos_stat_ex) == 96 && offsetof(zdos_stat_ex, file_size) == 40, "zdos_stat_ex must match the kernel's StatEx");
 #undef ZDOS_ASSERT
@@ -1241,6 +1444,8 @@ __attribute__((weak)) zdos_threads_api zdos_threads_copy;
 __attribute__((weak)) zdos_signals_api zdos_signals_copy;
 __attribute__((weak)) zdos_net_api zdos_net_copy;
 __attribute__((weak)) zdos_sound_api zdos_sound_copy;
+__attribute__((weak)) zdos_display_api zdos_display_copy;
+__attribute__((weak)) zdos_services_api zdos_services_copy;
 
 static inline size_t zdos_strlen(const char *s) {
     size_t n = 0;
@@ -1282,6 +1487,8 @@ static inline void zdos_init(const zdos_start *start) {
     zdos_groups.signals = (const zdos_signals_api *)zdos_connect(start, "signals", &zdos_signals_copy, sizeof(zdos_signals_copy));
     zdos_groups.net = (const zdos_net_api *)zdos_connect(start, "net", &zdos_net_copy, sizeof(zdos_net_copy));
     zdos_groups.sound = (const zdos_sound_api *)zdos_connect(start, "sound", &zdos_sound_copy, sizeof(zdos_sound_copy));
+    zdos_groups.display = (const zdos_display_api *)zdos_connect(start, "display", &zdos_display_copy, sizeof(zdos_display_copy));
+    zdos_groups.services = (const zdos_services_api *)zdos_connect(start, "services", &zdos_services_copy, sizeof(zdos_services_copy));
     zdos = &zdos_groups;
 }
 
@@ -1342,6 +1549,19 @@ static inline int32_t zdos_open(const char *path, zdos_open_mode mode) {
     return zdos->files->open(path, zdos_strlen(path), mode);
 }
 
+/* The running program's kind (ZDOS_PROGRAM_GUI ...), from its
+   file's header as EXPLORER reads it; 0 (text) if unreadable */
+static inline int zdos_program_kind(void) {
+    char path[300];
+    size_t n = zdos->programs->program_path(path, sizeof(path));
+    int32_t h = n > 0 && n <= sizeof(path) ? zdos->files->open(path, n, ZDOS_READ) : -1;
+    if (h < 0) return 0;
+    uint8_t head[16];
+    int64_t got = zdos->files->read(h, head, sizeof(head));
+    zdos->files->close(h);
+    return got == (int64_t)sizeof(head) ? head[12] & 3 : 0;
+}
+
 static inline const char *zdos_error_message(uint32_t code) {
     switch (code) {
         case ZDOS_ERROR_NONE: return "No error";
@@ -1379,6 +1599,7 @@ static inline const char *zdos_error_message(uint32_t code) {
         case ZDOS_ERROR_MESSAGE_TOO_LONG: return "Message too long";
         case ZDOS_ERROR_HOST_NOT_FOUND: return "Host not found";
         case ZDOS_ERROR_NOT_A_SOCKET: return "Not a socket";
+        case ZDOS_ERROR_NAME_TOO_LONG: return "Name too long";
         default: return "Unknown error";
     }
 }

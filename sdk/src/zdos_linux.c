@@ -17,10 +17,14 @@
 #include <strings.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
+#include <sys/inotify.h>
+#include <sys/personality.h>
+#include <sys/prctl.h>
 #include <sys/random.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/time.h>
+#include <sys/timerfd.h>
 #include <time.h>
 #include <unistd.h>
 #include <dirent.h>
@@ -306,7 +310,9 @@ long syscall(long number, ...) {
         r = zdos_futex((uint32_t *)a[0], op, (uint32_t)a[2], sec, nsec, has_time, (uint32_t *)a[4], (uint32_t)a[5]);
     } else if (number == SYS_getrandom) {
         r = random_fill((void *)a[0], (size_t)a[1]);
-    } else if (number == SYS_gettid || number == SYS_getpid) {
+    } else if (number == SYS_gettid) {
+        r = gettid();
+    } else if (number == SYS_getpid) {
         r = getpid();
     } else if (number == SYS_sched_yield) {
         if (zdos != NULL) zdos->tasks->yield();
@@ -321,10 +327,9 @@ long syscall(long number, ...) {
     return r;
 }
 
-/* Which cores the process may run on isn't something ZDOS tells:
-   callers ask sysconf(_SC_NPROCESSORS_ONLN) instead */
+/* The calling thread's own task (getpid: the program's) */
 pid_t gettid(void) {
-    return getpid();
+    return zdos != NULL && zdos->tasks->id != NULL ? (pid_t)zdos->tasks->id() : getpid();
 }
 
 /* THE PROCESS */
@@ -523,10 +528,23 @@ int __xpg_strerror_r(int errnum, char *buf, size_t size) {
     return strerror_r(errnum, buf, size);
 }
 
+static int pw_copy(struct passwd *p, struct passwd *pw, char *buf, size_t size, struct passwd **result);
+
 int getpwuid_r(uid_t uid, struct passwd *pw, char *buf, size_t size, struct passwd **result) {
     *result = NULL;
     struct passwd *p = getpwuid(uid);
     if (p == NULL) return errno == ENOENT || errno == 0 ? 0 : errno;
+    return pw_copy(p, pw, buf, size, result);
+}
+
+ZDOS_WEAK int getpwnam_r(const char *name, struct passwd *pw, char *buf, size_t size, struct passwd **result) {
+    *result = NULL;
+    struct passwd *p = getpwnam(name);
+    if (p == NULL) return errno == ENOENT || errno == 0 ? 0 : errno;
+    return pw_copy(p, pw, buf, size, result);
+}
+
+static int pw_copy(struct passwd *p, struct passwd *pw, char *buf, size_t size, struct passwd **result) {
     const char *s[5] = {p->pw_name, p->pw_passwd, p->pw_gecos, p->pw_dir, p->pw_shell};
     char **d[5] = {&pw->pw_name, &pw->pw_passwd, &pw->pw_gecos, &pw->pw_dir, &pw->pw_shell};
     size_t used = 0;
@@ -555,6 +573,67 @@ int setpgid(pid_t pid, pid_t pgid) {
     return 0;
 }
 
+ZDOS_WEAK pid_t getpgrp(void) {
+    return getpid();
+}
+
+ZDOS_WEAK pid_t getpgid(pid_t pid) {
+    if (pid == 0) return getpid();
+    return kill(pid, 0) == 0 || errno == EPERM ? pid : (pid_t)-1;
+}
+
+ZDOS_WEAK pid_t getsid(pid_t pid) {
+    return getpgid(pid);
+}
+
+ZDOS_WEAK pid_t tcgetpgrp(int fd) {
+    return isatty(fd) ? getpid() : (pid_t)-1;
+}
+
+ZDOS_WEAK int tcsetpgrp(int fd, pid_t pgrp) {
+    if (!isatty(fd)) return -1;
+    return pgrp == getpid() ? 0 : fail(EPERM);
+}
+
+ZDOS_WEAK int daemon(int nochdir, int noclose) {
+    setsid();
+    if (!nochdir && chdir("/") != 0) return -1;
+    if (!noclose) {
+        int fd = open("/dev/null", O_RDWR);
+        if (fd < 0) return -1;
+        for (int i = 0; i < 3; i++) dup2(fd, i);
+        if (fd > 2) close(fd);
+    }
+    return 0;
+}
+
+ZDOS_WEAK int getlogin_r(char *buf, size_t size) {
+    const char *name = getlogin();
+    size_t n = name != NULL ? strlen(name) : 0;
+    if (n == 0) return ENOENT;
+    if (n >= size) return ERANGE;
+    memcpy(buf, name, n + 1);
+    return 0;
+}
+
+/* The host name is the HOSTNAME variable's */
+ZDOS_WEAK int sethostname(const char *name, size_t len) {
+    (void)name, (void)len;
+    return fail(EPERM);
+}
+
+ZDOS_WEAK int getdomainname(char *name, size_t len) {
+    static const char none[] = "(none)";
+    if (len < sizeof(none)) return fail(EINVAL);
+    memcpy(name, none, sizeof(none));
+    return 0;
+}
+
+ZDOS_WEAK int setdomainname(const char *name, size_t len) {
+    (void)name, (void)len;
+    return fail(EPERM);
+}
+
 int killpg(pid_t pgrp, int sig) {
     return kill(pgrp, sig);
 }
@@ -581,6 +660,84 @@ int mkfifo(const char *path, mode_t mode) {
 
 int fdatasync(int fd) {
     return fsync(fd);
+}
+
+ZDOS_WEAK int dup3(int fd, int new_fd, int flags) {
+    if (fd == new_fd || (flags & ~O_CLOEXEC)) return fail(EINVAL);
+    return dup2(fd, new_fd);
+}
+
+ZDOS_WEAK ssize_t copy_file_range(int in, off_t *in_off, int out, off_t *out_off, size_t len, unsigned int flags) {
+    if (flags != 0) return fail(EINVAL);
+    char buf[4096];
+    size_t done = 0;
+    while (done < len) {
+        size_t want = len - done < sizeof(buf) ? len - done : sizeof(buf);
+        ssize_t got = in_off != NULL ? pread(in, buf, want, *in_off) : read(in, buf, want);
+        if (got <= 0) {
+            if (got < 0 && done == 0) return -1;
+            break;
+        }
+        ssize_t put = out_off != NULL ? pwrite(out, buf, (size_t)got, *out_off) : write(out, buf, (size_t)got);
+        if (put < 0) put = 0;
+        /* what was read but not written goes back: */
+        if (in_off != NULL) {
+            *in_off += put;
+        } else if (put < got) {
+            lseek(in, put - got, SEEK_CUR);
+        }
+        if (out_off != NULL) *out_off += put;
+        done += (size_t)put;
+        if (put < got) {
+            if (done == 0) return -1;
+            break;
+        }
+    }
+    return (ssize_t)done;
+}
+
+ZDOS_WEAK int posix_fallocate(int fd, off_t offset, off_t len) {
+    struct stat st;
+    if (offset < 0 || len <= 0) return EINVAL;
+    if (fstat(fd, &st) != 0) return errno;
+    if (!S_ISREG(st.st_mode)) return ENODEV;
+    if (st.st_size >= offset + len) return 0;
+    return ftruncate(fd, offset + len) == 0 ? 0 : errno;
+}
+
+ZDOS_WEAK int posix_fadvise(int fd, off_t offset, off_t len, int advice) {
+    struct stat st;
+    (void)offset;
+    if (len < 0 || advice < POSIX_FADV_NORMAL || advice > POSIX_FADV_NOREUSE) return EINVAL;
+    if (fstat(fd, &st) != 0) return errno;
+    return S_ISFIFO(st.st_mode) ? ESPIPE : 0;
+}
+
+ZDOS_WEAK int lutimes(const char *path, const struct timeval times[2]) {
+    return utimes(path, times);
+}
+
+ZDOS_WEAK int mknod(const char *path, mode_t mode, dev_t dev) {
+    (void)dev;
+    if ((mode & S_IFMT) == S_IFIFO) return mkfifo(path, mode);
+    if ((mode & S_IFMT) != 0 && (mode & S_IFMT) != S_IFREG) return fail(EPERM);
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, mode & 07777);
+    return fd < 0 ? -1 : close(fd);
+}
+
+ZDOS_WEAK int prctl(int option, ...) {
+    va_list ap;
+    va_start(ap, option);
+    char *name = va_arg(ap, char *);
+    va_end(ap);
+    if (option == PR_SET_NAME) return pthread_setname_np(pthread_self(), name);
+    if (option == PR_GET_NAME) return pthread_getname_np(pthread_self(), name, 16);
+    return fail(EINVAL);
+}
+
+ZDOS_WEAK int personality(unsigned long persona) {
+    if (persona == 0xffffffffUL || persona == PER_LINUX) return PER_LINUX;
+    return fail(EINVAL);
 }
 
 /* Linux's fast copies aren't there: callers fall back to read and write */
@@ -736,12 +893,29 @@ static struct {
     char *path;
 } dirfds[DIRFDS];
 
-static void dirfd_closed(int fd) {
-    zdos_dirfd_forget(fd);
+/* A dup of a directory descriptor: one for the same directory */
+static void dirfd_dup(int fd, int new_fd) {
+    const char *path = zdos_dirfd_path(fd);
+    if (path == NULL) return;
+    char *copy = strdup(path);
+    if (copy == NULL) return;
+    zdos_init_lock_take();
+    for (int i = 0; i < DIRFDS; i++) {
+        if (dirfds[i].path == NULL) {
+            dirfds[i].fd = new_fd;
+            dirfds[i].path = copy;
+            zdos_init_lock_give();
+            return;
+        }
+    }
+    zdos_init_lock_give();
+    free(copy);
 }
 
 int zdos_dirfd_new(const char *path) {
-    zdos_close_hook = dirfd_closed;
+    zdos_close_hook = zdos_fd_closed;
+    zdos_dirfd_path_hook = zdos_dirfd_path;
+    zdos_dirfd_dup_hook = dirfd_dup;
     char *full = realpath(path[0] != '\0' ? path : ".", NULL);
     if (full == NULL) return -1;
     int fd = open("/dev/null", O_RDONLY);
@@ -784,6 +958,11 @@ bool zdos_dirfd_forget(int fd) {
     }
     zdos_init_lock_give();
     return false;
+}
+
+/* open: directories read as directory descriptors */
+__attribute__((constructor)) static void dirfd_init(void) {
+    zdos_open_dir_hook = zdos_dirfd_new;
 }
 
 static bool absolute(const char *p) {
@@ -852,6 +1031,17 @@ int renameat(int olddirfd, const char *old, int newdirfd, const char *new_) {
     return rename(o, p_);
 }
 
+/* NOREPLACE checks before renaming: not in one step */
+ZDOS_WEAK int renameat2(int olddirfd, const char *old, int newdirfd, const char *new_, unsigned int flags) {
+    if (flags & ~(unsigned)RENAME_NOREPLACE) return fail(EINVAL);
+    if (flags & RENAME_NOREPLACE) {
+        struct stat st;
+        if (fstatat(newdirfd, new_, &st, 0) == 0) return fail(EEXIST);
+        if (errno != ENOENT) return -1;
+    }
+    return renameat(olddirfd, old, newdirfd, new_);
+}
+
 int linkat(int olddirfd, const char *old, int newdirfd, const char *new_, int flags) {
     (void)olddirfd, (void)old, (void)newdirfd, (void)new_, (void)flags;
     return fail(EPERM); /* no links */
@@ -860,6 +1050,27 @@ int linkat(int olddirfd, const char *old, int newdirfd, const char *new_, int fl
 int mkdirat(int dirfd, const char *path, mode_t mode) {
     AT_PATH(dirfd, path);
     return mkdir(p_, mode);
+}
+
+ZDOS_WEAK int mkfifoat(int dirfd, const char *path, mode_t mode) {
+    AT_PATH(dirfd, path);
+    return mkfifo(p_, mode);
+}
+
+ZDOS_WEAK int mknodat(int dirfd, const char *path, mode_t mode, dev_t dev) {
+    AT_PATH(dirfd, path);
+    return mknod(p_, mode, dev);
+}
+
+ZDOS_WEAK int symlinkat(const char *target, int dirfd, const char *path) {
+    AT_PATH(dirfd, path);
+    return symlink(target, p_);
+}
+
+ZDOS_WEAK int fchownat(int dirfd, const char *path, uid_t owner, gid_t group, int flags) {
+    if ((flags & ZDOS_AT_EMPTY_PATH) && path[0] == '\0') return fchown(dirfd, owner, group);
+    AT_PATH(dirfd, path);
+    return chown(p_, owner, group);
 }
 
 int fchmodat(int dirfd, const char *path, mode_t mode, int flags) {
@@ -906,17 +1117,16 @@ int futimens(int fd, const struct timespec times[2]) {
 static struct {
     DIR *dir;
     int fd;
-    bool own; /* made by dirfd: closed with the directory */
 } fddirs[DIRFDS];
 
-/* closedir: the stream's descriptor forgotten, dirfd's own closed (one
-   fdopendir got stays open) */
+/* closedir: the stream's descriptor closed with it (fdopendir's too,
+   as POSIX) */
 static void dir_closed(DIR *d) {
     int fd = -1;
     zdos_init_lock_take();
     for (int i = 0; i < DIRFDS; i++) {
         if (fddirs[i].dir == d) {
-            if (fddirs[i].own) fd = fddirs[i].fd;
+            fd = fddirs[i].fd;
             fddirs[i].dir = NULL;
             break;
         }
@@ -925,14 +1135,13 @@ static void dir_closed(DIR *d) {
     if (fd >= 0) close(fd);
 }
 
-static bool remember_dir(DIR *d, int fd, bool own) {
+static bool remember_dir(DIR *d, int fd) {
     zdos_closedir_hook = dir_closed;
     zdos_init_lock_take();
     for (int i = 0; i < DIRFDS; i++) {
         if (fddirs[i].dir == NULL) {
             fddirs[i].dir = d;
             fddirs[i].fd = fd;
-            fddirs[i].own = own;
             zdos_init_lock_give();
             return true;
         }
@@ -949,7 +1158,7 @@ DIR *fdopendir(int fd) {
     }
     DIR *d = opendir(path);
     if (d == NULL) return NULL;
-    remember_dir(d, fd, false);
+    remember_dir(d, fd);
     return d;
 }
 
@@ -966,7 +1175,7 @@ int dirfd(DIR *d) {
     zdos_init_lock_give();
     int fd = zdos_dirfd_new(zdos_dir_path(d));
     if (fd < 0) return -1;
-    if (!remember_dir(d, fd, true)) {
+    if (!remember_dir(d, fd)) {
         close(fd);
         return fail(EMFILE);
     }

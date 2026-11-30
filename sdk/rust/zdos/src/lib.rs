@@ -143,7 +143,7 @@ pub mod system {
         unsafe { ((*api().cores).count)() }
     }
     /// `zdos.h`'s ZDOS_SDK_API_VERSION
-    pub const API_VERSION: u32 = 1;
+    pub const API_VERSION: u32 = 2;
 }
 
 /// x86; without one the calls fail.
