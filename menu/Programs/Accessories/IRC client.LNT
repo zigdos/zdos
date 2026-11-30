@@ -1,0 +1,4 @@
+[Shortcut]
+Name=IRC client
+Target=C:\APPS\COMMAND.APP
+Args=-c C:\SCRIPTS\IRCZ.CMD

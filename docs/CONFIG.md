@@ -10,7 +10,7 @@ TERM=vt100
 KEYB=EN,ES,FR
 ```
 
-Every `NAME=value` line becomes a global variable, so batch files and programs see it (`%TERM%`, `getenv("TERM")` in C, `zdos.getVar` in Zig). `[Section]` lines only group the settings. Lines starting with `#` or `;` are comments; spaces around `=` are allowed, and a value may be in double quotes. An empty value (`KEYB=`) sets nothing, as `SET KEYB=` would. `KEYB=` lists the keyboard layouts loaded at startup, the first one active (`EN` if empty or none is known; see [KEYB](COMMAND.md#keyb)). `AUTOEXEC.CMD` can change the variables afterwards. A line ZDOS can't use is reported at startup with its number.
+Every `NAME=value` line becomes a global variable, so batch files and programs see it (`%TERM%`, `getenv("TERM")` in C, `zdos.getVar` in Zig). `[Section]` lines only group the settings. Lines starting with `#` or `;` are comments; spaces around `=` are allowed, and a value may be in double quotes. An empty value (`KEYB=`) sets nothing, as `SET KEYB=` would. `KEYB=` lists the keyboard layouts loaded at startup, the first one active (`EN` if empty or none is known; see [KEYB](COMMAND.md#keyb)); with the GUI each user's own (Settings) replace it at their logon, as for `MOUSESPEED=` and `VOLUME=`. `AUTOEXEC.CMD` can change the variables afterwards. A line ZDOS can't use is reported at startup with its number.
 
 ## Shell
 
@@ -60,7 +60,7 @@ Every `NAME=value` line becomes a global variable, so batch files and programs s
 
 `TEMP=` names the folder for temporary files, which POSIX programs see as `/tmp` (`C:\TEMP` if unset).
 
-`LOGIN=true` asks who is there before starting the command interpreter, see [Users](USERS.md). `HOSTNAME=` names the machine (default `zdos`), for LOGIN's prompt, C's `uname` and `gethostname`, and SSHKEY's key comment.
+`LOGIN=true` asks who is there before starting the command interpreter, see [Users](USERS.md). `GUI=true` starts the window server `\SYSTEM\ZWIN.APP` after `AUTOEXEC.CMD` instead of the command interpreter, again whenever it ends; without a true-color screen or `ZWIN.APP`, or after three ends within 30 seconds, the command interpreter starts as usual. With `GUI=true` too, `LOGIN=true` gives the graphical logon (`\SYSTEM\LOGON.APP`), `LOGIN=false` the session of `USER` at once and the logon after Log off; `GUISHELL=` names the GUI's shell (default `C:\APPS\EXPLORER.APP`) and `GUISCALE=` its scale until a user's own and the logon screen's (0.75, 1.0, 1.25, 1.5, 2.0 or 3.0; Settings writes it when an admin changes the scale), see [GUI](GUI.md). `HOSTNAME=` names the machine (default `zdos`), for LOGIN's prompt, C's `uname` and `gethostname`, and SSHKEY's key comment.
 
 `FATOWNER=` (default `true`) makes up owners and modes on a FAT system drive, which keeps none: `\USERS\<name>` for that user, `\CONF\SHADOW.CFG` for root, and so on (see [Users](USERS.md)). `FATOWNER=false` leaves the whole drive open to every user, as other FAT drives are, also the passwords' file. It is read once at startup, so a program changing the variable changes nothing. Drives with Minix or ext2 keep their own owners either way.
 

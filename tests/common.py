@@ -195,6 +195,23 @@ def suite_dir(name):
 CHKDSK_IMAGES = os.path.join(suite_dir("chkdsk-tests"), "images")
 
 
+def gui_config():
+    # Every suite boots ZDOS and types at its text console; the images
+    # are not rebuilt here, so a system made with GUI=true
+    # (conf/SYSTEM.CFG) would wait at the logon and run nothing: stop,
+    # saying so (on import, below; not for --list or --help).
+    cfg = os.path.join(ROOT, "conf", "SYSTEM.CFG")
+    try:
+        lines = open(cfg, encoding="utf-8", errors="replace").read().splitlines()
+    except OSError:
+        return
+    for line in lines:
+        key, eq, value = line.split("#", 1)[0].partition("=")
+        if eq and key.strip().upper() == "GUI" and value.strip().lower() == "true":
+            raise SystemExit("conf/SYSTEM.CFG has GUI=true: the tests need the text console. "
+                             f"Set GUI=false and rebuild: zig build {build_step()}")
+
+
 def require_system():
     # The edition's system disk (BIOS: also its data disk and floppy), and
     # the firmware for UEFI and metal.
@@ -458,3 +475,7 @@ def summary(results):
 # DISK IMAGES: tests/images.py, here too as h.make_disk ...
 
 from images import *  # noqa: E402,F401,F403
+
+
+if not any(arg in ("--list", "-h", "--help") for arg in sys.argv[1:]):
+    gui_config()

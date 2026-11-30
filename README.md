@@ -140,7 +140,7 @@ They attach the test disks, if made. Extra arguments go to QEMU: `./run-uefi-x86
 
 ### Tests
 
-ZDOS's test suites are in `tests/`; each script's header gives its usage.
+ZDOS's test suites are in `tests/`; each script's header gives its usage. They type at the text console, so they need `GUI=false` in `conf/SYSTEM.CFG`.
 
 ### Releases
 

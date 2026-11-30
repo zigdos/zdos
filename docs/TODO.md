@@ -75,7 +75,7 @@
 - [ ] Console in event queues and `socketpair` (Rust terminal programs) - under question.
 - [x] QuickJS-ng with web server and SQLite.
 - [ ] QuickJS-ng: database clients (Mongo, Redis).
-- [ ] File manager: GUI; terminal implemented.
+- [x] File manager: GUI; terminal implemented.
 - [ ] MPlayer or other player.
 - [ ] Graphical text editors or word processors.
 - [ ] Spreadsheets app.
