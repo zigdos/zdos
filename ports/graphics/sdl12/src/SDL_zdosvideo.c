@@ -484,6 +484,8 @@ SDL_Surface *SDL_SetVideoMode(int width, int height, int bpp, Uint32 flags)
             return NULL;
         }
     }
+    /* SDL_FULLSCREEN or not: in a ZWIN window as the program asks: */
+    zdos_display_fullscreen((flags & SDL_FULLSCREEN) != 0);
     if (!zdos_display_open(width, v.shown_h, v.format)) {
         SDL_SetError("Couldn't set a %dx%d video mode", width, v.shown_h);
         SDL_FreeSurface(n);
@@ -689,6 +691,7 @@ int SDL_WM_ToggleFullScreen(SDL_Surface *s)
 {
     if (s == NULL || s != v.screen) return 0;
     s->flags ^= SDL_FULLSCREEN;
+    zdos_display_fullscreen((s->flags & SDL_FULLSCREEN) != 0);
     return 1;
 }
 
