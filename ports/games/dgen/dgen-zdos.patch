@@ -282,7 +282,7 @@
  		manage_pico_pen(megad);
  #endif
 +#ifdef ZDOS_PAD_LOG
-+		// For the stuck-key test (scratchpad): pad 1's changes
++		// For the stuck-key test: pad 1's changes
 +		{
 +			static uint32_t was = MD_PAD_UNTOUCHED;
 +

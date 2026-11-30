@@ -85,6 +85,7 @@ for arch in $(arches "$@"); do
         fi
     done
     for p in ${pids[@]+"${pids[@]}"}; do wait "$p" || die "compiling failed"; done
-    ${CC/zdos-cc/zdos-c++} "${objs[@]}" -lSDL -o "$obj/dgen.app"
+    ${CC/zdos-cc/zdos-c++} --gui "${objs[@]}" -lSDL -o "$obj/dgen.app"
     install_app "$obj/dgen.app" GAMES DGEN.APP
+    shortcut Games DGen 'C:\GAMES\DGEN.APP'
 done

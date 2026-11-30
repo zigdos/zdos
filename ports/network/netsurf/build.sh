@@ -60,7 +60,7 @@ cp "$PORT/zdos_scale.c" "$STAGED_SRC/netsurf/frontends/framebuffer/zdos_scale.c"
 cp "$PORT/zdos_scale.h" "$STAGED_SRC/netsurf/frontends/framebuffer/zdos_scale.h"
 cp "$PORT/zdos_path.c" "$STAGED_SRC/netsurf/frontends/framebuffer/zdos_path.c"
 cp "$PORT/zdos_path.h" "$STAGED_SRC/netsurf/frontends/framebuffer/zdos_path.h"
-for p in scale-zdos path-zdos css-ch-zdos urlbar-zdos svgtiny-zdos cookies-zdos choices-zdos wordsel-zdos fontfaces-zdos; do
+for p in scale-zdos path-zdos css-ch-zdos urlbar-zdos svgtiny-zdos cookies-zdos choices-zdos wordsel-zdos fontfaces-zdos pointer-zdos redraw-zdos; do
     patch -s -d "$STAGED_SRC" -p1 <"$PORT/$p.patch" ||
         die "$p.patch does not apply to $NETSURF_SRC"
 done
@@ -171,6 +171,7 @@ for arch in $(arches "$@"); do
     [ -s "$app" ] || die "NetSurf build produced no frontend at $app"
     "$ZDOS_CC" --arch="$arch" --app "$app" "$obj/NETSURF.APP"
     install_app "$obj/NETSURF.APP" APPS_3RD
+    shortcut Accessories "NetSurf web browser" 'C:\APPS\NETSURF.APP'
     dest=$ZIGDOS/build/DATA/NETSURF
     mkdir -p "$dest"
     cp -R "$prefix/share/netsurf/." "$dest/"

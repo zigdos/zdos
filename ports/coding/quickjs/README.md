@@ -12,7 +12,7 @@ The sources are `$ZDOS_PORTS_SRC/quickjs` (`QUICKJS_SRC=` moves it), QuickJS-NG'
 
 ## How it is made
 
-- The files of QuickJS's `qjs` (its `CMakeLists.txt`), with `quickjs-zdos.h` included first: `sighandler_t`, `S_ISUID` and `S_ISGID`, which the SDK lacks.
+- The files of QuickJS's `qjs` (its `CMakeLists.txt`).
 - `quickjs-zdos.patch`: `os.exec()` searches through the C library's `execvpe` (ZDOS paths); `qjs.c` adds `zdos:net` and `zdos:sqlite` to each context; the module loader takes `zdos:web` from inside the program.
 - ZDOS's modules: `zdos_net.c`, `zdos_sqlite.c` and `web.js` (embedded by `zdos_web.c`), on the Mbed TLS and SQLite ports; `qjs.app` needs `C:\LIBS\SQLITE.ZDL`.
 

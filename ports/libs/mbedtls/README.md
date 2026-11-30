@@ -1,10 +1,10 @@
 # Mbed TLS
 
 Mbed TLS 4 (with TF-PSA-Crypto) as static libraries for other ports: curl's
-TLS, so NetSurf has `https://`, and the server side of QuickJS's `zdos:net`
-(HTTPS in `zdos:web`). `libmbedtls.a`, `libmbedx509.a` and
-`libmbedcrypto.a` in `build/sdk-ports/lib/<arch>`, the headers (`mbedtls/`,
-`psa/`, `tf-psa-crypto/`) in `build/sdk-ports/include`
+TLS, so NetSurf has `https://`, the server side of QuickJS's `zdos:net`
+(HTTPS in `zdos:web`), and CPython's `ssl`. `libmbedtls.a`, `libmbedx509.a`
+and `libmbedcrypto.a` in `build/sdk-ports/lib/<arch>`, the headers
+(`mbedtls/`, `psa/`, `tf-psa-crypto/`) in `build/sdk-ports/include`
 (`-lmbedtls -lmbedx509 -lmbedcrypto`).
 
 ```sh
@@ -26,5 +26,3 @@ Sources: an Mbed TLS release archive unpacked in `../mbedtls`
 - Certificates: programs pass a bundle (curl: `C:/CONF/CACERT.PEM`, the one
   FETCH uses). Certificate dates are checked against ZDOS's clock, which has
   no time zone.
-
-License: Apache-2.0 (or GPL-2.0-or-later), `LICENSE` in its tree.

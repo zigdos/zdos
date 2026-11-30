@@ -41,7 +41,7 @@ for arch in $(arches "$@"); do
         [ -f "$ZIGDOS/build/sdk-ports/lib/$arch/libSDL.a" ] || "$ZIGDOS/ports/graphics/sdl12/build.sh" "$arch"
         for d in $DEMO_PROGRAMS; do
             # -w: the demos' own warnings (unused results, sign mixes):
-            $CC -O2 -std=c99 -w "$TINYGL_SRC/SDL_Examples/$d.c" "$obj/libTinyGL.a" -lSDL \
+            $CC -O2 -std=c99 -w --fullscreen "$TINYGL_SRC/SDL_Examples/$d.c" "$obj/libTinyGL.a" -lSDL \
                 -o "$obj/demos/$(echo "$d" | tr a-z A-Z).APP"
         done
         for f in $DEMO_DATA; do cp "$TINYGL_SRC/SDL_Examples/$f" "$obj/demos/"; done

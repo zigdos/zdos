@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # QuickJS (QuickJS-NG): qjs.app, the JavaScript interpreter and its
-# REPL, from QuickJS's own files with quickjs-zdos.h included first;
-# the files quickjs-zdos.patch changes are compiled from patched
-# copies in build/quickjs/src. With ZDOS's modules: zdos:net (sockets,
+# REPL, from QuickJS's own files; the files quickjs-zdos.patch changes
+# are compiled from patched copies in build/quickjs/src. With ZDOS's modules: zdos:net (sockets,
 # TLS by the Mbed TLS port), zdos:sqlite (the SQLite port's
 # SQLITE.ZDL) and zdos:web (web.js, inside the program).
 #   build.sh [x86|x86_64|arm64]...   (none: all three)
@@ -45,7 +44,7 @@ for arch in $(arches "$@"); do
         o=$obj/$(basename "${f%.c}").o
         src=$QUICKJS_SRC/$f
         [ -f "$PATCHED_DIR/$f" ] && case " $PATCHED " in *" $f "*) src=$PATCHED_DIR/$f ;; esac
-        $CC $FLAGS -I"$QUICKJS_SRC" -I"$PORT" -include "$PORT/quickjs-zdos.h" -c "$src" -o "$o"
+        $CC $FLAGS -I"$QUICKJS_SRC" -I"$PORT" -c "$src" -o "$o"
         objs+=("$o")
     done
     for f in $MODULES; do

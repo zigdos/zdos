@@ -15,8 +15,19 @@
 #include "cursor.h"
 #include "plot.h"
 
+/* a window of its own (F11: full screen), no console window */
+ZDOS_PROGRAM_FLAGS(ZDOS_PROGRAM_GUI);
+
 static int pointer_x;
 static int pointer_y;
+/* ZDOS's pointers (the display's: ZWIN's in a window, else drawn
+   into the picture), NetSurf's own images not drawn. From
+   framebuffer_set_cursor and fbtk_set_ptr (pointer-zdos.patch):
+   1 a link's hand, 2 text's caret, 0 the others: the arrow */
+void zdos_surface_pointer(int kind)
+{
+	zdos_display_pointer(kind == 1 ? ZDOS_POINTER_HAND : kind == 2 ? ZDOS_POINTER_TEXT : ZDOS_POINTER_ARROW);
+}
 
 /* Presenting converts the whole frame (on BIOS dithered pixel by pixel):
    updates and pointer moves only mark it, shown at most every
@@ -48,26 +59,17 @@ static void mark_changed(nsfb_t *nsfb)
 	}
 }
 
-/* NetSurf's own pointer images (arrow, hand over links, caret ...) drawn
-   into the frame by libnsfb, as its SDL surface does: taken away where
-   NetSurf is about to draw (claim), put back by update */
 static int zdos_ram_claim(nsfb_t *nsfb, nsfb_bbox_t *box)
 {
-	struct nsfb_cursor_s *cursor = nsfb->cursor;
-	if (cursor != NULL && cursor->plotted && nsfb_plot_bbox_intersect(box, &cursor->loc)) {
-		nsfb_cursor_clear(nsfb, cursor);
-	}
+	(void)nsfb, (void)box;
 	return 0;
 }
 
+/* The pointer moved or changed: the display's at its place */
 static int zdos_cursor(nsfb_t *nsfb, struct nsfb_cursor_s *cursor)
 {
-	if (cursor != NULL) {
-		if (cursor->plotted) {
-			nsfb_cursor_clear(nsfb, cursor);
-		}
-		nsfb_cursor_plot(nsfb, cursor);
-	}
+	(void)cursor;
+	zdos_display_cursor(pointer_x, pointer_y, true);
 	mark_changed(nsfb);
 	return true;
 }
@@ -135,8 +137,8 @@ static int zdos_ram_initialise(nsfb_t *nsfb)
 		zdos->programs->set_ctrl_c(true);
 	pointer_x = nsfb->width / 2;
 	pointer_y = nsfb->height / 2;
-	/* Not the display's arrow: NetSurf's pointers (zdos_cursor) */
-	zdos_display_cursor(0, 0, false);
+	zdos_display_pointer(ZDOS_POINTER_ARROW);
+	zdos_display_cursor(pointer_x, pointer_y, true);
 	return 0;
 }
 
@@ -153,11 +155,32 @@ static int zdos_ram_finalise(nsfb_t *nsfb)
 static int zdos_ram_geometry(nsfb_t *nsfb, int width, int height,
 			     enum nsfb_format_e format)
 {
-	if (nsfb->ptr != NULL) {
-		return -1;
-	}
 	if (format != NSFB_FMT_ANY && format != NSFB_FMT_XRGB8888) {
 		return -1;
+	}
+	if (nsfb->ptr != NULL) {
+		/* Its window resized (ZDOS_EVENT_RESIZE): a frame of the
+		   new size, NetSurf's pointer drawn anew on it */
+		int w = width > 0 ? width : nsfb->width;
+		int h = height > 0 ? height : nsfb->height;
+		uint8_t *frame = calloc(1, (size_t)w * (size_t)h * 4);
+		if (frame == NULL) {
+			return -1;
+		}
+		if (!zdos_display_open(w, h, ZDOS_PIXELS_XRGB8888)) {
+			free(frame);
+			return -1;
+		}
+		free(nsfb->ptr);
+		nsfb->ptr = frame;
+		nsfb->width = w;
+		nsfb->height = h;
+		nsfb->linelen = w * 4;
+		changed = NULL;
+		if (pointer_x >= w) pointer_x = w - 1;
+		if (pointer_y >= h) pointer_y = h - 1;
+		zdos_display_cursor(pointer_x, pointer_y, true);
+		return 0;
 	}
 	if (width > 0) {
 		nsfb->width = width;
@@ -245,6 +268,17 @@ static bool zdos_ram_input(nsfb_t *nsfb, nsfb_event_t *event, int timeout)
 		}
 		if (zdos_input_poll(&input)) {
 			switch (input.type) {
+			/* the window's close button: */
+			case ZDOS_EVENT_QUIT:
+				event->type = NSFB_EVENT_CONTROL;
+				event->value.controlcode = NSFB_CONTROL_QUIT;
+				return true;
+			/* its new size: NetSurf lays the page out anew */
+			case ZDOS_EVENT_RESIZE:
+				event->type = NSFB_EVENT_RESIZE;
+				event->value.resize.w = input.x;
+				event->value.resize.h = input.y;
+				return true;
 			case ZDOS_EVENT_KEY_DOWN:
 			case ZDOS_EVENT_KEY_UP:
 				key = key_from_hid(input.scancode);
@@ -331,11 +365,7 @@ static bool zdos_ram_input(nsfb_t *nsfb, nsfb_event_t *event, int timeout)
 
 static int zdos_ram_update(nsfb_t *nsfb, nsfb_bbox_t *box)
 {
-	struct nsfb_cursor_s *cursor = nsfb->cursor;
 	(void)box;
-	if (cursor != NULL && !cursor->plotted) {
-		nsfb_cursor_plot(nsfb, cursor);
-	}
 	mark_changed(nsfb);
 	return 0;
 }

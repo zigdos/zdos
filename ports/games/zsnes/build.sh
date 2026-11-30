@@ -118,6 +118,8 @@ for arch in $(arches "$@"); do
         fi
     done
     for p in ${pids[@]+"${pids[@]}"}; do wait "$p" || die "compiling failed"; done
-    $CC "${objs[@]}" -lSDL2 -lm -o "$obj/zsnes.app"
+    $CC --gui "${objs[@]}" -lSDL2 -lm -o "$obj/zsnes.app"
     install_app "$obj/zsnes.app" GAMES ZSNES.APP
+    icon_png "$ZSNES_SRC/win/zsnes.ico" DATA/ZSNES/zsnes.png
+    shortcut Games ZSNES 'C:\GAMES\ZSNES.APP' 'C:\DATA\ZSNES\zsnes.png'
 done

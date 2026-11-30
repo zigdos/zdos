@@ -36,6 +36,10 @@ FUNCS=$BUILD/harfbuzz.funcs
 sed -n 's/^X(\(.*\))$/\1/p' "$PORT/exports.def" >"$FUNCS"
 missing=$(names | grep -vxF -f "$FUNCS" || true)
 [ -z "$missing" ] || die "HarfBuzz's headers have functions exports.def lacks: $missing"
+# apps/zdos/harfbuzz.zig's slots against exports.def's order:
+grep -o '\.{ "hb_[a-z0-9_]*", [0-9]* }' "$ZIGDOS/apps/zdos/harfbuzz.zig" | tr -d '.{}",' | while read -r name n; do
+    [ "$(sed -n "${n}p" "$FUNCS")" = "$name" ] || die "apps/zdos/harfbuzz.zig: $name is not slot $n"
+done
 
 # As HarfBuzz's meson.build compiles it: one file, C++11, no exceptions,
 # RTTI or thread-safe statics:

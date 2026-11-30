@@ -107,6 +107,7 @@ int main(int argc, char **argv)
     for (;;) {
         zdos_input_event e;
         while (zdos_input_poll(&e)) {
+            if (e.type == ZDOS_EVENT_QUIT) goto out;
             if (e.type == ZDOS_EVENT_KEY_DOWN && (e.scancode == 41 || e.scancode == 20)) goto out; /* Esc, Q */
             if (e.type == ZDOS_EVENT_KEY_DOWN && e.scancode == 44) spin = !spin;                  /* Space */
             if (e.type == ZDOS_EVENT_MOUSE_DOWN) drag = 1;

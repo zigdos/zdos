@@ -87,10 +87,11 @@ for arch in $(arches "$@"); do
         fi
     done
     for p in ${pids[@]+"${pids[@]}"}; do wait "$p" || die "compiling failed"; done
-    ${CC/zdos-cc/zdos-c++} "${objs[@]}" -lSDL -lMIDI -o "$obj/abuse.app"
+    ${CC/zdos-cc/zdos-c++} --fullscreen "${objs[@]}" -lSDL -lMIDI -o "$obj/abuse.app"
     other=$(readelf -r --wide "$obj/abuse.elf" | awk '/^[0-9a-f]+ / && $3 !~ /_RELATIVE$/ { print $3 }' | sort -u)
     [ -z "$other" ] || die "abuse.app has non-relative relocations: $other"
     install_app "$obj/abuse.app" GAMES ABUSE.APP
+    shortcut Games Abuse 'C:\GAMES\ABUSE.APP'
 done
 
 # The game's data (C:\DATA\ABUSE), the files that changed:

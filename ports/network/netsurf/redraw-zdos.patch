@@ -1,0 +1,20 @@
+--- a/netsurf/frontends/framebuffer/gui.c
++++ b/netsurf/frontends/framebuffer/gui.c
+@@ -370,6 +370,17 @@
+ 	x = fbtk_get_absx(widget);
+ 	y = fbtk_get_absy(widget);
+ 
++#ifdef __zdos__
++	/* An area queued before a resize made the widget smaller: kept
++	   inside it, the page not drawn over the scroll bars' arrows */
++	if (!fbtk_clip_to_widget(widget, &bwidget->redraw_box)) {
++		bwidget->redraw_box.y0 = bwidget->redraw_box.x0 = INT_MAX;
++		bwidget->redraw_box.y1 = bwidget->redraw_box.x1 = INT_MIN;
++		bwidget->redraw_required = false;
++		return;
++	}
++#endif
++
+ 	/* adjust clipping co-ordinates according to window location */
+ 	bwidget->redraw_box.y0 += y;
+ 	bwidget->redraw_box.y1 += y;

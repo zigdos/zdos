@@ -24,7 +24,7 @@ Sources: `$ZDOS_PORTS_SRC/dosbox` (`../dosbox` when that variable is unset; `DOS
 - `src/dos/dos_programs.cpp`: `MOUNT C D:\GAMES\` without its last `\` for `stat` (`D:\` stays).
 - `src/dos/drive_cache.cpp`: a drive's root keeps its `\` (`D:\`, not `D:`, which is the current folder of D:).
 - `src/misc/setup.cpp`: paths in the config file with a drive letter are absolute.
-- `src/gui/sdlmain.cpp`: `fullscreen=true` by default (the program's tab is the screen; it also locks the mouse at the start), `usescancodes=false`; the version for ZDOS.
+- `src/gui/sdlmain.cpp`: `usescancodes=false`; the version for ZDOS.
 - `src/gui/sdl_mapper.cpp`: scancodes never used: the partial SDL's are USB HID usages, the mapper's table knows X11's.
 - `src/cpu/cpu.cpp`: `core=auto` without the recompiler when `RW_NX` is `true` (see above).
 - `src/cpu/core_dyn_x86/risc_x86.h`: the return address of the recompiled code by `call` / `pop` instead of an absolute address (ZDOS programs are position independent); the flags it loads keep IF set.
@@ -42,7 +42,7 @@ DOSBOX -conf D:\DOSBOX.CONF     its settings and [autoexec] from that file
 
 Without `-conf` DOSBox reads `dosbox.conf` in the current folder (any case: `D:\DOSBOX.CONF` when started in `D:\`), else `%HOME%\.dosbox\dosbox-0.74-3.conf` (`C:\USERS\<user>\.dosbox`), which it writes with the defaults on the first start; the key mapper's file (`mapper-0.74-3.map`) goes next to the config file read. `DOSBOX -printconf` tells where it is.
 
-Keys: DOSBox's own. Ctrl+F10 frees the mouse (a click takes it again), Alt+Enter switches fullscreen (off: the mouse needs a click), Ctrl+F9 quits, Ctrl+F11 / Ctrl+F12 fewer / more cycles, Ctrl+F1 the key mapper, Alt+Pause pauses. `EXIT` at the prompt quits too.
+Keys: DOSBox's own. Ctrl+F10 frees the mouse (a click takes it again), Alt+Enter switches between a window and full screen (with ZWIN; in a window the mouse needs a click), Ctrl+F9 quits, Ctrl+F11 / Ctrl+F12 fewer / more cycles, Ctrl+F1 the key mapper, Alt+Pause pauses. `EXIT` at the prompt quits too.
 
 ## Display
 

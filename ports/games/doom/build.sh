@@ -41,8 +41,9 @@ for arch in $(arches "$@"); do
     select_arch "$arch"
     need_port media/midi libMIDI.a MIDI.ZDL
     echo "=== DOOM.APP for $arch ==="
-    $CC $CFLAGS -o "$obj/doom-$arch.app" $SOURCES -lMIDI
+    $CC $CFLAGS --fullscreen -o "$obj/doom-$arch.app" $SOURCES -lMIDI
     install_app "$obj/doom-$arch.app" GAMES DOOM.APP
+    shortcut Games Doom 'C:\GAMES\DOOM.APP'
 done
 
 # The data, the same for every edition:

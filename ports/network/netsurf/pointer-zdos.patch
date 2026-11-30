@@ -1,0 +1,37 @@
+--- a/netsurf/frontends/framebuffer/framebuffer.c
++++ b/netsurf/frontends/framebuffer/framebuffer.c
+@@ -42,6 +42,7 @@
+ #include "framebuffer/bitmap.h"
+ #include "framebuffer/zdos_scale.h"
+ #include "framebuffer/zdos_path.h"
++#include "framebuffer/image_data.h"
+ 
+ /* netsurf framebuffer library handle */
+ static nsfb_t *nsfb;
+@@ -665,6 +666,12 @@
+ bool
+ framebuffer_set_cursor(struct fbtk_bitmap *bm)
+ {
++#ifdef __zdos__
++    /* In a ZWIN window ZDOS's pointer of the kind (libnsfb's zdos
++       surface), NetSurf's own not drawn: */
++    extern void zdos_surface_pointer(int kind);
++    zdos_surface_pointer(bm == &hand_image ? 1 : bm == &caret_image ? 2 : 0);
++#endif
+     return nsfb_cursor_set(nsfb, (nsfb_colour_t *)bm->pixdata, bm->width, bm->height, bm->width, bm->hot_x, bm->hot_y);
+ }
+ 
+--- a/netsurf/frontends/framebuffer/fbtk/fbtk.c
++++ b/netsurf/frontends/framebuffer/fbtk/fbtk.c
+@@ -395,6 +395,11 @@
+ 	fbtk_widget_t *root = fbtk_get_root_widget(widget);
+ 	struct fbtk_bitmap *bm = cbi->context;
+ 
++#ifdef __zdos__
++	/* as framebuffer_set_cursor (framebuffer.c): ZDOS's pointer */
++	extern void zdos_surface_pointer(int kind);
++	zdos_surface_pointer(bm == &hand_image ? 1 : bm == &caret_image ? 2 : 0);
++#endif
+ 	nsfb_cursor_set(root->u.root.fb,
+ 			(nsfb_colour_t *)bm->pixdata,
+ 			bm->width,

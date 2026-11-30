@@ -6,6 +6,7 @@ const c = @cImport({
     @cInclude("ft2build.h");
     @cInclude("freetype/freetype.h");
     @cInclude("freetype/ftglyph.h");
+    @cInclude("freetype/ftmm.h");
 });
 
 fn same(comptime Z: type, comptime C: type, comptime fields: []const [2][]const u8) void {
@@ -17,6 +18,14 @@ fn same(comptime Z: type, comptime C: type, comptime fields: []const [2][]const 
 
 // Each Zig field and its C name:
 comptime {
+    same(ft.VarAxis, c.FT_Var_Axis, &.{
+        .{ "name", "name" },       .{ "minimum", "minimum" }, .{ "def", "def" },
+        .{ "maximum", "maximum" }, .{ "tag", "tag" },         .{ "strid", "strid" },
+    });
+    same(ft.MMVar, c.FT_MM_Var, &.{
+        .{ "num_axis", "num_axis" }, .{ "num_designs", "num_designs" }, .{ "num_namedstyles", "num_namedstyles" },
+        .{ "axis", "axis" },         .{ "namedstyle", "namedstyle" },
+    });
     same(ft.Generic, c.FT_Generic, &.{ .{ "data", "data" }, .{ "finalizer", "finalizer" } });
     same(ft.BBox, c.FT_BBox, &.{ .{ "x_min", "xMin" }, .{ "y_min", "yMin" }, .{ "x_max", "xMax" }, .{ "y_max", "yMax" } });
     same(ft.Vector, c.FT_Vector, &.{ .{ "x", "x" }, .{ "y", "y" } });

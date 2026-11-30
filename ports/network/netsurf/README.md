@@ -36,7 +36,11 @@ show their non-ASCII text as replacement characters
 The `zdos` surface accepts NetSurf's 32-bit XRGB buffer, presents it through
 `zdos_display_present`, and translates ZDOS key, text, mouse, and wheel events
 to libnsfb events. ZDOS exposes relative mouse motion, so the pointer starts at
-the center of the browser window.
+the center of the browser window. NetSurf's own pointer images are not drawn:
+ZDOS's arrow, hand and I-beam show instead (`pointer-zdos.patch`), ZWIN's in a
+window, else the display glue's.
+A page repaint queued before a resize is kept inside the page, not drawn over
+the scroll bars' arrows (`redraw-zdos.patch`).
 
 JavaScript runs on NetSurf's Duktape engine, on by default
 (`enable_javascript`, `config-zdos.patch`); on x86 (BIOS) with its

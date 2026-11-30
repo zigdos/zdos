@@ -31,7 +31,10 @@ Tools a port's build runs on the build machine (code generators and the like) ar
 | games                | `build/<edition>/GAMES/`    | `C:\GAMES`       |
 | libraries (`.ZDL`)   | `build/<edition>/LIBS_3RD/` | `C:\LIBS`        |
 | data                 | `build/DATA/<NAME>/`        | `C:\DATA\<NAME>` |
+| settings             | `build/<edition>/CONF_3RD/` | `C:\CONF`        |
 | headers, libs, stubs | `build/sdk-ports/`          | -                |
+
+`CONF_3RD`'s `SERVICES.CFG` is not copied: its lines, written by `add_service`, are added to `\CONF\SERVICES.CFG`. A service's own settings go into a folder of its own in `CONF_3RD` (`REDIS\REDIS.CFG`).
 
 `build/sdk-ports/` holds the headers, static libraries and import stubs that other ports build against; `zdos-cc` finds them, and they don't go onto ZDOS.
 
@@ -39,4 +42,4 @@ A program is built once per CPU and goes into every edition of it: x86 into `bio
 
 ## A new port
 
-Add a folder under its kind with `build.sh` (sourcing `../../common.sh`, which has the architectures, `zdos-cc` and the install helpers; bash 3.2 compatible for macOS) and a short `README.md`. Put its license into `docs/COPYING/`, which every build copies to `C:\DOCS\COPYING`.
+Add a folder under its kind with `build.sh` (sourcing `../../common.sh`, which has the architectures, `zdos-cc` and the install helpers, `shortcut` for the menu's `.LNT` and `icon_png` for its picture, `add_service` for a service; bash 3.2 compatible for macOS) and a short `README.md`. Put its license into `docs/COPYING/`, which every build copies to `C:\DOCS\COPYING`.

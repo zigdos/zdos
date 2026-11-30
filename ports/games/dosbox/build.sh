@@ -84,6 +84,7 @@ for arch in $(arches "$@"); do
         fi
     done
     for p in ${pids[@]+"${pids[@]}"}; do wait "$p" || die "compiling failed"; done
-    ${CC/zdos-cc/zdos-c++} "${objs[@]}" -lSDL -lMIDI -o "$obj/dosbox.app"
+    ${CC/zdos-cc/zdos-c++} --gui "${objs[@]}" -lSDL -lMIDI -o "$obj/dosbox.app"
     install_app "$obj/dosbox.app" GAMES DOSBOX.APP
+    shortcut Games DOSBox 'C:\GAMES\DOSBOX.APP'
 done

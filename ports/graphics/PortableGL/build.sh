@@ -41,16 +41,16 @@ for arch in $(arches "$@"); do
     mkdir -p "$out" "$BUILD/$arch/media/textures" "$BUILD/$arch/pgl/media/textures"
     echo "=== PortableGL's demos for $arch ==="
     $CC -O2 -I"$PGL_SRC" -Wall -Wno-unused-parameter -Wno-implicit-const-int-float-conversion \
-        -Wno-unused-but-set-variable "$PORT/zdos/pglcube.c" -o "$out/PGLCUBE.APP"
+        -Wno-unused-but-set-variable --fullscreen "$PORT/zdos/pglcube.c" -o "$out/PGLCUBE.APP"
     if [ -f "$ZIGDOS/build/sdk-ports/lib/$arch/libSDL2.a" ]; then
         for t in $C_EXAMPLES; do
-            $CC $FLAGS -DCUTILS_SIZE_T=int "$PGL_SRC/${t#*:}" -lSDL2 -o "$out/$(echo "${t%%:*}" | tr a-z A-Z).APP"
+            $CC $FLAGS --fullscreen -DCUTILS_SIZE_T=int "$PGL_SRC/${t#*:}" -lSDL2 -o "$out/$(echo "${t%%:*}" | tr a-z A-Z).APP"
         done
         for t in $CXX_EXAMPLES; do
             name=${t%%:*} rest=${t#*:}
             srcs=()
             for s in $(echo "${rest%:*}" | tr ',' ' '); do srcs+=("$PGL_SRC/$s"); done
-            "$ZDOS_CC" --arch="$arch" -x c++ -std=c++20 -fno-rtti -fno-exceptions $FLAGS -DCUTILS_SIZE_T="${rest##*:}" \
+            "$ZDOS_CC" --arch="$arch" --fullscreen -x c++ -std=c++20 -fno-rtti -fno-exceptions $FLAGS -DCUTILS_SIZE_T="${rest##*:}" \
                 "${CHDIR[@]}" "${srcs[@]}" -lSDL2 -o "$out/$(echo "$name" | tr a-z A-Z).APP"
         done
         for f in $TEXTURES; do cp "$PGL_SRC/media/textures/$f" "$BUILD/$arch/media/textures/"; done
