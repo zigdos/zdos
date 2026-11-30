@@ -72,6 +72,9 @@ fn setup() u8 {
         .{ "SETUP\\SSHD.CFG", "\\CONF\\SSHD.CFG" },
         .{ "SETUP\\AUTHKEYS.TXT", "\\.SSH\\AUTHORIZED_KEYS" },
         .{ "SETUP\\CLIENT.KEY", "\\.SSH\\ID_ED25519" },
+        .{ "SETUP\\RSA.KEY", "\\.SSH\\TEST_RSA" },
+        .{ "SETUP\\PEM.KEY", "\\.SSH\\TEST_PEM" },
+        .{ "SETUP\\OTHER.KEY", "\\.SSH\\TEST_OTHER" },
         .{ "SETUP\\KNOWN.TXT", "\\.SSH\\KNOWN_HOSTS" },
     };
     for (copies) |c| {
@@ -149,6 +152,36 @@ fn client() u8 {
 
     _ = run(std.fmt.bufPrint(&line, "SSH {s} echo client-ok > {c}:\\C-ECHO.TXT", .{ target, letter }) catch "");
     expectFile("C-ECHO.TXT", "client-ok", "SSH runs a command");
+
+    // an RSA key's login (rsa-sha2-256):
+    var hb: [300]u8 = undefined;
+    const home = users.homeOf("ROOT", &hb);
+    _ = run(std.fmt.bufPrint(&line, "SSH -i {s}\\.SSH\\TEST_RSA {s} echo rsa-ok > {c}:\\C-RSA.TXT", .{ home, target, letter }) catch "");
+    expectFile("C-RSA.TXT", "rsa-ok", "SSH logs in with an RSA key");
+    _ = run(std.fmt.bufPrint(&line, "SSH -i {s}\\.SSH\\TEST_PEM {s} echo pem-ok > {c}:\\C-PEM.TXT", .{ home, target, letter }) catch "");
+    expectFile("C-PEM.TXT", "pem-ok", "SSH logs in with a PEM RSA key");
+    // without -i, an ID_ED25519 the server doesn't know: then ID_RSA:
+    {
+        var eb: [340]u8 = undefined;
+        var kb: [340]u8 = undefined;
+        var rb: [340]u8 = undefined;
+        var ob: [340]u8 = undefined;
+        const ed = std.fmt.bufPrint(&eb, "{s}\\.SSH\\ID_ED25519", .{home}) catch "";
+        const keep = std.fmt.bufPrint(&kb, "{s}\\.SSH\\ID_ED.BAK", .{home}) catch "";
+        const rsa = std.fmt.bufPrint(&rb, "{s}\\.SSH\\ID_RSA", .{home}) catch "";
+        const other = std.fmt.bufPrint(&ob, "{s}\\.SSH\\TEST_OTHER", .{home}) catch "";
+        var tb2: [340]u8 = undefined;
+        const test_rsa = std.fmt.bufPrint(&tb2, "{s}\\.SSH\\TEST_RSA", .{home}) catch "";
+        zdos.delete(keep) catch {};
+        zdos.move(ed, keep) catch {};
+        zdos.copy(other, ed) catch {};
+        zdos.copy(test_rsa, rsa) catch {};
+        _ = run(std.fmt.bufPrint(&line, "SSH {s} echo both-ok > {c}:\\C-BOTH.TXT", .{ target, letter }) catch "");
+        expectFile("C-BOTH.TXT", "both-ok", "SSH offers ID_ED25519, then ID_RSA");
+        zdos.delete(ed) catch {};
+        zdos.delete(rsa) catch {};
+        zdos.move(keep, ed) catch {};
+    }
 
     const code = run(std.fmt.bufPrint(&line, "SSH {s} exit 7", .{target}) catch "");
     check(code == 7, "SSH gives the command's exit code", "{d}", .{code});

@@ -85,16 +85,20 @@ fn showFingerprint(path: []const u8) u8 {
     };
     var blob_buf: [600]u8 = undefined;
     var blob: []const u8 = undefined;
-    var pk_blob: [51]u8 = undefined;
+    var pk_blob: [keys.rsa_bytes + 64]u8 = undefined;
     if (keys.lineBlob(text, &blob_buf)) |b| {
         blob = b;
     } else {
-        const kp = keys.loadPrivate(path, null) catch |err| {
+        // a private key file, either kind:
+        var key = keys.loadPrivate(path, null) catch |err| {
             zdos.printf("{s}: {s}\n", .{ path, @errorName(err) });
             return 1;
         };
-        transport.ed25519Blob(kp.public_key.toBytes(), &pk_blob);
-        blob = &pk_blob;
+        defer key.wipe();
+        blob = key.publicBlob(&pk_blob) catch {
+            zdos.printf("{s}: BadKeyFile\n", .{path});
+            return 1;
+        };
     }
     var fp: [64]u8 = undefined;
     zdos.printf("{s}\n", .{keys.fingerprint(blob, &fp)});

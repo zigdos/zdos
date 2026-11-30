@@ -35,9 +35,9 @@ comptime {
     if (@sizeOf(Sha256) > @sizeOf(zc.Sha256State)) @compileError("Sha256State is too small");
 }
 
-export const zdos_library_shared: u8 = 1;
+pub export const zdos_library_shared: u8 = 1;
 
-export const zdos_library: zc.Api = .{
+pub export const zdos_library: zc.Api = .{
     .slots = abi.slotsOf(zc.Api),
     .sha256 = sha256,
     .sha256_init = sha256Init,

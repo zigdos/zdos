@@ -140,7 +140,7 @@ fn readConfig() void {
 fn loadHostKey() keys.Error!void {
     var path = "C:\\CONF\\SSHHOST.KEY".*;
     path[0] = conf_drive;
-    host_key = keys.loadPrivate(&path, null) catch |err| switch (err) {
+    host_key = keys.loadEd25519(&path, null) catch |err| switch (err) {
         error.NotFound => {
             var seed: [32]u8 = undefined;
             zdos.randomBytes(&seed);
@@ -280,7 +280,7 @@ fn authenticate(c: *Conn) (ssh.Error || Failure)!void {
             const has_sig = try r.boolean();
             const alg = try r.string();
             const blob = try r.string();
-            if (u == null or !std.mem.eql(u8, alg, "ssh-ed25519") or !keyAllowed(u.?.name, blob)) {
+            if (u == null or !keys.algorithmFits(alg, blob) or !keyAllowed(u.?.name, blob)) {
                 tries += 1;
                 try authFailure(c);
                 continue;
@@ -330,28 +330,23 @@ fn keyAllowed(name: []const u8, blob: []const u8) bool {
     return keys.fileHasKey(path, blob);
 }
 
+// The check on another core (an RSA key's takes a moment)
 const SigJob = struct {
-    pk: Ed25519.PublicKey,
-    sig: [64]u8,
+    alg: []const u8,
+    blob: []const u8,
+    sig: []const u8,
     data: []const u8,
     ok: bool = false,
 
     fn work(j: *SigJob) void {
-        Ed25519.Signature.fromBytes(j.sig).verify(j.data, j.pk) catch return;
-        j.ok = true;
+        j.ok = keys.verify(j.alg, j.blob, j.data, j.sig);
     }
 };
 
-// RFC 4252 7: the client signed session id, request and key.
+// RFC 4252 7: the client signed session id, request and key (an
+// Ed25519 key's, or an RSA key's with SHA-256 or SHA-512).
 fn signatureOk(c: *Conn, name: []const u8, service: []const u8, alg: []const u8, blob: []const u8, sig_blob: []const u8) ssh.Error!bool {
-    var br = wire.Reader.init(blob);
-    _ = try br.string();
-    const pk_bytes = try br.string();
-    var sr = wire.Reader.init(sig_blob);
-    if (!std.mem.eql(u8, try sr.string(), "ssh-ed25519")) return false;
-    const sig = try sr.string();
-    if (pk_bytes.len != 32 or sig.len != 64) return false;
-    var data: [1024]u8 = undefined;
+    var data: [2048]u8 = undefined;
     var w = wire.Writer.init(&data);
     try w.string(&c.t.session_id);
     try w.byte(Msg.userauth_request);
@@ -361,11 +356,7 @@ fn signatureOk(c: *Conn, name: []const u8, service: []const u8, alg: []const u8,
     try w.boolean(true);
     try w.string(alg);
     try w.string(blob);
-    var job: SigJob = .{
-        .pk = Ed25519.PublicKey.fromBytes(pk_bytes[0..32].*) catch return false,
-        .sig = sig[0..64].*,
-        .data = w.slice(),
-    };
+    var job: SigJob = .{ .alg = alg, .blob = blob, .sig = sig_blob, .data = w.slice() };
     cores.run(SigJob, &job, SigJob.work, false);
     return job.ok;
 }

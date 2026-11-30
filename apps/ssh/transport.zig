@@ -394,6 +394,17 @@ pub const Transport = struct {
         if (nk.len != 1 or nk[0] != Msg.newkeys) return error.Protocol;
         next_in.seq = if (self.strict) 0 else self.in.seq;
         self.in = next_in;
+        // a server's signature algorithms for user keys, to a client
+        // that asks (RFC 8308): it then signs RSA with SHA-2
+        if (first and self.role == .server and wire.listHas(lists[0], "ext-info-c")) {
+            var b: [128]u8 = undefined;
+            var w = wire.Writer.init(&b);
+            try w.byte(Msg.ext_info);
+            try w.int(1);
+            try w.string("server-sig-algs");
+            try w.string("ssh-ed25519,rsa-sha2-256,rsa-sha2-512");
+            try self.send(w.slice());
+        }
     }
 
     // IV letter, then key letter + 2 ('A'/'C', 'B'/'D').

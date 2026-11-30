@@ -29,8 +29,8 @@ GUEST_PORT = 12222
 HOST_SSHD_PORT = 2222
 
 
-def keygen(path):
-    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", os.path.basename(path), "-f", path], check=True)
+def keygen(path, kind=("-t", "ed25519")):
+    subprocess.run(["ssh-keygen", "-q", *kind, "-N", "", "-C", os.path.basename(path), "-f", path], check=True)
     return path
 
 
@@ -44,8 +44,11 @@ def prepare(d, img):
     keys = os.path.join(d, "keys")
     os.makedirs(keys)
     host_client = keygen(os.path.join(keys, "host-client"))  # logs in to ZDOS
+    host_rsa = keygen(os.path.join(keys, "host-rsa"), ("-t", "rsa", "-b", "3072"))  # the same, an RSA key
     stranger = keygen(os.path.join(keys, "stranger"))  # a key ZDOS doesn't know
     zdos_client = keygen(os.path.join(keys, "zdos-client"))  # ZDOS's SSH to the host
+    zdos_rsa = keygen(os.path.join(keys, "zdos-rsa"), ("-t", "rsa", "-b", "3072"))  # the same, an RSA key
+    zdos_pem = keygen(os.path.join(keys, "zdos-pem"), ("-t", "rsa", "-b", "2048", "-m", "PEM"))  # in PEM's format
     sshd_key = keygen(os.path.join(keys, "sshd-host"))
 
     remote = os.path.join(d, "remote")
@@ -68,8 +71,11 @@ def prepare(d, img):
     files = {
         "SERVICES.CFG": "# ZDOS services: NAME=true starts it at boot\r\nSSHD=true\r\n",
         "SSHD.CFG": "PORT=22\r\nPASSWORDS=true\r\nLOG=C:\\DATA\\LOGS\\sshd.log\r\n",
-        "AUTHKEYS.TXT": open(host_client + ".pub").read(),
+        "AUTHKEYS.TXT": open(host_client + ".pub").read() + open(host_rsa + ".pub").read(),
         "CLIENT.KEY": open(zdos_client).read(),
+        "RSA.KEY": open(zdos_rsa).read(),
+        "PEM.KEY": open(zdos_pem).read(),
+        "OTHER.KEY": open(stranger).read(),
         "KNOWN.TXT": f"[10.0.2.2]:{HOST_SSHD_PORT} " + " ".join(open(sshd_key + ".pub").read().split()[:2]) + "\n",
         "PASSWORD.TXT": PASSWORD + "\n",
         "HOST.TXT": f"user={os.environ.get('USER') or os.getlogin()}\ndir={remote}\n",
@@ -83,6 +89,8 @@ def prepare(d, img):
 
     with open(os.path.join(d, "authorized_keys"), "w") as f:
         f.write(open(zdos_client + ".pub").read())
+        f.write(open(zdos_rsa + ".pub").read())
+        f.write(open(zdos_pem + ".pub").read())
     config = os.path.join(d, "sshd_config")
     with open(config, "w") as f:
         f.write(f"""Port {HOST_SSHD_PORT}
@@ -100,7 +108,7 @@ PubkeyAuthentication yes
     with open(askpass, "w") as f:
         f.write(f"#!/bin/sh\necho {PASSWORD}\n")
     os.chmod(askpass, 0o755)
-    return {"host_client": host_client, "stranger": stranger, "config": config, "askpass": askpass,
+    return {"host_client": host_client, "host_rsa": host_rsa, "stranger": stranger, "config": config, "askpass": askpass,
             "known": os.path.join(keys, "known_hosts"), "remote": remote, "upload": os.path.join(d, "upload")}
 
 
@@ -171,6 +179,14 @@ class HostTests:
         # TYPE sets none, as on DOS:
         rc, out, err = self.ssh("SCP", extra=batch)
         self.result("ssh: a program's exit code comes back", rc == 1, f"rc {rc}")
+        # an RSA key: OpenSSH's choice (SHA-512, told server-sig-algs),
+        # and SHA-256 asked for:
+        rc, out, err = self.ssh("ECHO rsa-in", key=self.f["host_rsa"], extra=batch + ["-v"])
+        alg = "rsa-sha2-512" if "rsa-sha2-512" in err else ("rsa-sha2-256" if "rsa-sha2-256" in err else "?")
+        self.result("ssh: an RSA key's login", rc == 0 and "rsa-in" in out, f"rc {rc} {alg} {err.strip()[-160:]}")
+        self.result("ssh: SSHD tells server-sig-algs (OpenSSH signs RSA with SHA-512)", "server-sig-algs" in err and alg == "rsa-sha2-512", alg)
+        rc, out, err = self.ssh("ECHO rsa256-in", key=self.f["host_rsa"], extra=batch + ["-o", "PubkeyAcceptedAlgorithms=rsa-sha2-256,ssh-ed25519"])
+        self.result("ssh: an RSA key's login with SHA-256", rc == 0 and "rsa256-in" in out, f"rc {rc} {err.strip()[-160:]}")
         rc, out, err = self.ssh("ECHO stranger", key=self.f["stranger"], extra=batch)
         self.result("ssh: an unknown key is refused", rc == 255 and "stranger" not in out, f"rc {rc}")
         env = dict(os.environ, SSH_ASKPASS=self.f["askpass"], SSH_ASKPASS_REQUIRE="force", DISPLAY=":0")

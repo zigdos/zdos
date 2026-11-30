@@ -1,5 +1,5 @@
-// The client side of SSH and SCP: host key check, login (Ed25519 key,
-// else password) and one session channel.
+// The client side of SSH and SCP: host key check, login (an Ed25519
+// or RSA key, else password) and one session channel.
 const std = @import("std");
 const zdos = @import("../zdos/zdos.zig");
 const net = @import("../zdos/net.zig");
@@ -10,7 +10,6 @@ const keys = @import("keys.zig");
 const cores = @import("cores.zig");
 
 const Msg = ssh.Msg;
-const Ed25519 = @import("../zdos/zcrypt.zig").Ed25519;
 
 pub const Error = error{ AuthFailed, ChannelRefused, RequestRefused } || ssh.Error;
 
@@ -116,9 +115,29 @@ pub const Client = struct {
                 else => {},
             }
         }
-        if (wire.listHas(methods, "publickey")) {
-            if (self.loadKey()) |kp| {
-                if (try self.keyLogin(kp, &methods_buf, &methods)) return;
+        // -i's key, else each of the user's in turn (as OpenSSH, a
+        // server may know only one of them):
+        var names_buf: [2][320]u8 = undefined;
+        var names: [2][]const u8 = undefined;
+        var count: usize = 0;
+        if (self.opts.identity) |p| {
+            names[0] = p;
+            count = 1;
+        } else {
+            var hb: [300]u8 = undefined;
+            if (zdos.getVar("HOME", &hb)) |home| {
+                for ([_][]const u8{ "ID_ED25519", "ID_RSA" }) |name| {
+                    names[count] = std.fmt.bufPrint(&names_buf[count], "{s}\\.SSH\\{s}", .{ home, name }) catch continue;
+                    count += 1;
+                }
+            }
+        }
+        for (names[0..count]) |path| {
+            if (!wire.listHas(methods, "publickey")) break;
+            if (self.loadKey(path)) |key_in| {
+                var key = key_in;
+                defer key.wipe();
+                if (try self.keyLogin(&key, &methods_buf, &methods)) return;
             }
         }
         if (self.opts.batch) return error.AuthFailed;
@@ -204,13 +223,9 @@ pub const Client = struct {
         try self.t.send(w.slice());
     }
 
-    fn loadKey(self: *Client) ?Ed25519.KeyPair {
-        var path_buf: [320]u8 = undefined;
-        const path = self.opts.identity orelse blk: {
-            var hb: [300]u8 = undefined;
-            const home = zdos.getVar("HOME", &hb) orelse return null;
-            break :blk std.fmt.bufPrint(&path_buf, "{s}\\.SSH\\ID_ED25519", .{home}) catch return null;
-        };
+    // A key file read (its passphrase asked); null: none there, or
+    // not usable (said why)
+    fn loadKey(self: *Client, path: []const u8) ?keys.Key {
         return keys.loadPrivate(path, null) catch |err| switch (err) {
             error.NeedPassphrase => {
                 if (self.opts.batch) return null;
@@ -219,55 +234,40 @@ pub const Client = struct {
                 zdos.printf("Enter passphrase for key '{s}': ", .{path});
                 const pw = users.readLine(&pw_buf, true) orelse return null;
                 return keys.loadPrivate(path, pw) catch |e| {
-                    zdos.printf("{s}: {s}\n", .{ path, @errorName(e) });
+                    zdos.printf("{s}: {s}\n", .{ path, keys.why(e) });
                     return null;
                 };
             },
             error.NotFound, error.PathNotFound => null,
+            // a key there but not usable: said why (else only "denied")
             else => {
-                if (self.opts.identity != null) zdos.printf("{s}: {s}\n", .{ path, @errorName(err) });
+                zdos.printf("{s}: {s}\n", .{ path, keys.why(err) });
                 return null;
             },
         };
     }
 
+    // The signing on another core (RSA's takes a moment)
     const SignJob = struct {
-        kp: Ed25519.KeyPair,
-        data: []const u8,
-        sig: [64]u8 = undefined,
-        ok: bool = false,
+        key: *const keys.Key,
+        session_id: []const u8,
+        user: []const u8,
+        data: [2048]u8 = undefined,
+        sig: [keys.rsa_bytes + 64]u8 = undefined,
+        login: ?keys.Login = null,
 
         fn work(j: *SignJob) void {
-            const s = j.kp.sign(j.data, null) catch return;
-            j.sig = s.toBytes();
-            j.ok = true;
+            j.login = keys.loginRequest(j.key, j.session_id, j.user, &j.data, &j.sig) catch null;
         }
     };
 
-    fn keyLogin(self: *Client, kp: Ed25519.KeyPair, buf: *[256]u8, methods: *[]const u8) Error!bool {
-        var blob: [51]u8 = undefined;
-        ssh.ed25519Blob(kp.public_key.toBytes(), &blob);
-        var data: [1024]u8 = undefined;
-        var d = wire.Writer.init(&data);
-        try d.string(&self.t.session_id);
-        try d.byte(Msg.userauth_request);
-        try d.string(self.opts.user);
-        try d.string("ssh-connection");
-        try d.string("publickey");
-        try d.boolean(true);
-        try d.string("ssh-ed25519");
-        try d.string(&blob);
-        var job: SignJob = .{ .kp = kp, .data = d.slice() };
+    fn keyLogin(self: *Client, key: *const keys.Key, buf: *[256]u8, methods: *[]const u8) Error!bool {
+        var job: SignJob = .{ .key = key, .session_id = &self.t.session_id, .user = self.opts.user };
         cores.run(SignJob, &job, SignJob.work, false);
-        if (!job.ok) return false;
-        var sig: [83]u8 = undefined;
-        var sw = wire.Writer.init(&sig);
-        try sw.string("ssh-ed25519");
-        try sw.string(&job.sig);
-        // What was signed is the request after the session id and type byte:
+        const signed = job.login orelse return false;
         var w = self.t.writer(Msg.userauth_request);
-        try w.bytes(data[4 + 32 + 1 .. d.len]);
-        try w.string(sw.slice());
+        try w.bytes(signed.request);
+        try w.string(signed.sig);
         try self.t.send(w.slice());
         return try self.authReply(buf, methods) == .success;
     }

@@ -91,7 +91,9 @@ fn interactive(c: *ssh.Client, host: []const u8) ssh.Error!u8 {
     defer vt.deinit();
     try c.requestPty(size.col, size.row);
     try c.start(null);
-    zdos.clearScreen();
+    // the remote shell from where the cursor is, the screen kept (as
+    // OpenSSH in a terminal):
+    vt.keepConsole();
     var line_start = true;
     var tilde = false;
     loop: while (!c.closed) {
@@ -130,7 +132,9 @@ fn interactive(c: *ssh.Client, host: []const u8) ssh.Error!u8 {
     }
     c.close();
     zdos.setColor(.light_gray, .black);
-    zdos.clearScreen();
+    // the next line after the session's last (the screen kept):
+    zdos.setCursor(0, @min(vt.y + 1, vt.rows - 1));
+    if (vt.y + 1 >= vt.rows) zdos.print("\n");
     zdos.printf("Connection to {s} closed.\n", .{host});
     return @intCast(@min(c.exit_status orelse 0, 255));
 }

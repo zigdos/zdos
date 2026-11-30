@@ -21,6 +21,10 @@ pub const Vt = struct {
     other: []Cell, // the screen not shown (main / alternate)
     alt: bool = false,
     dirty: []bool,
+    // a row the text ran past (autowrap), continued on the next;
+    // the screen not shown's:
+    wrapped: []bool,
+    other_wrapped: []bool,
     x: u32 = 0,
     y: u32 = 0,
     wrap_pending: bool = false,
@@ -38,6 +42,15 @@ pub const Vt = struct {
     // not when the grid is drawn elsewhere (TERM).
     tell_console: bool = true,
     app_cursor: bool = false, // arrows as ESC O A
+    // xterm's modifyOtherKeys (CSI > 4 ; 1 m): Ctrl+I and the like as
+    // CSI 27;mods;code~, not their control codes (Tab ...)
+    modify_keys: bool = false,
+    // Drawn on the console over what it showed (SSH, not cleared):
+    // a whole screen's scroll scrolls the console too, its rows
+    // moving up, not drawn again
+    on_console: bool = false,
+    // a main screen's lines scrolled off its top (a scrollback's)
+    scrolled_off: ?*const fn ([]const Cell, wrapped: bool) void = null,
     line_drawing: bool = false, // G0 is DEC's special graphics
     state: enum { ground, esc, csi, osc, osc_esc, charset, skip_one } = .ground,
     params: [16]u32 = undefined,
@@ -56,16 +69,51 @@ pub const Vt = struct {
         const cells = try a.alloc(Cell, n);
         const other = try a.alloc(Cell, n);
         const dirty = try a.alloc(bool, rows);
+        const wrapped = try a.alloc(bool, rows);
+        const other_wrapped = try a.alloc(bool, rows);
         @memset(cells, .{});
         @memset(other, .{});
         @memset(dirty, true);
-        return .{ .cols = cols, .rows = rows, .cells = cells, .other = other, .dirty = dirty, .bottom = rows - 1 };
+        @memset(wrapped, false);
+        @memset(other_wrapped, false);
+        return .{
+            .cols = cols,
+            .rows = rows,
+            .cells = cells,
+            .other = other,
+            .dirty = dirty,
+            .wrapped = wrapped,
+            .other_wrapped = other_wrapped,
+            .bottom = rows - 1,
+        };
     }
 
     pub fn deinit(self: *Vt) void {
         zdos.allocator.free(self.cells);
         zdos.allocator.free(self.other);
         zdos.allocator.free(self.dirty);
+        zdos.allocator.free(self.wrapped);
+        zdos.allocator.free(self.other_wrapped);
+    }
+
+    // The same modes, colors and parser state on blank screens of
+    // another size, the cursor top left; self keeps its own
+    pub fn sized(self: *const Vt, cols: u32, rows: u32) !Vt {
+        const fresh = try init(cols, rows);
+        var next = self.*;
+        next.cols = cols;
+        next.rows = rows;
+        next.cells = fresh.cells;
+        next.other = fresh.other;
+        next.dirty = fresh.dirty;
+        next.wrapped = fresh.wrapped;
+        next.other_wrapped = fresh.other_wrapped;
+        next.top = 0;
+        next.bottom = rows - 1;
+        next.x = 0;
+        next.y = 0;
+        next.wrap_pending = false;
+        return next;
     }
 
     fn at(self: *Vt, x: u32, y: u32) *Cell {
@@ -210,6 +258,7 @@ pub const Vt = struct {
         }
         if (self.private != 0) {
             if (final == 'c') self.answer("\x1b[>0;0;0c");
+            if (self.private == '>' and final == 'm' and self.param(0, 0) == 4) self.modify_keys = self.param(1, 0) >= 1;
             return;
         }
         switch (final) {
@@ -281,10 +330,15 @@ pub const Vt = struct {
         if (self.tell_console) zdos.print(if (on) "\x1b[?1049h" else "\x1b[?1049l");
         if (on and save) self.saveCursor();
         std.mem.swap([]Cell, &self.cells, &self.other);
+        std.mem.swap([]bool, &self.wrapped, &self.other_wrapped);
         self.alt = on;
         if (on) @memset(self.cells, self.blank());
+        if (on) @memset(self.wrapped, false);
         @memset(self.dirty, true);
         if (!on and save) self.restoreCursor();
+        // the program that asked for keys of their own is done with
+        // the screen (ended, even without saying so):
+        if (!on) self.modify_keys = false;
     }
 
     fn sgr(self: *Vt) void {
@@ -332,6 +386,7 @@ pub const Vt = struct {
     fn put(self: *Vt, cp: u21) void {
         if (self.wrap_pending and self.autowrap) {
             self.wrap_pending = false;
+            self.wrapped[self.y] = true;
             self.x = 0;
             self.index();
         }
@@ -367,10 +422,36 @@ pub const Vt = struct {
 
     fn scrollUp(self: *Vt, top: u32, bottom: u32, n: u32) void {
         const k = @min(n, bottom - top + 1);
+        if (top == 0 and !self.alt) if (self.scrolled_off) |f| {
+            for (0..k) |i| f(self.row(@intCast(i)), self.wrapped[i]);
+        };
         var y = top;
-        while (y + k <= bottom) : (y += 1) @memcpy(self.row(y), self.row(y + k));
-        while (y <= bottom) : (y += 1) @memset(self.row(y), self.blank());
-        @memset(self.dirty[top .. bottom + 1], true);
+        while (y + k <= bottom) : (y += 1) {
+            @memcpy(self.row(y), self.row(y + k));
+            self.wrapped[y] = self.wrapped[y + k];
+            if (self.on_console and top == 0 and bottom + 1 == self.rows) self.dirty[y] = self.dirty[y + k];
+        }
+        while (y <= bottom) : (y += 1) {
+            @memset(self.row(y), self.blank());
+            self.wrapped[y] = false;
+        }
+        if (self.on_console and top == 0 and bottom + 1 == self.rows and !self.alt) {
+            // the console's own scroll (its lines kept), the new rows
+            // alone to draw:
+            zdos.setCursor(0, self.rows - 1);
+            for (0..k) |_| zdos.print("\n");
+            @memset(self.dirty[bottom + 1 - k .. bottom + 1], true);
+        } else @memset(self.dirty[top .. bottom + 1], true);
+    }
+
+    // On the console as it is: the cursor where it is, nothing drawn
+    // until written (the lines above kept)
+    pub fn keepConsole(self: *Vt) void {
+        self.on_console = true;
+        const pos = zdos.getCursor();
+        self.x = @min(pos.col, self.cols - 1);
+        self.y = @min(pos.row, self.rows - 1);
+        @memset(self.dirty, false);
     }
 
     fn scrollDown(self: *Vt, top: u32, bottom: u32, n: u32) void {
@@ -378,10 +459,14 @@ pub const Vt = struct {
         var y = bottom;
         while (y >= top + k) : (y -= 1) {
             @memcpy(self.row(y), self.row(y - k));
+            self.wrapped[y] = self.wrapped[y - k];
             if (y == 0) break;
         }
         y = top;
-        while (y < top + k) : (y += 1) @memset(self.row(y), self.blank());
+        while (y < top + k) : (y += 1) {
+            @memset(self.row(y), self.blank());
+            self.wrapped[y] = false;
+        }
         @memset(self.dirty[top .. bottom + 1], true);
     }
 
@@ -420,6 +505,8 @@ pub const Vt = struct {
             1 => @memset(r[0 .. self.x + 1], self.blank()),
             else => @memset(r, self.blank()),
         }
+        // its end erased, the row doesn't run on:
+        if (mode != 1) self.wrapped[self.y] = false;
         self.dirty[self.y] = true;
     }
 
@@ -429,14 +516,17 @@ pub const Vt = struct {
             0 => {
                 @memset(self.cells[start..], self.blank());
                 @memset(self.dirty[self.y..], true);
+                @memset(self.wrapped[self.y..], false);
             },
             1 => {
                 @memset(self.cells[0 .. start + 1], self.blank());
                 @memset(self.dirty[0 .. self.y + 1], true);
+                @memset(self.wrapped[0..self.y], false);
             },
             else => {
                 @memset(self.cells, self.blank());
                 @memset(self.dirty, true);
+                @memset(self.wrapped, false);
             },
         }
     }
@@ -464,10 +554,12 @@ pub const Vt = struct {
         self.autowrap = true;
         self.insert = false;
         self.app_cursor = false;
+        self.modify_keys = false;
         self.cursor_visible = true;
         self.line_drawing = false;
         @memset(self.cells, .{});
         @memset(self.dirty, true);
+        @memset(self.wrapped, false);
         self.moveTo(0, 0);
     }
 
@@ -506,9 +598,16 @@ pub const Vt = struct {
     }
 };
 
-// As an xterm sends it.
+// As an xterm sends it: Shift, Alt and Ctrl with a special key as
+// its modifier parameter (1 + shift 1, alt 2, ctrl 4)
 pub fn keyBytes(k: zdos.Key, app_cursor: bool, buf: *[16]u8) []const u8 {
     const S = zdos.Scan;
+    const M = zdos.Mod;
+    const shift = k.mods & (M.left_shift | M.right_shift) != 0;
+    var m: u8 = 1;
+    if (shift) m += 1;
+    if (k.mods & (M.left_alt | M.right_alt) != 0) m += 2;
+    if (k.mods & (M.left_ctrl | M.right_ctrl) != 0) m += 4;
     if (k.scan != 0) {
         const arrow: ?u8 = switch (k.scan) {
             S.up => 'A',
@@ -519,28 +618,40 @@ pub fn keyBytes(k: zdos.Key, app_cursor: bool, buf: *[16]u8) []const u8 {
             S.end => 'F',
             else => null,
         };
-        if (arrow) |a| return std.fmt.bufPrint(buf, "\x1b{c}{c}", .{ @as(u8, if (app_cursor) 'O' else '['), a }) catch "";
-        return switch (k.scan) {
-            S.insert => "\x1b[2~",
-            S.delete => "\x1b[3~",
-            S.page_up => "\x1b[5~",
-            S.page_down => "\x1b[6~",
-            S.f1 => "\x1bOP",
-            S.f1 + 1 => "\x1bOQ",
-            S.f1 + 2 => "\x1bOR",
-            S.f1 + 3 => "\x1bOS",
-            S.f1 + 4 => "\x1b[15~",
-            S.f1 + 5 => "\x1b[17~",
-            S.f1 + 6 => "\x1b[18~",
-            S.f1 + 7 => "\x1b[19~",
-            S.f1 + 8 => "\x1b[20~",
-            S.f10 => "\x1b[21~",
-            S.f11 => "\x1b[23~",
-            S.f12 => "\x1b[24~",
-            S.esc => "\x1b",
-            else => "",
+        if (arrow) |a| {
+            if (m > 1) return std.fmt.bufPrint(buf, "\x1b[1;{d}{c}", .{ m, a }) catch "";
+            return std.fmt.bufPrint(buf, "\x1b{c}{c}", .{ @as(u8, if (app_cursor) 'O' else '['), a }) catch "";
+        }
+        // F1-F4: SS3 alone, CSI 1;m with a modifier
+        if (k.scan >= S.f1 and k.scan <= S.f1 + 3) {
+            const c: u8 = @intCast('P' + (k.scan - S.f1));
+            if (m > 1) return std.fmt.bufPrint(buf, "\x1b[1;{d}{c}", .{ m, c }) catch "";
+            return std.fmt.bufPrint(buf, "\x1bO{c}", .{c}) catch "";
+        }
+        const n: ?u8 = switch (k.scan) {
+            S.insert => 2,
+            S.delete => 3,
+            S.page_up => 5,
+            S.page_down => 6,
+            S.f1 + 4 => 15,
+            S.f1 + 5 => 17,
+            S.f1 + 6 => 18,
+            S.f1 + 7 => 19,
+            S.f1 + 8 => 20,
+            S.f10 => 21,
+            S.f11 => 23,
+            S.f12 => 24,
+            else => null,
         };
+        if (n) |v| {
+            if (m > 1) return std.fmt.bufPrint(buf, "\x1b[{d};{d}~", .{ v, m }) catch "";
+            return std.fmt.bufPrint(buf, "\x1b[{d}~", .{v}) catch "";
+        }
+        if (k.scan == S.esc) return "\x1b";
+        return "";
     }
+    // Shift+Tab: back tab
+    if (k.char == '\t' and shift) return "\x1b[Z";
     if (k.char == 0) return "";
     const c: u21 = if (k.char == 8) 0x7F else k.char; // Backspace: DEL, as xterm
     var len: usize = 0;
