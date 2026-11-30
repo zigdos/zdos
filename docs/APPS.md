@@ -27,6 +27,7 @@ The applications that come with ZDOS, in `C:\APPS`, and the scripts in `C:\SCRIP
 [POSIXTEST](#posixtest)  
 [RTLAT](#rtlat)  
 [SCP](SSH.md#client)  
+[SFTP](#sftp)  
 [SSH](SSH.md#client)  
 [SSHD](SSH.md#server)  
 [SSHKEY](SSH.md#client)  
@@ -117,6 +118,14 @@ For its own tests: `DEMO UPPER` (a filter for pipes: input in capitals), `DEMO V
 - `-a`: thread n on core CORE+n.
 - `-h`: a histogram with buckets that wide.
 - `-q`: only the summary.
+
+## SFTP
+
+`SFTP`: a graphical SFTP client, laid out like Files. Saved servers on the left, the remote folder on the right (details or icons). Uploads and downloads take whole folders, by drag and drop, Ctrl+V or the context menus; one transfer at a time, with progress and Cancel. A file that exists already: Replace, Keep both, Skip. Double-click downloads a file to `%TEMP%\SFTP` and opens it there (changes stay local).
+
+- Servers: `%HOME%\SFTP.CFG`; passwords and passphrases are asked each time, never stored.
+- Keys and host keys: as [SSH](SSH.md#client), the server's key file, else `%HOME%\.SSH\ID_ED25519` then `ID_RSA`, and `KNOWN_HOSTS`; a changed host key is refused.
+- Dragging files out works once their download has finished.
 
 ## SSHTEST
 
