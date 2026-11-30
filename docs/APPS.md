@@ -11,6 +11,7 @@ The applications that come with ZDOS, in `C:\APPS`, and the scripts in `C:\SCRIP
 [DEVICES](#devices)  
 [DHCPD](NETWORK.md#dhcp-server)  
 [DNSD](NETWORK.md#dns-server)  
+[DOCZ](#docz)  
 [FETCH](NETWORK.md#tools)  
 [HTTPTEST](#httptest)  
 [HTTPZ](HTTPZ.md)  
@@ -21,6 +22,7 @@ The applications that come with ZDOS, in `C:\APPS`, and the scripts in `C:\SCRIP
 [NETSTAT](NETWORK.md#tools)  
 [NETTEST](#nettest)  
 [NSLOOKUP](NETWORK.md#tools)  
+[NUMZ](#numz)  
 [PICTVIEW](#pictview)  
 [PING](NETWORK.md#tools)  
 [PLAY](#play)  
@@ -75,6 +77,12 @@ For its own tests: `DEMO UPPER` (a filter for pipes: input in capitals), `DEMO V
 
 `DEVICES`: the CPU (name, speed, cores), the disks and drives, and the network cards.
 
+## DOCZ
+
+`DOCZ [FILE]`: views and edits `.docx` and `.txt` documents in the console. Headings, lists, tables (drawn in boxes), bold, italic and underline as colors; pictures, charts and notes as `[picture: name]` markers. Typing, Enter, Shift+Enter (line break), Ctrl+Enter (page break), selection with Shift, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Z, Ctrl+Y, Ctrl+B, Ctrl+I, Ctrl+U. F2 sets the paragraph style, Ctrl+F finds, Ctrl+G lists the headings, Ctrl+S saves, F12 saves as `.docx` or `.txt`, Ctrl+N starts a new document, Ctrl+Q quits. F1 lists the keys, F10 opens the menu.
+
+Saving rewrites only the paragraphs that changed; everything else in the file stays as it was.
+
 ## HTTPTEST
 
 `HTTPTEST SETUP` (as root): the ZDOS side of `tests/net/httpz-tests.py`, installs the test files from the drive labelled `NETLOG`. As a CGI program it prints its variables, user and request body (see [HTTPZ](HTTPZ.md)).
@@ -94,6 +102,15 @@ For its own tests: `DEMO UPPER` (a filter for pipes: input in capitals), `DEMO V
 ## NETTEST
 
 `NETTEST [host]`: the ZDOS side of `tests/net/net-tests.py`; results go to `NETTEST.LOG` on the drive labelled `NETLOG`, the exit code is the number of failures (see [Network](NETWORK.md#tools)).
+
+## NUMZ
+
+`NUMZ [FILE]`: views and edits `.xlsx` and `.csv` spreadsheets in the console. Sheets as tabs (Ctrl+PgUp, Ctrl+PgDn), number and date formats, merged cells and frozen panes from the file. Typing a value or `=formula` fills the cell, F2 edits it; F10 opens the menu (insert or delete rows and columns, column width), Ctrl+G goes to a cell (`B12`, `Sheet2!A1`), Ctrl+Z and Ctrl+Y undo and redo, Ctrl+S saves, Ctrl+Q quits. F1 lists the keys.
+
+- Dates and times: typed in ISO order, `2026-1-1`, `2026-01-01 14:30`, `14:30` (seconds too), they become dates shown as `yyyy-mm-dd`, `yyyy-mm-dd hh:mm`, `hh:mm`; a formula on a date (`=A1+2`) gives a date. Other orders stay text.
+- Formulas: recalculated after each change; a cycle shows `#REF!`. A function NUMZ lacks keeps the value saved in the file, shown in yellow.
+- Saving: only the sheets that changed are rewritten. CSV keeps its delimiter (`,` `;` or tab) and saves the values of the current sheet.
+- Inserting or deleting rows and columns: refused on sheets with tables or pivot tables; defined names, charts and conditional formats are not moved.
 
 ## PICTVIEW
 
