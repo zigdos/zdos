@@ -70,8 +70,12 @@ programs() {
         name=$(basename $source .zig)
         threads=""
         case $name in zcrypt) threads="-fsingle-threaded" ;; esac  # Argon2, as for the password programs
+        # GDI+'s codecs: the vendored PNG and JPEG ones
+        codecs=""
+        [ $name = gdiplus ] && codecs="--dep zpng --dep zjpeg"
         zig build-exe $TARGET -O ReleaseSmall -fPIE -fno-entry -T ${LD/app-/lib-} -femit-bin=$OUT/$name.elf $threads \
-            --dep zdos --dep abi -Mroot=$source --dep abi -Mzdos=apps/zdos/zdos.zig -Mabi=src/kernel/abi.zig
+            --dep zdos --dep abi $codecs -Mroot=$source --dep abi -Mzdos=apps/zdos/zdos.zig -Mabi=src/kernel/abi.zig \
+            ${codecs:+-Mzpng=apps/vendor/zpng/src/zpng.zig -Mzjpeg=apps/vendor/zjpeg/src/root.zig}
         zig objcopy -O binary $OUT/$name.elf $OUT/LIBS/${name^^}.ZDL
         rm -f $OUT/$name.elf $OUT/$name.elf.o
     done

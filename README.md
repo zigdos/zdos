@@ -93,6 +93,7 @@ brew install qemu                                                           # ma
 zig build               # all editions
 zig build uefi-x86_64   # one edition: uefi-x86_64, uefi-arm64, x86 (BIOS); x86_64, arm64: metal
 zig build test-disks    # only the extra disks for testing in QEMU, all editions
+zig build test          # the Win32 libraries' tests on the host (no QEMU)
 zig build x86 -Dtest-disks    # an edition with its test disks
 ./build.sh              # the same with plain commands (Linux)
 ./build.sh uefi-x86_64  # one edition, the same names

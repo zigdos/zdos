@@ -18,8 +18,8 @@
 # A test past its time limit, or a crash, stops the VM: that test
 # is marked TIMEOUT or CRASH, and a new boot goes on with the next.
 #
-# HOST SUITES (HOST below) follow: net and input, each starting
-# VMs of its own. Pass: exit code 0.
+# HOST SUITES (HOST below) follow: net, input, ports, the SDK's and
+# Win32's, each starting VMs of its own. Pass: exit code 0.
 #
 # Results: build/run-all-metal/RESULTS.md.
 import argparse
@@ -103,6 +103,8 @@ HOST = [
     ("ports", "sqlite", "ports/sqlite-tests.py", ALL),
     ("ports", "zlib", "ports/zlib-tests.py", ALL),
     ("ports", "ffmpeg", "ports/ffmpeg-tests.py", ("metal-x86_64",)),
+    ("sdk", "libc", "sdk/sdk-tests.py", ALL),
+    ("win32", "win32", "win32/win32-tests.py", ALL),
 ]
 
 # The test disk: p1 FAT (runall.sh), p2 Minix, p3 FAT; letters from

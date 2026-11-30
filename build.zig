@@ -1,6 +1,7 @@
 // Builds ZDOS's editions into build/<edition>/.
 //   zig build [EDITION] [-Dtest-disks]
 //   zig build test-disks | dist [-Dversion=...]
+//   zig build test: the libraries' host tests (libs/host_tests.zig)
 // Editions: x86_64, arm64 (metal), uefi-x86_64, uefi-arm64, x86 (BIOS).
 // Needs Zig 0.14, dosfstools and mtools; zip for dist, binutils for x86.
 const std = @import("std");
@@ -58,6 +59,17 @@ pub fn build(b: *std.Build) void {
     const mfsdir = b.addUpdateSourceFiles();
     mfsdir.addCopyFileToSource(hostTool(b, "mfsdir").getEmittedBin(), "build/host/mfsdir");
     b.step("mfsdir", "A Minix image from a folder (build/host/mfsdir)").dependOn(&mfsdir.step);
+    // the libraries' pure parts on the host, through their export
+    // tables (libs/host_tests.zig and the libraries' tests.zig):
+    const host_abi = b.createModule(.{ .root_source_file = b.path("src/kernel/abi.zig"), .target = b.graph.host });
+    const host_zdos = b.createModule(.{ .root_source_file = b.path("apps/zdos/zdos.zig"), .target = b.graph.host });
+    host_zdos.addImport("abi", host_abi);
+    const host_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("libs/host_tests.zig"), .target = b.graph.host }) });
+    host_tests.root_module.addImport("abi", host_abi);
+    host_tests.root_module.addImport("zdos", host_zdos);
+    host_tests.root_module.addImport("zpng", b.createModule(.{ .root_source_file = b.path("apps/vendor/zpng/src/zpng.zig"), .target = b.graph.host }));
+    host_tests.root_module.addImport("zjpeg", b.createModule(.{ .root_source_file = b.path("apps/vendor/zjpeg/src/root.zig"), .target = b.graph.host }));
+    b.step("test", "The libraries' host tests").dependOn(&b.addRunArtifact(host_tests).step);
 
     for (editions) |e| {
         const images = runInSources(b, disks, &.{ "images", e.folder });
@@ -196,6 +208,11 @@ fn compile(b: *std.Build, e: Edition, binutils: []const u8) *std.Build.Step {
             if (is_lib) {
                 mod.addImport("abi", abi);
                 mod.addImport("zdos", zdos);
+                // GDI+'s codecs: the vendored PNG and JPEG ones
+                if (std.mem.eql(u8, stem, "gdiplus")) {
+                    mod.addImport("zpng", b.createModule(.{ .root_source_file = b.path("apps/vendor/zpng/src/zpng.zig"), .target = target, .optimize = .ReleaseSmall }));
+                    mod.addImport("zjpeg", b.createModule(.{ .root_source_file = b.path("apps/vendor/zjpeg/src/root.zig"), .target = target, .optimize = .ReleaseSmall }));
+                }
             } else mod.addImport("drv", drv);
             const exe = b.addExecutable(.{ .name = stem, .root_module = mod });
             exe.entry = if (is_lib) .disabled else .{ .symbol_name = "zdos_driver_init" };
@@ -299,6 +316,8 @@ fn sourceFiles(b: *std.Build, folder: []const u8) []const []const u8 {
     var it = dir.iterate();
     while (it.next() catch @panic("can't read a source folder")) |entry| {
         if (entry.kind != .file) continue;
+        // zig build test's, not libraries:
+        if (std.mem.eql(u8, entry.name, "host_tests.zig") or std.mem.eql(u8, entry.name, "test_util.zig")) continue;
         if (std.mem.endsWith(u8, entry.name, ".zig") or std.mem.endsWith(u8, entry.name, ".c")) {
             list.append(b.allocator, b.pathJoin(&.{ folder, entry.name })) catch @panic("OOM");
         }

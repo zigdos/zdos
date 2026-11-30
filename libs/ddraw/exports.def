@@ -1,0 +1,27 @@
+# DDRAW.ZDL's export table: a section per Windows DLL it stands
+# for, in Windows 11's export order; P: for Windows' own programs
+# only (no stub).
+
+# DDRAW
+P(AcquireDDThreadLock)
+P(CompleteCreateSysmemSurface)
+P(D3DParseUnknownCommand)
+P(DDGetAttachedSurfaceLcl)
+P(DDInternalLock)
+P(DDInternalUnlock)
+P(DSoundHelp)
+X(DirectDrawCreate)
+X(DirectDrawCreateClipper)
+X(DirectDrawCreateEx)
+X(DirectDrawEnumerateA)
+X(DirectDrawEnumerateExA)
+X(DirectDrawEnumerateExW)
+X(DirectDrawEnumerateW)
+P(DllCanUnloadNow)
+P(DllGetClassObject)
+P(GetDDSurfaceLocal)
+P(GetOLEThunkData)
+P(GetSurfaceFromDC)
+P(RegisterSpecialCase)
+P(ReleaseDDThreadLock)
+P(SetAppCompatData)

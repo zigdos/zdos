@@ -1,0 +1,16 @@
+# DINPUT.ZDL's export table: a section per Windows DLL it stands
+# for, in Windows 11's export order; P: for Windows' own programs
+# only (no stub).
+
+# DINPUT8
+X(DirectInput8Create)
+P(DllCanUnloadNow)
+P(DllGetClassObject)
+P(DllRegisterServer)
+P(DllUnregisterServer)
+X(GetdfDIJoystick)
+
+# DINPUT
+X(DirectInputCreateA)
+X(DirectInputCreateEx)
+X(DirectInputCreateW)

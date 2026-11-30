@@ -1,0 +1,17 @@
+# DSOUND.ZDL's export table: a section per Windows DLL it stands
+# for, in Windows 11's export order; P: for Windows' own programs
+# only (no stub).
+
+# DSOUND
+X(DirectSoundCreate)
+X(DirectSoundEnumerateA)
+X(DirectSoundEnumerateW)
+P(DllCanUnloadNow)
+P(DllGetClassObject)
+X(DirectSoundCaptureCreate)
+X(DirectSoundCaptureEnumerateA)
+X(DirectSoundCaptureEnumerateW)
+X(GetDeviceID)
+X(DirectSoundFullDuplexCreate)
+X(DirectSoundCreate8)
+X(DirectSoundCaptureCreate8)

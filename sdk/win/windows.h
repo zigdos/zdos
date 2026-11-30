@@ -1,0 +1,4343 @@
+/* Win32 for ZDOS: windows and messages (USER.ZDL), drawing (GDI.ZDL),
+ * KERNEL32 (KERNEL.ZDL, winbase.h).
+ * Types, constants and layouts as Windows' own.
+ * Wide strings are 16-bit: build with -fshort-wchar for L"..." and
+ * TEXT() under UNICODE; the C library's wide functions (wcslen,
+ * swprintf) keep its 32-bit wchar_t, so not for WCHAR strings.
+ * Link -lkernel -luser -lgdi (zdos-stubs) and the SDK's
+ * zdos_winmain.c for WinMain / wWinMain. */
+#ifndef ZDOS_WINDOWS_H
+#define ZDOS_WINDOWS_H
+#pragma GCC system_header
+
+/* The versions aimed at, the API families: as Windows' windows.h;
+   Microsoft's compiler's keywords */
+#include "zdos_msvc.h"
+#include "sdkddkver.h"
+#include "winapifamily.h"
+#ifndef RC_INVOKED
+#include <stddef.h>
+#include <stdint.h>
+#include <wchar.h>
+#include "zdos.h"
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#if defined(__x86_64__)
+#define WINAPI __attribute__((ms_abi))
+#elif defined(__i386__)
+#define WINAPI __attribute__((stdcall))
+#else
+#define WINAPI
+#endif
+#define CALLBACK WINAPI
+/* 16-bit Windows' pointer kinds: gone, kept as names */
+#define FAR
+#define NEAR
+#define far
+#define near
+#define PASCAL WINAPI
+#define APIENTRY WINAPI
+/* __stdcall and the others: zdos_msvc.h's */
+#define WINAPIV
+#define STDAPICALLTYPE WINAPI
+/* imports, ntdll's convention: nothing / WINAPI here */
+#define DECLSPEC_IMPORT
+#define DECLSPEC_EXPORT
+#define NTAPI WINAPI
+#define NTSYSAPI DECLSPEC_IMPORT
+#define NTSYSCALLAPI DECLSPEC_IMPORT
+#ifdef __cplusplus
+#define EXTERN_C extern "C"
+#else
+#define EXTERN_C extern
+#endif
+#define WINUSERAPI
+#define WINGDIAPI
+
+#if defined(UNICODE) && __SIZEOF_WCHAR_T__ != 2
+#error "UNICODE needs 16-bit wide characters: build with -fshort-wchar"
+#endif
+
+/* TYPES (LLP64: LONG and DWORD are 32-bit) */
+typedef int32_t BOOL;
+typedef uint8_t BYTE;
+typedef uint16_t WORD;
+typedef uint32_t DWORD;
+typedef int32_t LONG;
+typedef uint32_t ULONG;
+typedef int32_t INT;
+typedef uint32_t UINT;
+typedef int16_t SHORT;
+typedef uint16_t USHORT;
+typedef float FLOAT;
+typedef unsigned char byte; /* rpcndr.h's */
+typedef char CHAR;
+/* Windows' WCHAR is wchar_t (16-bit there: -fshort-wchar here) */
+#if __SIZEOF_WCHAR_T__ == 2
+typedef wchar_t WCHAR;
+#else
+typedef uint16_t WCHAR;
+#endif
+typedef intptr_t INT_PTR, LONG_PTR, LPARAM, LRESULT;
+typedef uintptr_t UINT_PTR, ULONG_PTR, DWORD_PTR, WPARAM, SIZE_T;
+typedef WORD ATOM;
+typedef DWORD COLORREF;
+typedef void VOID, *PVOID, *LPVOID;
+typedef const void *LPCVOID;
+typedef CHAR *LPSTR, *PSTR;
+typedef const CHAR *LPCSTR, *PCSTR;
+typedef WCHAR *LPWSTR, *PWSTR;
+typedef const WCHAR *LPCWSTR, *PCWSTR;
+typedef BOOL *LPBOOL;
+typedef DWORD *LPDWORD;
+
+typedef void *HANDLE;
+#define DECLARE_HANDLE(n) typedef struct n##__ { int unused; } *n
+DECLARE_HANDLE(HWND);
+DECLARE_HANDLE(HINSTANCE);
+DECLARE_HANDLE(HDC);
+DECLARE_HANDLE(HBRUSH);
+DECLARE_HANDLE(HPEN);
+DECLARE_HANDLE(HFONT);
+DECLARE_HANDLE(HBITMAP);
+DECLARE_HANDLE(HICON);
+DECLARE_HANDLE(HMENU);
+DECLARE_HANDLE(HRGN);
+DECLARE_HANDLE(HPALETTE);
+typedef HICON HCURSOR;
+typedef HINSTANCE HMODULE;
+typedef void *HGDIOBJ;
+
+#ifdef UNICODE
+typedef WCHAR TCHAR;
+typedef LPWSTR LPTSTR;
+typedef LPCWSTR LPCTSTR;
+typedef LPWSTR PTSTR;
+typedef LPCWSTR PCTSTR;
+#define __TEXT(s) L##s
+#else
+typedef char TCHAR;
+typedef LPSTR LPTSTR;
+typedef LPCSTR LPCTSTR;
+typedef LPSTR PTSTR;
+typedef LPCSTR PCTSTR;
+#define __TEXT(s) s
+#endif
+#define TEXT(s) __TEXT(s)
+
+#define TRUE 1
+#define FALSE 0
+
+typedef struct tagRECT { LONG left, top, right, bottom; } RECT, *PRECT, *LPRECT;
+typedef const RECT *LPCRECT;
+typedef struct tagPOINT { LONG x, y; } POINT, *PPOINT, *LPPOINT;
+typedef struct tagSIZE { LONG cx, cy; } SIZE, *PSIZE, *LPSIZE;
+
+typedef LRESULT(CALLBACK *WNDPROC)(HWND, UINT, WPARAM, LPARAM);
+typedef INT_PTR(CALLBACK *DLGPROC)(HWND, UINT, WPARAM, LPARAM);
+typedef HANDLE HGLOBAL;
+
+#include "winbase.h"
+
+/* Dialog templates: WORD-aligned, items DWORD-aligned */
+#pragma pack(push, 2)
+typedef struct {
+    DWORD style, dwExtendedStyle;
+    WORD cdit;
+    short x, y, cx, cy;
+} DLGTEMPLATE, *LPDLGTEMPLATE;
+typedef const DLGTEMPLATE *LPCDLGTEMPLATE, *LPCDLGTEMPLATEW, *LPCDLGTEMPLATEA;
+typedef struct {
+    DWORD style, dwExtendedStyle;
+    short x, y, cx, cy;
+    WORD id;
+} DLGITEMTEMPLATE;
+#pragma pack(pop)
+typedef void(CALLBACK *TIMERPROC)(HWND, UINT, UINT_PTR, DWORD);
+
+typedef struct tagMSG {
+    HWND hwnd;
+    UINT message;
+    WPARAM wParam;
+    LPARAM lParam;
+    DWORD time;
+    POINT pt;
+} MSG, *PMSG, *LPMSG;
+
+typedef struct tagWNDCLASSEXW {
+    UINT cbSize, style;
+    WNDPROC lpfnWndProc;
+    int cbClsExtra, cbWndExtra;
+    HINSTANCE hInstance;
+    HICON hIcon;
+    HCURSOR hCursor;
+    HBRUSH hbrBackground;
+    LPCWSTR lpszMenuName, lpszClassName;
+    HICON hIconSm;
+} WNDCLASSEXW, *LPWNDCLASSEXW;
+typedef struct tagWNDCLASSEXA {
+    UINT cbSize, style;
+    WNDPROC lpfnWndProc;
+    int cbClsExtra, cbWndExtra;
+    HINSTANCE hInstance;
+    HICON hIcon;
+    HCURSOR hCursor;
+    HBRUSH hbrBackground;
+    LPCSTR lpszMenuName, lpszClassName;
+    HICON hIconSm;
+} WNDCLASSEXA, *LPWNDCLASSEXA;
+typedef struct tagWNDCLASSW {
+    UINT style;
+    WNDPROC lpfnWndProc;
+    int cbClsExtra, cbWndExtra;
+    HINSTANCE hInstance;
+    HICON hIcon;
+    HCURSOR hCursor;
+    HBRUSH hbrBackground;
+    LPCWSTR lpszMenuName, lpszClassName;
+} WNDCLASSW, *LPWNDCLASSW;
+typedef struct tagWNDCLASSA {
+    UINT style;
+    WNDPROC lpfnWndProc;
+    int cbClsExtra, cbWndExtra;
+    HINSTANCE hInstance;
+    HICON hIcon;
+    HCURSOR hCursor;
+    HBRUSH hbrBackground;
+    LPCSTR lpszMenuName, lpszClassName;
+} WNDCLASSA, *LPWNDCLASSA;
+
+typedef struct tagCREATESTRUCTW {
+    LPVOID lpCreateParams;
+    HINSTANCE hInstance;
+    HMENU hMenu;
+    HWND hwndParent;
+    int cy, cx, y, x;
+    LONG style;
+    LPCWSTR lpszName, lpszClass;
+    DWORD dwExStyle;
+} CREATESTRUCTW, *LPCREATESTRUCTW;
+typedef struct tagCREATESTRUCTA {
+    LPVOID lpCreateParams;
+    HINSTANCE hInstance;
+    HMENU hMenu;
+    HWND hwndParent;
+    int cy, cx, y, x;
+    LONG style;
+    LPCSTR lpszName, lpszClass;
+    DWORD dwExStyle;
+} CREATESTRUCTA, *LPCREATESTRUCTA;
+
+typedef struct tagPAINTSTRUCT {
+    HDC hdc;
+    BOOL fErase;
+    RECT rcPaint;
+    BOOL fRestore, fIncUpdate;
+    BYTE rgbReserved[32];
+} PAINTSTRUCT, *LPPAINTSTRUCT;
+
+typedef struct tagTEXTMETRICW {
+    LONG tmHeight, tmAscent, tmDescent, tmInternalLeading, tmExternalLeading;
+    LONG tmAveCharWidth, tmMaxCharWidth, tmWeight, tmOverhang;
+    LONG tmDigitizedAspectX, tmDigitizedAspectY;
+    WCHAR tmFirstChar, tmLastChar, tmDefaultChar, tmBreakChar;
+    BYTE tmItalic, tmUnderlined, tmStruckOut, tmPitchAndFamily, tmCharSet;
+} TEXTMETRICW, *LPTEXTMETRICW;
+typedef struct tagTEXTMETRICA {
+    LONG tmHeight, tmAscent, tmDescent, tmInternalLeading, tmExternalLeading;
+    LONG tmAveCharWidth, tmMaxCharWidth, tmWeight, tmOverhang;
+    LONG tmDigitizedAspectX, tmDigitizedAspectY;
+    BYTE tmFirstChar, tmLastChar, tmDefaultChar, tmBreakChar;
+    BYTE tmItalic, tmUnderlined, tmStruckOut, tmPitchAndFamily, tmCharSet;
+} TEXTMETRICA, *LPTEXTMETRICA;
+
+#define LF_FACESIZE 32
+typedef struct tagLOGFONTW {
+    LONG lfHeight, lfWidth, lfEscapement, lfOrientation, lfWeight;
+    BYTE lfItalic, lfUnderline, lfStrikeOut, lfCharSet;
+    BYTE lfOutPrecision, lfClipPrecision, lfQuality, lfPitchAndFamily;
+    WCHAR lfFaceName[LF_FACESIZE];
+} LOGFONTW, *LPLOGFONTW;
+typedef struct tagLOGFONTA {
+    LONG lfHeight, lfWidth, lfEscapement, lfOrientation, lfWeight;
+    BYTE lfItalic, lfUnderline, lfStrikeOut, lfCharSet;
+    BYTE lfOutPrecision, lfClipPrecision, lfQuality, lfPitchAndFamily;
+    CHAR lfFaceName[LF_FACESIZE];
+} LOGFONTA, *LPLOGFONTA;
+
+typedef struct tagTRACKMOUSEEVENT {
+    DWORD cbSize, dwFlags;
+    HWND hwndTrack;
+    DWORD dwHoverTime;
+} TRACKMOUSEEVENT, *LPTRACKMOUSEEVENT;
+
+/* MACROS */
+#define MAKEWORD(a, b) ((WORD)(((BYTE)(((DWORD_PTR)(a)) & 0xff)) | ((WORD)((BYTE)(((DWORD_PTR)(b)) & 0xff))) << 8))
+#define MAKELONG(a, b) ((LONG)(((WORD)(((DWORD_PTR)(a)) & 0xffff)) | ((DWORD)((WORD)(((DWORD_PTR)(b)) & 0xffff))) << 16))
+#define LOWORD(l) ((WORD)((DWORD_PTR)(l) & 0xffff))
+#define HIWORD(l) ((WORD)((DWORD_PTR)(l) >> 16))
+#define LOBYTE(w) ((BYTE)((DWORD_PTR)(w) & 0xff))
+#define HIBYTE(w) ((BYTE)((DWORD_PTR)(w) >> 8))
+#define MAKELPARAM(l, h) ((LPARAM)(DWORD)MAKELONG(l, h))
+#define MAKEWPARAM(l, h) ((WPARAM)(DWORD)MAKELONG(l, h))
+#define GET_X_LPARAM(lp) ((int)(short)LOWORD(lp))
+#define GET_Y_LPARAM(lp) ((int)(short)HIWORD(lp))
+#define GET_WHEEL_DELTA_WPARAM(wp) ((short)HIWORD(wp))
+#define WHEEL_DELTA 120
+#define RGB(r, g, b) ((COLORREF)(((BYTE)(r) | ((WORD)((BYTE)(g)) << 8)) | (((DWORD)(BYTE)(b)) << 16)))
+#define GetRValue(c) (LOBYTE(c))
+#define GetGValue(c) (LOBYTE(((WORD)(c)) >> 8))
+#define GetBValue(c) (LOBYTE((c) >> 16))
+#define MAKEINTRESOURCEW(i) ((LPWSTR)((ULONG_PTR)((WORD)(i))))
+#define MAKEINTRESOURCEA(i) ((LPSTR)((ULONG_PTR)((WORD)(i))))
+#define MAKEINTATOM(i) ((LPTSTR)((ULONG_PTR)((WORD)(i))))
+#define UNREFERENCED_PARAMETER(p) (void)(p)
+
+#define IDC_ARROW MAKEINTRESOURCE(32512)
+#define IDC_IBEAM MAKEINTRESOURCE(32513)
+#define IDC_WAIT MAKEINTRESOURCE(32514)
+#define IDC_CROSS MAKEINTRESOURCE(32515)
+#define IDC_HAND MAKEINTRESOURCE(32649)
+#define IDI_APPLICATION MAKEINTRESOURCE(32512)
+
+/* MESSAGES */
+#define WM_NULL 0x0000
+#define WM_CREATE 0x0001
+#define WM_DESTROY 0x0002
+#define WM_MOVE 0x0003
+#define WM_SIZE 0x0005
+#define WM_ACTIVATE 0x0006
+#define WM_SETFOCUS 0x0007
+#define WM_KILLFOCUS 0x0008
+#define WM_ENABLE 0x000A
+#define WM_SETTEXT 0x000C
+#define WM_GETTEXT 0x000D
+#define WM_GETTEXTLENGTH 0x000E
+#define WM_PAINT 0x000F
+#define WM_CLOSE 0x0010
+#define WM_QUIT 0x0012
+#define WM_ERASEBKGND 0x0014
+#define WM_SHOWWINDOW 0x0018
+#define WM_SETCURSOR 0x0020
+#define WM_SETFONT 0x0030
+#define WM_GETFONT 0x0031
+#define WM_GETDLGCODE 0x0087
+#define WM_NOTIFY 0x004E
+#define WM_INITDIALOG 0x0110
+#define WM_INITMENUPOPUP 0x0117
+#define WM_MENUSELECT 0x011F
+#define WM_CTLCOLORSTATIC 0x0138
+#define WM_CUT 0x0300
+#define WM_COPY 0x0301
+#define WM_PASTE 0x0302
+#define WM_CLEAR 0x0303
+#define WM_UNDO 0x0304
+#define WM_GETMINMAXINFO 0x0024
+#define WM_GETOBJECT 0x003D
+#define WM_NCCREATE 0x0081
+#define WM_NCDESTROY 0x0082
+#define WM_NCCALCSIZE 0x0083
+#define WM_NCHITTEST 0x0084
+#define WM_NCACTIVATE 0x0086
+#define WM_KEYDOWN 0x0100
+#define WM_KEYUP 0x0101
+#define WM_CHAR 0x0102
+#define WM_SYSKEYDOWN 0x0104
+#define WM_SYSKEYUP 0x0105
+#define WM_SYSCHAR 0x0106
+#define WM_COMMAND 0x0111
+#define WM_SYSCOMMAND 0x0112
+#define WM_TIMER 0x0113
+#define WM_HSCROLL 0x0114
+#define WM_VSCROLL 0x0115
+#define WM_MOUSEMOVE 0x0200
+#define WM_LBUTTONDOWN 0x0201
+#define WM_LBUTTONUP 0x0202
+#define WM_LBUTTONDBLCLK 0x0203
+#define WM_RBUTTONDOWN 0x0204
+#define WM_RBUTTONUP 0x0205
+#define WM_RBUTTONDBLCLK 0x0206
+#define WM_MBUTTONDOWN 0x0207
+#define WM_MBUTTONUP 0x0208
+#define WM_MBUTTONDBLCLK 0x0209
+#define WM_MOUSEWHEEL 0x020A
+#define WM_MOUSELEAVE 0x02A3
+#define WM_DPICHANGED 0x02E0
+#define WM_USER 0x0400
+#define WM_APP 0x8000
+
+#define SC_CLOSE 0xF060
+#define SC_MINIMIZE 0xF020
+#define SC_MAXIMIZE 0xF030
+#define SC_RESTORE 0xF120
+
+#define MK_LBUTTON 0x0001
+#define MK_RBUTTON 0x0002
+#define MK_SHIFT 0x0004
+#define MK_CONTROL 0x0008
+#define MK_MBUTTON 0x0010
+
+#define WA_INACTIVE 0
+#define WA_ACTIVE 1
+#define WA_CLICKACTIVE 2
+#define SIZE_RESTORED 0
+#define SIZE_MINIMIZED 1
+#define SIZE_MAXIMIZED 2
+#define HTCLIENT 1
+#define HTCAPTION 2
+#define PM_NOREMOVE 0x0000
+#define PM_REMOVE 0x0001
+#define TME_LEAVE 0x00000002
+#define TME_CANCEL 0x80000000
+
+/* STYLES */
+#define WS_OVERLAPPED 0x00000000L
+#define WS_POPUP 0x80000000L
+#define WS_CHILD 0x40000000L
+#define WS_MINIMIZE 0x20000000L
+#define WS_VISIBLE 0x10000000L
+#define WS_DISABLED 0x08000000L
+#define WS_CLIPSIBLINGS 0x04000000L
+#define WS_CLIPCHILDREN 0x02000000L
+#define WS_MAXIMIZE 0x01000000L
+#define WS_CAPTION 0x00C00000L
+#define WS_BORDER 0x00800000L
+#define WS_DLGFRAME 0x00400000L
+#define WS_VSCROLL 0x00200000L
+#define WS_HSCROLL 0x00100000L
+#define WS_SYSMENU 0x00080000L
+#define WS_THICKFRAME 0x00040000L
+#define WS_GROUP 0x00020000L
+#define WS_TABSTOP 0x00010000L
+#define WS_MINIMIZEBOX 0x00020000L
+#define WS_MAXIMIZEBOX 0x00010000L
+#define WS_OVERLAPPEDWINDOW (WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX)
+#define WS_POPUPWINDOW (WS_POPUP | WS_BORDER | WS_SYSMENU)
+#define WS_EX_TOPMOST 0x00000008L
+#define WS_EX_TOOLWINDOW 0x00000080L
+#define WS_EX_CLIENTEDGE 0x00000200L
+#define WS_EX_APPWINDOW 0x00040000L
+
+#define CS_VREDRAW 0x0001
+#define CS_HREDRAW 0x0002
+#define CS_DBLCLKS 0x0008
+#define CS_OWNDC 0x0020
+
+#define CW_USEDEFAULT ((int)0x80000000)
+
+#define SW_HIDE 0
+#define SW_SHOWNORMAL 1
+#define SW_NORMAL 1
+#define SW_SHOWMINIMIZED 2
+#define SW_SHOWMAXIMIZED 3
+#define SW_MAXIMIZE 3
+#define SW_SHOWNOACTIVATE 4
+#define SW_SHOW 5
+#define SW_MINIMIZE 6
+#define SW_SHOWMINNOACTIVE 7
+#define SW_SHOWNA 8
+#define SW_RESTORE 9
+#define SW_SHOWDEFAULT 10
+
+#define SWP_NOSIZE 0x0001
+#define SWP_NOMOVE 0x0002
+#define SWP_NOZORDER 0x0004
+#define SWP_NOACTIVATE 0x0010
+#define SWP_SHOWWINDOW 0x0040
+#define SWP_HIDEWINDOW 0x0080
+#define HWND_TOP ((HWND)0)
+
+#define GWL_STYLE (-16)
+#define GWL_EXSTYLE (-20)
+#define GWLP_WNDPROC (-4)
+#define GWLP_HINSTANCE (-6)
+#define GWLP_HWNDPARENT (-8)
+#define GWLP_USERDATA (-21)
+#define GWLP_ID (-12)
+#define GWL_WNDPROC GWLP_WNDPROC
+#define GWL_USERDATA GWLP_USERDATA
+#define GWL_ID GWLP_ID
+
+#define GW_HWNDFIRST 0
+#define GW_HWNDLAST 1
+#define GW_HWNDNEXT 2
+#define GW_HWNDPREV 3
+#define GW_OWNER 4
+#define GW_CHILD 5
+
+#define SPI_GETWORKAREA 0x0030
+
+/* CONTROLS */
+#define BS_PUSHBUTTON 0x0
+#define BS_DEFPUSHBUTTON 0x1
+#define BS_CHECKBOX 0x2
+#define BS_AUTOCHECKBOX 0x3
+#define BS_RADIOBUTTON 0x4
+#define BS_3STATE 0x5
+#define BS_AUTO3STATE 0x6
+#define BS_GROUPBOX 0x7
+#define BS_AUTORADIOBUTTON 0x9
+#define BST_UNCHECKED 0
+#define BST_CHECKED 1
+#define BST_INDETERMINATE 2
+#define BST_PUSHED 4
+#define BST_FOCUS 8
+#define BM_GETCHECK 0x00F0
+#define BM_SETCHECK 0x00F1
+#define BM_GETSTATE 0x00F2
+#define BM_SETSTATE 0x00F3
+#define BM_SETSTYLE 0x00F4
+#define BM_CLICK 0x00F5
+#define BN_CLICKED 0
+#define SS_LEFT 0x0
+#define SS_CENTER 0x1
+#define SS_RIGHT 0x2
+#define SS_ETCHEDHORZ 0x10
+#define SS_SIMPLE 0xB
+#define SS_LEFTNOWORDWRAP 0xC
+#define SS_NOPREFIX 0x80
+#define SS_NOTIFY 0x100
+#define SS_CENTERIMAGE 0x200
+#define STN_CLICKED 0
+#define ES_LEFT 0x0
+#define ES_CENTER 0x1
+#define ES_RIGHT 0x2
+#define ES_MULTILINE 0x4
+#define ES_PASSWORD 0x20
+#define ES_AUTOVSCROLL 0x40
+#define ES_AUTOHSCROLL 0x80
+#define ES_READONLY 0x800
+#define ES_WANTRETURN 0x1000
+#define ES_NUMBER 0x2000
+#define EM_GETSEL 0x00B0
+#define EM_SETSEL 0x00B1
+#define EM_GETLINECOUNT 0x00BA
+#define EM_REPLACESEL 0x00C2
+#define EM_LIMITTEXT 0x00C5
+#define EM_SETLIMITTEXT EM_LIMITTEXT
+#define EM_SETREADONLY 0x00CF
+#define EN_SETFOCUS 0x0100
+#define EN_KILLFOCUS 0x0200
+#define EN_CHANGE 0x0300
+#define LBS_NOTIFY 0x1
+#define LBS_SORT 0x2
+#define LBS_STANDARD (LBS_NOTIFY | LBS_SORT | WS_VSCROLL | WS_BORDER)
+#define LB_ADDSTRING 0x0180
+#define LB_INSERTSTRING 0x0181
+#define LB_DELETESTRING 0x0182
+#define LB_RESETCONTENT 0x0184
+#define LB_SETCURSEL 0x0186
+#define LB_GETCURSEL 0x0188
+#define LB_GETTEXT 0x0189
+#define LB_GETTEXTLEN 0x018A
+#define LB_GETCOUNT 0x018B
+#define LB_GETTOPINDEX 0x018E
+#define LB_FINDSTRING 0x018F
+#define LB_SETTOPINDEX 0x0197
+#define LB_GETITEMDATA 0x0199
+#define LB_SETITEMDATA 0x019A
+#define LB_ERR (-1)
+#define LBN_SELCHANGE 1
+#define LBN_DBLCLK 2
+#define CBS_SIMPLE 0x1
+#define CBS_DROPDOWN 0x2
+#define CBS_DROPDOWNLIST 0x3
+#define CBS_AUTOHSCROLL 0x40
+#define CBS_SORT 0x100
+#define CB_ADDSTRING 0x0143
+#define CB_DELETESTRING 0x0144
+#define CB_GETCOUNT 0x0146
+#define CB_GETCURSEL 0x0147
+#define CB_GETLBTEXT 0x0148
+#define CB_GETLBTEXTLEN 0x0149
+#define CB_INSERTSTRING 0x014A
+#define CB_RESETCONTENT 0x014B
+#define CB_FINDSTRING 0x014C
+#define CB_SETCURSEL 0x014E
+#define CB_SHOWDROPDOWN 0x014F
+#define CB_GETITEMDATA 0x0150
+#define CB_SETITEMDATA 0x0151
+#define CB_GETDROPPEDSTATE 0x0157
+#define CB_GETEDITSEL 0x0140
+#define CB_LIMITTEXT 0x0141
+#define CB_SETEDITSEL 0x0142
+#define CB_SELECTSTRING 0x014D
+#define CB_FINDSTRINGEXACT 0x0158
+#define CB_ERR (-1)
+#define CBN_SELCHANGE 1
+#define CBN_SETFOCUS 3
+#define CBN_KILLFOCUS 4
+#define CBN_EDITCHANGE 5
+#define CBN_EDITUPDATE 6
+#define CBN_DROPDOWN 7
+#define CBN_CLOSEUP 8
+#define SBS_HORZ 0x0
+#define SBS_VERT 0x1
+#define SBM_SETPOS 0x00E0
+#define SBM_GETPOS 0x00E1
+#define SBM_SETRANGE 0x00E2
+#define SBM_GETRANGE 0x00E3
+#define SBM_ENABLE_ARROWS 0x00E4
+#define SBM_SETRANGEREDRAW 0x00E6
+#define SBM_SETSCROLLINFO 0x00E9
+#define SBM_GETSCROLLINFO 0x00EA
+
+/* SCROLL BARS */
+#define SB_HORZ 0
+#define SB_VERT 1
+#define SB_CTL 2
+#define SB_BOTH 3
+#define SB_LINEUP 0
+#define SB_LINELEFT 0
+#define SB_LINEDOWN 1
+#define SB_LINERIGHT 1
+#define SB_PAGEUP 2
+#define SB_PAGELEFT 2
+#define SB_PAGEDOWN 3
+#define SB_PAGERIGHT 3
+#define SB_THUMBPOSITION 4
+#define SB_THUMBTRACK 5
+#define SB_TOP 6
+#define SB_LEFT 6
+#define SB_BOTTOM 7
+#define SB_RIGHT 7
+#define SB_ENDSCROLL 8
+#define SIF_RANGE 0x1
+#define SIF_PAGE 0x2
+#define SIF_POS 0x4
+#define SIF_DISABLENOSCROLL 0x8
+#define SIF_TRACKPOS 0x10
+#define SIF_ALL (SIF_RANGE | SIF_PAGE | SIF_POS | SIF_TRACKPOS)
+#define ESB_ENABLE_BOTH 0
+#define ESB_DISABLE_BOTH 3
+#define SW_SCROLLCHILDREN 0x1
+#define SW_INVALIDATE 0x2
+#define SW_ERASE 0x4
+
+typedef struct tagSCROLLINFO {
+    UINT cbSize;
+    UINT fMask;
+    int nMin;
+    int nMax;
+    UINT nPage;
+    int nPos;
+    int nTrackPos;
+} SCROLLINFO, *LPSCROLLINFO;
+typedef const SCROLLINFO *LPCSCROLLINFO;
+
+typedef struct tagNMHDR {
+    HWND hwndFrom;
+    UINT_PTR idFrom;
+    UINT code;
+} NMHDR, *LPNMHDR;
+
+/* DIALOGS */
+#define DS_SETFONT 0x40
+#define DS_MODALFRAME 0x80
+#define DS_CENTER 0x800
+#define DS_SHELLFONT (DS_SETFONT | 0x8)
+#define DLGC_WANTARROWS 0x0001
+#define DLGC_WANTTAB 0x0002
+#define DLGC_WANTALLKEYS 0x0004
+#define DLGC_HASSETSEL 0x0008
+#define DLGC_DEFPUSHBUTTON 0x0010
+#define DLGC_UNDEFPUSHBUTTON 0x0020
+#define DLGC_RADIOBUTTON 0x0040
+#define DLGC_WANTCHARS 0x0080
+#define DLGC_STATIC 0x0100
+#define DLGC_BUTTON 0x2000
+#define DM_GETDEFID (WM_USER + 0)
+#define DM_SETDEFID (WM_USER + 1)
+#define DC_HASDEFID 0x534B
+#define DWLP_MSGRESULT 0
+#define DWLP_DLGPROC (DWLP_MSGRESULT + sizeof(LRESULT))
+#define DWLP_USER (DWLP_DLGPROC + sizeof(DLGPROC))
+#define IDOK 1
+#define IDCANCEL 2
+#define IDABORT 3
+#define IDRETRY 4
+#define IDIGNORE 5
+#define IDYES 6
+#define IDNO 7
+
+/* MESSAGE BOXES */
+#define MB_OK 0x0
+#define MB_OKCANCEL 0x1
+#define MB_ABORTRETRYIGNORE 0x2
+#define MB_YESNOCANCEL 0x3
+#define MB_YESNO 0x4
+#define MB_RETRYCANCEL 0x5
+#define MB_ICONHAND 0x10
+#define MB_ICONERROR MB_ICONHAND
+#define MB_ICONSTOP MB_ICONHAND
+#define MB_ICONQUESTION 0x20
+#define MB_ICONEXCLAMATION 0x30
+#define MB_ICONWARNING MB_ICONEXCLAMATION
+#define MB_ICONASTERISK 0x40
+#define MB_ICONINFORMATION MB_ICONASTERISK
+#define MB_DEFBUTTON1 0x0
+#define MB_DEFBUTTON2 0x100
+#define MB_DEFBUTTON3 0x200
+#define MB_DEFBUTTON4 0x300
+#define MB_APPLMODAL 0x0
+
+/* MENUS */
+#define MF_STRING 0x0
+#define MF_ENABLED 0x0
+#define MF_UNCHECKED 0x0
+#define MF_BYCOMMAND 0x0
+#define MF_GRAYED 0x1
+#define MF_DISABLED 0x2
+#define MF_CHECKED 0x8
+#define MF_POPUP 0x10
+#define MF_BYPOSITION 0x400
+#define MF_SEPARATOR 0x800
+#define TPM_LEFTALIGN 0x0
+#define TPM_TOPALIGN 0x0
+#define TPM_RIGHTBUTTON 0x2
+#define TPM_RIGHTALIGN 0x8
+#define TPM_BOTTOMALIGN 0x20
+#define TPM_NONOTIFY 0x80
+#define TPM_RETURNCMD 0x100
+
+/* THE CLIPBOARD */
+#define CF_TEXT 1
+#define CF_UNICODETEXT 13
+
+/* SYSTEM METRICS AND COLORS */
+#define SM_CXSCREEN 0
+#define SM_CYSCREEN 1
+#define SM_CXVSCROLL 2
+#define SM_CYHSCROLL 3
+#define SM_CYCAPTION 4
+#define SM_CXBORDER 5
+#define SM_CYBORDER 6
+#define SM_CXDLGFRAME 7
+#define SM_CYDLGFRAME 8
+#define SM_CXFIXEDFRAME SM_CXDLGFRAME
+#define SM_CYFIXEDFRAME SM_CYDLGFRAME
+#define SM_CYVTHUMB 9
+#define SM_CXHTHUMB 10
+#define SM_CXICON 11
+#define SM_CYICON 12
+#define SM_CXCURSOR 13
+#define SM_CYCURSOR 14
+#define SM_CYMENU 15
+#define SM_CXFULLSCREEN 16
+#define SM_CYFULLSCREEN 17
+#define SM_MOUSEPRESENT 19
+#define SM_CYVSCROLL 20
+#define SM_CXHSCROLL 21
+#define SM_SWAPBUTTON 23
+#define SM_CXMIN 28
+#define SM_CYMIN 29
+#define SM_CXSIZE 30
+#define SM_CYSIZE 31
+#define SM_CXFRAME 32
+#define SM_CYFRAME 33
+#define SM_CXDOUBLECLK 36
+#define SM_CYDOUBLECLK 37
+#define SM_CMOUSEBUTTONS 43
+#define SM_CXEDGE 45
+#define SM_CYEDGE 46
+#define SM_CXSMICON 49
+#define SM_CYSMICON 50
+#define SM_CXSMSIZE 52
+#define SM_CYSMSIZE 53
+#define SM_CXMENUSIZE 54
+#define SM_CYMENUSIZE 55
+#define SM_CXMAXIMIZED 61
+#define SM_CYMAXIMIZED 62
+#define SM_CXMENUCHECK 71
+#define SM_CYMENUCHECK 72
+
+#define COLOR_SCROLLBAR 0
+#define COLOR_BACKGROUND 1
+#define COLOR_ACTIVECAPTION 2
+#define COLOR_INACTIVECAPTION 3
+#define COLOR_MENU 4
+#define COLOR_WINDOW 5
+#define COLOR_WINDOWFRAME 6
+#define COLOR_MENUTEXT 7
+#define COLOR_WINDOWTEXT 8
+#define COLOR_CAPTIONTEXT 9
+#define COLOR_ACTIVEBORDER 10
+#define COLOR_INACTIVEBORDER 11
+#define COLOR_APPWORKSPACE 12
+#define COLOR_HIGHLIGHT 13
+#define COLOR_HIGHLIGHTTEXT 14
+#define COLOR_BTNFACE 15
+#define COLOR_3DFACE 15
+#define COLOR_BTNSHADOW 16
+#define COLOR_GRAYTEXT 17
+#define COLOR_BTNTEXT 18
+#define COLOR_INACTIVECAPTIONTEXT 19
+#define COLOR_BTNHIGHLIGHT 20
+#define COLOR_3DDKSHADOW 21
+#define COLOR_3DLIGHT 22
+#define COLOR_INFOTEXT 23
+#define COLOR_INFOBK 24
+#define COLOR_HOTLIGHT 26
+#define COLOR_GRADIENTACTIVECAPTION 27
+#define COLOR_GRADIENTINACTIVECAPTION 28
+#define COLOR_MENUHILIGHT 29
+#define COLOR_MENUBAR 30
+
+/* VIRTUAL KEYS */
+#define VK_LBUTTON 0x01
+#define VK_RBUTTON 0x02
+#define VK_MBUTTON 0x04
+#define VK_XBUTTON1 0x05
+#define VK_XBUTTON2 0x06
+#define VK_BACK 0x08
+#define VK_TAB 0x09
+#define VK_RETURN 0x0D
+#define VK_SHIFT 0x10
+#define VK_CONTROL 0x11
+#define VK_MENU 0x12
+#define VK_PAUSE 0x13
+#define VK_CAPITAL 0x14
+#define VK_ESCAPE 0x1B
+#define VK_SPACE 0x20
+#define VK_PACKET 0xE7
+#define VK_PRIOR 0x21
+#define VK_NEXT 0x22
+#define VK_END 0x23
+#define VK_HOME 0x24
+#define VK_LEFT 0x25
+#define VK_UP 0x26
+#define VK_RIGHT 0x27
+#define VK_DOWN 0x28
+#define VK_INSERT 0x2D
+#define VK_DELETE 0x2E
+#define VK_LWIN 0x5B
+#define VK_RWIN 0x5C
+#define VK_APPS 0x5D
+#define VK_NUMPAD0 0x60
+#define VK_MULTIPLY 0x6A
+#define VK_ADD 0x6B
+#define VK_SUBTRACT 0x6D
+#define VK_DECIMAL 0x6E
+#define VK_DIVIDE 0x6F
+#define VK_F1 0x70
+#define VK_F2 0x71
+#define VK_F3 0x72
+#define VK_F4 0x73
+#define VK_F5 0x74
+#define VK_F6 0x75
+#define VK_F7 0x76
+#define VK_F8 0x77
+#define VK_F9 0x78
+#define VK_F10 0x79
+#define VK_F11 0x7A
+#define VK_F12 0x7B
+#define VK_NUMLOCK 0x90
+#define VK_SCROLL 0x91
+
+/* USER32: STYLES, MESSAGES, MENUS, DIALOGS */
+#define WS_SIZEBOX 0x00040000L
+#define WS_TILED 0x00000000L
+#define WS_ICONIC 0x20000000L
+#define WS_EX_DLGMODALFRAME 0x00000001L
+#define WS_EX_NOPARENTNOTIFY 0x00000004L
+#define WS_EX_ACCEPTFILES 0x00000010L
+#define WS_EX_TRANSPARENT 0x00000020L
+#define WS_EX_MDICHILD 0x00000040L
+#define WS_EX_WINDOWEDGE 0x00000100L
+#define WS_EX_CONTEXTHELP 0x00000400L
+#define WS_EX_RIGHT 0x00001000L
+#define WS_EX_LEFT 0x00000000L
+#define WS_EX_RTLREADING 0x00002000L
+#define WS_EX_LTRREADING 0x00000000L
+#define WS_EX_LEFTSCROLLBAR 0x00004000L
+#define WS_EX_CONTROLPARENT 0x00010000L
+#define WS_EX_STATICEDGE 0x00020000L
+#define WS_EX_OVERLAPPEDWINDOW (WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE)
+#define WS_EX_LAYERED 0x00080000
+#define WS_EX_NOINHERITLAYOUT 0x00100000L
+#define WS_EX_LAYOUTRTL 0x00400000L
+#define WS_EX_COMPOSITED 0x02000000L
+#define WS_EX_NOACTIVATE 0x08000000L
+#define BS_MULTILINE 0x00002000L
+#define BS_NOTIFY 0x00004000L
+#define BS_FLAT 0x00008000L
+#define BS_ICON 0x00000040L
+#define BS_BITMAP 0x00000080L
+#define BS_LEFT 0x00000100L
+#define BS_RIGHT 0x00000200L
+#define BS_CENTER 0x00000300L
+#define BS_TOP 0x00000400L
+#define BS_BOTTOM 0x00000800L
+#define BS_VCENTER 0x00000C00L
+#define BS_PUSHLIKE 0x00001000L
+#define BS_SPLITBUTTON 0x0000000CL
+#define BS_OWNERDRAW 0x0000000BL
+#define BS_USERBUTTON 0x00000008L
+#define BS_LEFTTEXT 0x00000020L
+#define BS_TEXT 0x00000000L
+#define BM_SETIMAGE 0x00F7
+#define BM_GETIMAGE 0x00F6
+#define BN_DOUBLECLICKED 5
+#define BN_SETFOCUS 6
+#define BN_KILLFOCUS 7
+#define IMAGE_BITMAP 0
+#define IMAGE_ICON 1
+#define IMAGE_CURSOR 2
+#define IMAGE_ENHMETAFILE 3
+#define LR_DEFAULTCOLOR 0x00000000
+#define LR_MONOCHROME 0x00000001
+#define LR_LOADFROMFILE 0x00000010
+#define LR_LOADTRANSPARENT 0x00000020
+#define LR_DEFAULTSIZE 0x00000040
+#define LR_VGACOLOR 0x00000080
+#define LR_LOADMAP3DCOLORS 0x00001000
+#define LR_CREATEDIBSECTION 0x00002000
+#define LR_SHARED 0x00008000
+#define SS_ICON 0x00000003L
+#define SS_BLACKRECT 0x00000004L
+#define SS_GRAYRECT 0x00000005L
+#define SS_WHITERECT 0x00000006L
+#define SS_BLACKFRAME 0x00000007L
+#define SS_GRAYFRAME 0x00000008L
+#define SS_WHITEFRAME 0x00000009L
+#define SS_OWNERDRAW 0x0000000DL
+#define SS_BITMAP 0x0000000EL
+#define SS_ETCHEDVERT 0x00000011L
+#define SS_ETCHEDFRAME 0x00000012L
+#define SS_RIGHTJUST 0x00000400L
+#define SS_SUNKEN 0x00001000L
+#define SS_ENDELLIPSIS 0x00004000L
+#define SS_PATHELLIPSIS 0x00008000L
+#define SS_WORDELLIPSIS 0x0000C000L
+#define STM_SETICON 0x0170
+#define STM_GETICON 0x0171
+#define STM_SETIMAGE 0x0172
+#define STM_GETIMAGE 0x0173
+#define STN_DBLCLK 1
+#define EM_SETPASSWORDCHAR 0x00CC
+#define EM_GETPASSWORDCHAR 0x00D2
+#define EM_SETMARGINS 0x00D3
+#define EM_GETMARGINS 0x00D4
+#define EM_GETFIRSTVISIBLELINE 0x00CE
+#define EM_SETTABSTOPS 0x00CB
+#define EM_LINEFROMCHAR 0x00C9
+#define EM_LINEINDEX 0x00BB
+#define EM_LINELENGTH 0x00C1
+#define EM_GETLINE 0x00C4
+#define EM_SCROLLCARET 0x00B7
+#define EM_CANUNDO 0x00C6
+#define EM_EMPTYUNDOBUFFER 0x00CD
+#define EM_SETMODIFY 0x00B9
+#define EM_GETMODIFY 0x00B8
+#define EC_LEFTMARGIN 0x0001
+#define EC_RIGHTMARGIN 0x0002
+#define ES_NOHIDESEL 0x0100L
+#define ES_OEMCONVERT 0x0400L
+#define EN_UPDATE 0x0400
+#define EN_MAXTEXT 0x0501
+#define EN_HSCROLL 0x0601
+#define EN_VSCROLL 0x0602
+#define WM_SETREDRAW 0x000B
+#define WM_QUERYENDSESSION 0x0011
+#define WM_ENDSESSION 0x0016
+#define WM_SYSCOLORCHANGE 0x0015
+#define WM_ACTIVATEAPP 0x001C
+#define WM_CANCELMODE 0x001F
+#define WM_CHILDACTIVATE 0x0022
+#define WM_NEXTDLGCTL 0x0028
+#define WM_DRAWITEM 0x002B
+#define WM_MEASUREITEM 0x002C
+#define WM_DELETEITEM 0x002D
+#define WM_VKEYTOITEM 0x002E
+#define WM_CHARTOITEM 0x002F
+#define WM_COMPAREITEM 0x0039
+#define WM_WINDOWPOSCHANGING 0x0046
+#define WM_WINDOWPOSCHANGED 0x0047
+typedef struct tagWINDOWPOS {
+    HWND hwnd, hwndInsertAfter;
+    int x, y, cx, cy;
+    UINT flags;
+} WINDOWPOS, *LPWINDOWPOS, *PWINDOWPOS;
+#define WM_COPYDATA 0x004A
+#define WM_INPUTLANGCHANGEREQUEST 0x0050
+#define WM_INPUTLANGCHANGE 0x0051
+#define WM_HELP 0x0053
+#define WM_USERCHANGED 0x0054
+#define WM_NOTIFYFORMAT 0x0055
+#define WM_CONTEXTMENU 0x007B
+#define WM_STYLECHANGING 0x007C
+#define WM_STYLECHANGED 0x007D
+#define WM_DISPLAYCHANGE 0x007E
+#define WM_GETICON 0x007F
+#define WM_SETICON 0x0080
+#define WM_NCPAINT 0x0085
+#define WM_NCMOUSEMOVE 0x00A0
+#define WM_NCLBUTTONDOWN 0x00A1
+#define WM_NCLBUTTONUP 0x00A2
+#define WM_NCLBUTTONDBLCLK 0x00A3
+#define WM_NCRBUTTONDOWN 0x00A4
+#define WM_NCRBUTTONUP 0x00A5
+#define WM_KEYFIRST 0x0100
+#define WM_DEADCHAR 0x0103
+#define WM_SYSDEADCHAR 0x0107
+#define WM_UNICHAR 0x0109
+#define WM_KEYLAST 0x0109
+#define WM_IME_STARTCOMPOSITION 0x010D
+#define WM_IME_ENDCOMPOSITION 0x010E
+#define WM_IME_COMPOSITION 0x010F
+#define WM_INITMENU 0x0116
+#define WM_MENUCHAR 0x0120
+#define WM_ENTERIDLE 0x0121
+#define WM_MENURBUTTONUP 0x0122
+#define WM_UNINITMENUPOPUP 0x0125
+#define WM_CHANGEUISTATE 0x0127
+#define WM_UPDATEUISTATE 0x0128
+#define WM_QUERYUISTATE 0x0129
+#define WM_CTLCOLORMSGBOX 0x0132
+#define WM_CTLCOLOREDIT 0x0133
+#define WM_CTLCOLORLISTBOX 0x0134
+#define WM_CTLCOLORBTN 0x0135
+#define WM_CTLCOLORDLG 0x0136
+#define WM_CTLCOLORSCROLLBAR 0x0137
+#define WM_MOUSEFIRST 0x0200
+#define WM_XBUTTONDOWN 0x020B
+#define WM_XBUTTONUP 0x020C
+#define WM_XBUTTONDBLCLK 0x020D
+#define WM_MOUSEHWHEEL 0x020E
+#define WM_MOUSELAST 0x020E
+#define WM_PARENTNOTIFY 0x0210
+#define WM_ENTERMENULOOP 0x0211
+#define WM_EXITMENULOOP 0x0212
+#define WM_SIZING 0x0214
+#define WM_CAPTURECHANGED 0x0215
+#define WM_MOVING 0x0216
+#define WM_DEVICECHANGE 0x0219
+#define WM_MDICREATE 0x0220
+#define WM_ENTERSIZEMOVE 0x0231
+#define WM_EXITSIZEMOVE 0x0232
+#define WM_DROPFILES 0x0233
+#define WM_IME_SETCONTEXT 0x0281
+#define WM_IME_NOTIFY 0x0282
+#define WM_IME_CHAR 0x0286
+#define WM_MOUSEHOVER 0x02A1
+#define WM_NCMOUSELEAVE 0x02A2
+#define WM_PRINT 0x0317
+#define WM_PRINTCLIENT 0x0318
+#define WM_APPCOMMAND 0x0319
+#define WM_THEMECHANGED 0x031A
+#define WM_CLIPBOARDUPDATE 0x031D
+#define WM_HOTKEY 0x0312
+#define WM_QUERYNEWPALETTE 0x030F
+#define WM_PALETTEISCHANGING 0x0310
+#define WM_PALETTECHANGED 0x0311
+#define XBUTTON1 0x0001
+#define XBUTTON2 0x0002
+#define KF_EXTENDED 0x0100
+#define KF_DLGMODE 0x0800
+#define KF_MENUMODE 0x1000
+#define KF_ALTDOWN 0x2000
+#define KF_REPEAT 0x4000
+#define KF_UP 0x8000
+#define WM_RENDERFORMAT 0x0305
+#define WM_RENDERALLFORMATS 0x0306
+#define WM_DESTROYCLIPBOARD 0x0307
+#define WM_SETTINGCHANGE 0x001A
+#define WM_WININICHANGE 0x001A
+#define UIS_SET 1
+#define UIS_CLEAR 2
+#define UIS_INITIALIZE 3
+#define UISF_HIDEFOCUS 0x1
+#define UISF_HIDEACCEL 0x2
+#define ICON_SMALL 0
+#define ICON_BIG 1
+#define ICON_SMALL2 2
+#define IDCLOSE 8
+#define IDHELP 9
+#define IDTRYAGAIN 10
+#define IDCONTINUE 11
+#define SC_SIZE 0xF000
+#define SC_MOVE 0xF010
+#define SC_NEXTWINDOW 0xF040
+#define SC_PREVWINDOW 0xF050
+#define SC_VSCROLL 0xF070
+#define SC_HSCROLL 0xF080
+#define SC_MOUSEMENU 0xF090
+#define SC_KEYMENU 0xF100
+#define SC_TASKLIST 0xF130
+#define SC_SCREENSAVE 0xF140
+#define SC_CONTEXTHELP 0xF180
+#define MF_INSERT 0x00000000L
+#define MF_CHANGE 0x00000080L
+#define MF_APPEND 0x00000100L
+#define MF_DELETE 0x00000200L
+#define MF_REMOVE 0x00001000L
+#define MF_USECHECKBITMAPS 0x00000200L
+#define MF_BITMAP 0x00000004L
+#define MF_OWNERDRAW 0x00000100L
+#define MF_MENUBARBREAK 0x00000020L
+#define MF_MENUBREAK 0x00000040L
+#define MF_UNHILITE 0x00000000L
+#define MF_HILITE 0x00000080L
+#define MF_DEFAULT 0x00001000L
+#define MF_SYSMENU 0x00002000L
+#define MF_HELP 0x00004000L
+#define MF_RIGHTJUSTIFY 0x00004000L
+#define MF_MOUSESELECT 0x00008000L
+#define MF_END 0x00000080L
+#define MFT_STRING MF_STRING
+#define MFT_BITMAP MF_BITMAP
+#define MFT_MENUBARBREAK MF_MENUBARBREAK
+#define MFT_MENUBREAK MF_MENUBREAK
+#define MFT_OWNERDRAW MF_OWNERDRAW
+#define MFT_RADIOCHECK 0x00000200L
+#define MFT_SEPARATOR MF_SEPARATOR
+#define MFT_RIGHTORDER 0x00002000L
+#define MFT_RIGHTJUSTIFY MF_RIGHTJUSTIFY
+#define MFS_GRAYED 0x00000003L
+#define MFS_DISABLED MFS_GRAYED
+#define MFS_CHECKED MF_CHECKED
+#define MFS_HILITE MF_HILITE
+#define MFS_ENABLED MF_ENABLED
+#define MFS_UNCHECKED MF_UNCHECKED
+#define MFS_UNHILITE MF_UNHILITE
+#define MFS_DEFAULT MF_DEFAULT
+#define MIIM_STATE 0x00000001
+#define MIIM_ID 0x00000002
+#define MIIM_SUBMENU 0x00000004
+#define MIIM_CHECKMARKS 0x00000008
+#define MIIM_TYPE 0x00000010
+#define MIIM_DATA 0x00000020
+#define MIIM_STRING 0x00000040
+#define MIIM_BITMAP 0x00000080
+#define MIIM_FTYPE 0x00000100
+#define MNC_IGNORE 0
+#define MNC_CLOSE 1
+#define MNC_EXECUTE 2
+#define MNC_SELECT 3
+#define TPM_LEFTBUTTON 0x0000L
+#define TPM_CENTERALIGN 0x0004L
+#define TPM_VCENTERALIGN 0x0010L
+#define TPM_HORIZONTAL 0x0000L
+#define TPM_VERTICAL 0x0040L
+#define TPM_RECURSE 0x0001L
+#define TPM_NOANIMATION 0x4000L
+#define DS_ABSALIGN 0x01L
+#define DS_SYSMODAL 0x02L
+#define DS_LOCALEDIT 0x20L
+#define DS_NOIDLEMSG 0x100L
+#define DS_SETFOREGROUND 0x200L
+#define DS_3DLOOK 0x0004L
+#define DS_FIXEDSYS 0x0008L
+#define DS_NOFAILCREATE 0x0010L
+#define DS_CONTROL 0x0400L
+#define DS_CENTERMOUSE 0x1000L
+#define DS_CONTEXTHELP 0x2000L
+#define DM_REPOSITION (WM_USER + 2)
+#define DLGC_WANTMESSAGE 0x0004
+#define DWL_MSGRESULT 0
+#define GWL_HINSTANCE (-6)
+#define GWL_HWNDPARENT (-8)
+#define GCL_HICON (-14)
+#define GCL_HICONSM (-34)
+#define GCLP_HICON (-14)
+#define GCLP_HICONSM (-34)
+#define GCLP_HCURSOR (-12)
+#define GCLP_HBRBACKGROUND (-10)
+#define GCL_STYLE (-26)
+#define LBS_DISABLENOSCROLL 0x1000L
+#define LBS_MULTICOLUMN 0x0200L
+#define LBS_NOINTEGRALHEIGHT 0x0100L
+#define LBS_EXTENDEDSEL 0x0800L
+#define LBS_MULTIPLESEL 0x0008L
+#define LBS_OWNERDRAWFIXED 0x0010L
+#define LBS_HASSTRINGS 0x0040L
+#define LBS_USETABSTOPS 0x0080L
+#define LBS_WANTKEYBOARDINPUT 0x0400L
+#define CBS_OWNERDRAWFIXED 0x0010L
+#define CBS_HASSTRINGS 0x0200L
+#define CBS_NOINTEGRALHEIGHT 0x0400L
+#define CBS_DISABLENOSCROLL 0x0800L
+#define CBS_UPPERCASE 0x2000L
+#define CBS_LOWERCASE 0x4000L
+#define CBS_OEMCONVERT 0x0080L
+#define CB_GETDROPPEDCONTROLRECT 0x0152
+#define CB_SETDROPPEDWIDTH 0x0160
+#define CB_GETDROPPEDWIDTH 0x015F
+#define CB_SETITEMHEIGHT 0x0153
+#define CB_GETITEMHEIGHT 0x0154
+#define CB_SETEXTENDEDUI 0x0155
+#define CB_GETCOMBOBOXINFO 0x0164
+#define CB_INITSTORAGE 0x0161
+#define CBN_DBLCLK 2
+#define CBN_ERRSPACE (-1)
+#define CBN_SELENDOK 9
+#define CBN_SELENDCANCEL 10
+#define LB_GETSELCOUNT 0x0190
+#define LB_GETSELITEMS 0x0191
+#define LB_SETSEL 0x0185
+#define LB_GETSEL 0x0187
+#define LB_GETITEMRECT 0x0198
+#define LB_ITEMFROMPOINT 0x01A9
+#define LB_SETHORIZONTALEXTENT 0x0194
+#define LB_SETTABSTOPS 0x0192
+#define LB_INITSTORAGE 0x01A8
+#define LB_SELITEMRANGE 0x019B
+#define LB_GETANCHORINDEX 0x019D
+#define LB_SETCARETINDEX 0x019E
+#define LB_GETCARETINDEX 0x019F
+#define LBN_SETFOCUS 4
+#define LBN_KILLFOCUS 5
+#define LBN_SELCANCEL 3
+#define LBN_ERRSPACE (-2)
+#define SWP_NOREDRAW 0x0008
+#define SWP_FRAMECHANGED 0x0020
+#define SWP_NOCOPYBITS 0x0100
+#define SWP_NOOWNERZORDER 0x0200
+#define SWP_NOSENDCHANGING 0x0400
+#define SWP_DRAWFRAME SWP_FRAMECHANGED
+#define SWP_NOREPOSITION SWP_NOOWNERZORDER
+#define SWP_DEFERERASE 0x2000
+#define SWP_ASYNCWINDOWPOS 0x4000
+#define HWND_BOTTOM ((HWND)1)
+#define HWND_TOPMOST ((HWND)-1)
+#define HWND_NOTOPMOST ((HWND)-2)
+#define HWND_MESSAGE ((HWND)-3)
+#define HWND_BROADCAST ((HWND)0xffff)
+#define HWND_DESKTOP ((HWND)0)
+#define WPF_SETMINPOSITION 0x0001
+#define WPF_RESTORETOMAXIMIZED 0x0002
+#define WPF_ASYNCWINDOWPLACEMENT 0x0004
+#define SW_FORCEMINIMIZE 11
+#define RDW_INVALIDATE 0x0001
+#define RDW_INTERNALPAINT 0x0002
+#define RDW_ERASE 0x0004
+#define RDW_VALIDATE 0x0008
+#define RDW_NOINTERNALPAINT 0x0010
+#define RDW_NOERASE 0x0020
+#define RDW_NOCHILDREN 0x0040
+#define RDW_ALLCHILDREN 0x0080
+#define RDW_UPDATENOW 0x0100
+#define RDW_ERASENOW 0x0200
+#define RDW_FRAME 0x0400
+#define RDW_NOFRAME 0x0800
+#define GA_PARENT 1
+#define GA_ROOT 2
+#define GA_ROOTOWNER 3
+#define CWP_ALL 0x0000
+#define CWP_SKIPINVISIBLE 0x0001
+#define CWP_SKIPDISABLED 0x0002
+#define CWP_SKIPTRANSPARENT 0x0004
+#define MK_XBUTTON1 0x0020
+#define MK_XBUTTON2 0x0040
+#define HTERROR (-2)
+#define HTTRANSPARENT (-1)
+#define HTNOWHERE 0
+#define HTSYSMENU 3
+#define HTGROWBOX 4
+#define HTSIZE 4
+#define HTMENU 5
+#define HTHSCROLL 6
+#define HTVSCROLL 7
+#define HTMINBUTTON 8
+#define HTMAXBUTTON 9
+#define HTLEFT 10
+#define HTRIGHT 11
+#define HTTOP 12
+#define HTTOPLEFT 13
+#define HTTOPRIGHT 14
+#define HTBOTTOM 15
+#define HTBOTTOMLEFT 16
+#define HTBOTTOMRIGHT 17
+#define HTBORDER 18
+#define HTCLOSE 20
+#define HTHELP 21
+#define GW_ENABLEDPOPUP 6
+#define MSGF_DIALOGBOX 0
+#define MSGF_MENU 2
+#define FVIRTKEY TRUE
+#define FNOINVERT 0x02
+#define FSHIFT 0x04
+#define FCONTROL 0x08
+#define FALT 0x10
+#define SPI_GETNONCLIENTMETRICS 0x0029
+#define SPI_SETNONCLIENTMETRICS 0x002A
+#define SPI_GETICONTITLELOGFONT 0x001F
+#define SPI_GETICONMETRICS 0x002D
+#define SPI_GETWHEELSCROLLLINES 0x0068
+#define SPI_GETWHEELSCROLLCHARS 0x006C
+#define SPI_GETKEYBOARDCUES 0x100A
+#define SPI_GETFLATMENU 0x1022
+#define SPI_GETHIGHCONTRAST 0x0042
+#define SPI_GETMENUSHOWDELAY 0x006A
+#define SPI_GETDRAGFULLWINDOWS 0x0026
+#define CF_BITMAP 2
+#define CF_OEMTEXT 7
+#define CF_DIB 8
+#define CF_LOCALE 16
+#define CF_HDROP 15
+#define CF_DIBV5 17
+#define MB_SYSTEMMODAL 0x00001000L
+#define MB_TASKMODAL 0x00002000L
+#define MB_SETFOREGROUND 0x00010000L
+#define MB_TOPMOST 0x00040000L
+#define MB_RIGHT 0x00080000L
+#define MB_HELP 0x00004000L
+#define MB_USERICON 0x00000080L
+#define MB_CANCELTRYCONTINUE 0x00000006L
+
+/* USER32 AND GDI32: KEYS, MEMORY, PITCH */
+#define VK_SEPARATOR 0x6C
+#define VK_OEM_PLUS 0xBB
+#define VK_OEM_COMMA 0xBC
+#define VK_OEM_MINUS 0xBD
+#define VK_OEM_PERIOD 0xBE
+#define VK_OEM_1 0xBA
+#define VK_OEM_2 0xBF
+#define VK_OEM_3 0xC0
+#define VK_OEM_4 0xDB
+#define VK_OEM_5 0xDC
+#define VK_OEM_6 0xDD
+#define VK_OEM_7 0xDE
+#define VK_SLEEP 0x5F
+#define VK_BROWSER_BACK 0xA6
+#define VK_BROWSER_FORWARD 0xA7
+#define GMEM_DDESHARE 0x2000
+#define GMEM_SHARE 0x2000
+#define GMEM_NODISCARD 0x0020
+#define FIXED_PITCH 1
+#define VARIABLE_PITCH 2
+#define FF_ROMAN (1 << 4)
+#define FF_SWISS (2 << 4)
+#define FF_MODERN (3 << 4)
+#define FF_SCRIPT (4 << 4)
+#define FF_DECORATIVE (5 << 4)
+
+/* LEFT AND RIGHT KEYS */
+#define VK_LSHIFT 0xA0
+#define VK_RSHIFT 0xA1
+#define VK_LCONTROL 0xA2
+#define VK_RCONTROL 0xA3
+#define VK_LMENU 0xA4
+#define VK_RMENU 0xA5
+
+/* SYSTEM CURSORS */
+#define IDC_UPARROW MAKEINTRESOURCE(32516)
+#define IDC_SIZE MAKEINTRESOURCE(32640)
+#define IDC_ICON MAKEINTRESOURCE(32641)
+#define IDC_SIZENWSE MAKEINTRESOURCE(32642)
+#define IDC_SIZENESW MAKEINTRESOURCE(32643)
+#define IDC_SIZEWE MAKEINTRESOURCE(32644)
+#define IDC_SIZENS MAKEINTRESOURCE(32645)
+#define IDC_SIZEALL MAKEINTRESOURCE(32646)
+#define IDC_NO MAKEINTRESOURCE(32648)
+#define IDC_APPSTARTING MAKEINTRESOURCE(32650)
+#define IDC_HELP MAKEINTRESOURCE(32651)
+
+/* GDI */
+#define WHITE_BRUSH 0
+#define LTGRAY_BRUSH 1
+#define GRAY_BRUSH 2
+#define DKGRAY_BRUSH 3
+#define BLACK_BRUSH 4
+#define NULL_BRUSH 5
+#define HOLLOW_BRUSH NULL_BRUSH
+#define WHITE_PEN 6
+#define BLACK_PEN 7
+#define NULL_PEN 8
+#define OEM_FIXED_FONT 10
+#define ANSI_FIXED_FONT 11
+#define ANSI_VAR_FONT 12
+#define SYSTEM_FONT 13
+#define DEVICE_DEFAULT_FONT 14
+#define DEFAULT_PALETTE 15
+#define SYSTEM_FIXED_FONT 16
+#define DEFAULT_GUI_FONT 17
+#define DC_BRUSH 18
+#define DC_PEN 19
+
+#define PS_SOLID 0
+#define PS_NULL 5
+#define TRANSPARENT 1
+#define OPAQUE 2
+
+#define DT_TOP 0x00000000
+#define DT_LEFT 0x00000000
+#define DT_CENTER 0x00000001
+#define DT_RIGHT 0x00000002
+#define DT_VCENTER 0x00000004
+#define DT_BOTTOM 0x00000008
+#define DT_WORDBREAK 0x00000010
+#define DT_SINGLELINE 0x00000020
+#define DT_NOCLIP 0x00000100
+#define DT_CALCRECT 0x00000400
+#define DT_NOPREFIX 0x00000800
+
+#define HORZRES 8
+#define VERTRES 10
+#define BITSPIXEL 12
+#define PLANES 14
+#define RASTERCAPS 38
+#define SIZEPALETTE 104
+#define RC_BITBLT 0x0001
+#define RC_PALETTE 0x0100
+#define RC_STRETCHDIB 0x2000
+#define LOGPIXELSX 88
+#define LOGPIXELSY 90
+
+#define FW_DONTCARE 0
+#define FW_THIN 100
+#define FW_LIGHT 300
+#define FW_NORMAL 400
+#define FW_MEDIUM 500
+#define FW_SEMIBOLD 600
+#define FW_BOLD 700
+#define FW_BLACK 900
+#define DEFAULT_CHARSET 1
+#define OUT_DEFAULT_PRECIS 0
+#define OUT_STRING_PRECIS 1
+#define OUT_CHARACTER_PRECIS 2
+#define OUT_STROKE_PRECIS 3
+#define OUT_TT_PRECIS 4
+#define OUT_DEVICE_PRECIS 5
+#define OUT_RASTER_PRECIS 6
+#define OUT_TT_ONLY_PRECIS 7
+#define OUT_OUTLINE_PRECIS 8
+#define OUT_PS_ONLY_PRECIS 10
+#define TMPF_FIXED_PITCH 0x01
+#define TMPF_VECTOR 0x02
+#define TMPF_DEVICE 0x08
+#define TMPF_TRUETYPE 0x04
+#define CLIP_DEFAULT_PRECIS 0
+#define DEFAULT_QUALITY 0
+#define CLEARTYPE_QUALITY 5
+#define DEFAULT_PITCH 0
+#define FF_DONTCARE 0
+#define CLR_INVALID 0xFFFFFFFF
+
+#define USER_DEFAULT_SCREEN_DPI 96
+
+/* USER.ZDL */
+WINUSERAPI ATOM WINAPI RegisterClassExW(const WNDCLASSEXW *);
+WINUSERAPI ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *);
+WINUSERAPI ATOM WINAPI RegisterClassW(const WNDCLASSW *);
+WINUSERAPI ATOM WINAPI RegisterClassA(const WNDCLASSA *);
+WINUSERAPI BOOL WINAPI UnregisterClassW(LPCWSTR, HINSTANCE);
+WINUSERAPI BOOL WINAPI UnregisterClassA(LPCSTR, HINSTANCE);
+WINUSERAPI HWND WINAPI CreateWindowExW(DWORD, LPCWSTR, LPCWSTR, DWORD, int, int, int, int, HWND, HMENU, HINSTANCE, LPVOID);
+WINUSERAPI HWND WINAPI CreateWindowExA(DWORD, LPCSTR, LPCSTR, DWORD, int, int, int, int, HWND, HMENU, HINSTANCE, LPVOID);
+#define CreateWindowW(c, t, s, x, y, w, h, p, m, i, l) CreateWindowExW(0, c, t, s, x, y, w, h, p, m, i, l)
+#define CreateWindowA(c, t, s, x, y, w, h, p, m, i, l) CreateWindowExA(0, c, t, s, x, y, w, h, p, m, i, l)
+WINUSERAPI BOOL WINAPI DestroyWindow(HWND);
+WINUSERAPI LRESULT WINAPI DefWindowProcW(HWND, UINT, WPARAM, LPARAM);
+WINUSERAPI LRESULT WINAPI DefWindowProcA(HWND, UINT, WPARAM, LPARAM);
+WINUSERAPI LRESULT WINAPI CallWindowProcW(WNDPROC, HWND, UINT, WPARAM, LPARAM);
+WINUSERAPI LRESULT WINAPI CallWindowProcA(WNDPROC, HWND, UINT, WPARAM, LPARAM);
+WINUSERAPI BOOL WINAPI ShowWindow(HWND, int);
+WINUSERAPI BOOL WINAPI UpdateWindow(HWND);
+WINUSERAPI BOOL WINAPI GetMessageW(LPMSG, HWND, UINT, UINT);
+WINUSERAPI BOOL WINAPI GetMessageA(LPMSG, HWND, UINT, UINT);
+WINUSERAPI BOOL WINAPI PeekMessageW(LPMSG, HWND, UINT, UINT, UINT);
+WINUSERAPI BOOL WINAPI PeekMessageA(LPMSG, HWND, UINT, UINT, UINT);
+WINUSERAPI BOOL WINAPI WaitMessage(void);
+WINUSERAPI BOOL WINAPI TranslateMessage(const MSG *);
+WINUSERAPI LRESULT WINAPI DispatchMessageW(const MSG *);
+WINUSERAPI LRESULT WINAPI DispatchMessageA(const MSG *);
+WINUSERAPI BOOL WINAPI PostMessageW(HWND, UINT, WPARAM, LPARAM);
+WINUSERAPI BOOL WINAPI PostMessageA(HWND, UINT, WPARAM, LPARAM);
+WINUSERAPI LRESULT WINAPI SendMessageW(HWND, UINT, WPARAM, LPARAM);
+WINUSERAPI LRESULT WINAPI SendMessageA(HWND, UINT, WPARAM, LPARAM);
+WINUSERAPI void WINAPI PostQuitMessage(int);
+WINUSERAPI HDC WINAPI BeginPaint(HWND, LPPAINTSTRUCT);
+WINUSERAPI BOOL WINAPI EndPaint(HWND, const PAINTSTRUCT *);
+WINUSERAPI HDC WINAPI GetDC(HWND);
+WINUSERAPI int WINAPI ReleaseDC(HWND, HDC);
+WINUSERAPI BOOL WINAPI InvalidateRect(HWND, const RECT *, BOOL);
+WINUSERAPI BOOL WINAPI ValidateRect(HWND, const RECT *);
+WINUSERAPI BOOL WINAPI GetUpdateRect(HWND, LPRECT, BOOL);
+WINUSERAPI BOOL WINAPI GetClientRect(HWND, LPRECT);
+WINUSERAPI BOOL WINAPI GetWindowRect(HWND, LPRECT);
+WINUSERAPI BOOL WINAPI MoveWindow(HWND, int, int, int, int, BOOL);
+WINUSERAPI BOOL WINAPI SetWindowPos(HWND, HWND, int, int, int, int, UINT);
+WINUSERAPI BOOL WINAPI SetWindowTextW(HWND, LPCWSTR);
+WINUSERAPI BOOL WINAPI SetWindowTextA(HWND, LPCSTR);
+WINUSERAPI int WINAPI GetWindowTextW(HWND, LPWSTR, int);
+WINUSERAPI int WINAPI GetWindowTextA(HWND, LPSTR, int);
+WINUSERAPI int WINAPI GetWindowTextLengthW(HWND);
+WINUSERAPI int WINAPI GetWindowTextLengthA(HWND);
+WINUSERAPI LONG_PTR WINAPI GetWindowLongPtrW(HWND, int);
+WINUSERAPI LONG_PTR WINAPI SetWindowLongPtrW(HWND, int, LONG_PTR);
+WINUSERAPI LONG_PTR WINAPI GetWindowLongPtrA(HWND, int);
+WINUSERAPI LONG_PTR WINAPI SetWindowLongPtrA(HWND, int, LONG_PTR);
+WINUSERAPI LONG WINAPI GetWindowLongW(HWND, int);
+WINUSERAPI LONG WINAPI SetWindowLongW(HWND, int, LONG);
+WINUSERAPI LONG WINAPI GetWindowLongA(HWND, int);
+WINUSERAPI LONG WINAPI SetWindowLongA(HWND, int, LONG);
+WINUSERAPI UINT_PTR WINAPI SetTimer(HWND, UINT_PTR, UINT, TIMERPROC);
+WINUSERAPI BOOL WINAPI KillTimer(HWND, UINT_PTR);
+WINUSERAPI HWND WINAPI SetFocus(HWND);
+WINUSERAPI HWND WINAPI GetFocus(void);
+WINUSERAPI HWND WINAPI GetActiveWindow(void);
+WINUSERAPI HWND WINAPI SetActiveWindow(HWND);
+WINUSERAPI BOOL WINAPI SetForegroundWindow(HWND);
+WINUSERAPI HWND WINAPI SetCapture(HWND);
+WINUSERAPI BOOL WINAPI ReleaseCapture(void);
+WINUSERAPI HWND WINAPI GetCapture(void);
+WINUSERAPI int WINAPI GetSystemMetrics(int);
+WINUSERAPI int WINAPI GetSystemMetricsForDpi(int, UINT);
+WINUSERAPI UINT WINAPI GetDpiForWindow(HWND);
+WINUSERAPI UINT WINAPI GetDpiForSystem(void);
+WINUSERAPI HCURSOR WINAPI LoadCursorW(HINSTANCE, LPCWSTR);
+WINUSERAPI HCURSOR WINAPI LoadCursorA(HINSTANCE, LPCSTR);
+WINUSERAPI HICON WINAPI LoadIconW(HINSTANCE, LPCWSTR);
+WINUSERAPI HICON WINAPI LoadIconA(HINSTANCE, LPCSTR);
+WINUSERAPI HCURSOR WINAPI SetCursor(HCURSOR);
+WINUSERAPI int WINAPI ShowCursor(BOOL);
+WINUSERAPI LPWSTR WINAPI CharUpperW(LPWSTR);
+WINUSERAPI LPWSTR WINAPI CharLowerW(LPWSTR);
+WINUSERAPI LPSTR WINAPI CharUpperA(LPSTR);
+WINUSERAPI LPSTR WINAPI CharLowerA(LPSTR);
+WINUSERAPI DWORD WINAPI CharUpperBuffW(LPWSTR, DWORD);
+WINUSERAPI DWORD WINAPI CharLowerBuffW(LPWSTR, DWORD);
+WINUSERAPI DWORD WINAPI CharUpperBuffA(LPSTR, DWORD);
+WINUSERAPI DWORD WINAPI CharLowerBuffA(LPSTR, DWORD);
+WINUSERAPI LPWSTR WINAPI CharNextW(LPCWSTR);
+WINUSERAPI LPWSTR WINAPI CharPrevW(LPCWSTR, LPCWSTR);
+WINUSERAPI BOOL WINAPI IsCharUpperW(WCHAR);
+WINUSERAPI BOOL WINAPI IsCharLowerW(WCHAR);
+WINUSERAPI BOOL WINAPI IsCharAlphaW(WCHAR);
+WINUSERAPI BOOL WINAPI IsCharAlphaNumericW(WCHAR);
+WINUSERAPI LPSTR WINAPI CharNextExA(WORD, LPCSTR, DWORD);
+WINUSERAPI LPSTR WINAPI CharPrevExA(WORD, LPCSTR, LPCSTR, DWORD);
+typedef struct tagACCEL { BYTE fVirt; WORD key; WORD cmd; } ACCEL, *LPACCEL;
+DECLARE_HANDLE(HACCEL);
+typedef struct tagMENUITEMINFOW {
+    UINT cbSize, fMask, fType, fState, wID;
+    HMENU hSubMenu;
+    HBITMAP hbmpChecked, hbmpUnchecked;
+    ULONG_PTR dwItemData;
+    LPWSTR dwTypeData;
+    UINT cch;
+    HBITMAP hbmpItem;
+} MENUITEMINFOW, *LPMENUITEMINFOW;
+typedef const MENUITEMINFOW *LPCMENUITEMINFOW;
+typedef struct tagWINDOWPLACEMENT {
+    UINT length, flags, showCmd;
+    POINT ptMinPosition, ptMaxPosition;
+    RECT rcNormalPosition;
+} WINDOWPLACEMENT, *PWINDOWPLACEMENT, *LPWINDOWPLACEMENT;
+WINUSERAPI BOOL WINAPI GetWindowPlacement(HWND, WINDOWPLACEMENT *);
+WINUSERAPI BOOL WINAPI SetWindowPlacement(HWND, const WINDOWPLACEMENT *);
+WINUSERAPI BOOL WINAPI IsZoomed(HWND);
+DECLARE_HANDLE(HMONITOR);
+typedef struct tagMONITORINFO { DWORD cbSize; RECT rcMonitor, rcWork; DWORD dwFlags; } MONITORINFO, *LPMONITORINFO;
+typedef struct tagMONITORINFOEXW { MONITORINFO info; WCHAR szDevice[32]; } MONITORINFOEXW, *LPMONITORINFOEXW;
+#define MONITOR_DEFAULTTONULL 0x00000000
+#define MONITOR_DEFAULTTOPRIMARY 0x00000001
+#define MONITOR_DEFAULTTONEAREST 0x00000002
+#define MONITORINFOF_PRIMARY 0x00000001
+WINUSERAPI HMONITOR WINAPI MonitorFromWindow(HWND, DWORD);
+WINUSERAPI HMONITOR WINAPI MonitorFromPoint(POINT, DWORD);
+WINUSERAPI HMONITOR WINAPI MonitorFromRect(LPCRECT, DWORD);
+WINUSERAPI BOOL WINAPI GetMonitorInfoW(HMONITOR, LPMONITORINFO);
+WINUSERAPI BOOL WINAPI GetMonitorInfoA(HMONITOR, LPMONITORINFO);
+WINUSERAPI BOOL WINAPI GetPhysicalCursorPos(LPPOINT);
+WINUSERAPI HWND WINAPI RealChildWindowFromPoint(HWND, POINT);
+WINUSERAPI BOOL WINAPI GetClassInfoA(HINSTANCE, LPCSTR, LPWNDCLASSA);
+WINUSERAPI UINT WINAPI MapVirtualKeyA(UINT, UINT);
+WINUSERAPI HBITMAP WINAPI LoadBitmapA(HINSTANCE, LPCSTR);
+WINUSERAPI HANDLE WINAPI LoadImageA(HINSTANCE, LPCSTR, UINT, int, int, UINT);
+WINUSERAPI HICON WINAPI CopyIcon(HICON);
+WINUSERAPI HANDLE WINAPI CopyImage(HANDLE, UINT, int, int, UINT);
+WINUSERAPI int WINAPI GetClipboardFormatNameW(UINT, LPWSTR, int);
+#define CWP_ALL 0x0000
+#define CWP_SKIPINVISIBLE 0x0001
+#define CWP_SKIPDISABLED 0x0002
+#define CWP_SKIPTRANSPARENT 0x0004
+WINUSERAPI HWND WINAPI GetNextDlgGroupItem(HWND, HWND, BOOL);
+WINUSERAPI HWND WINAPI SetParent(HWND, HWND);
+WINUSERAPI LONG WINAPI GetDialogBaseUnits(void);
+WINUSERAPI BOOL WINAPI DestroyIcon(HICON);
+WINUSERAPI UINT WINAPI MapVirtualKeyW(UINT, UINT);
+WINUSERAPI BOOL WINAPI GetCursorPos(LPPOINT);
+WINUSERAPI BOOL WINAPI SetCursorPos(int, int);
+WINUSERAPI HWND WINAPI WindowFromPoint(POINT);
+WINUSERAPI HWND WINAPI ChildWindowFromPoint(HWND, POINT);
+WINUSERAPI HWND WINAPI ChildWindowFromPointEx(HWND, POINT, UINT);
+WINUSERAPI BOOL WINAPI GetClassInfoW(HINSTANCE, LPCWSTR, LPWNDCLASSW);
+WINUSERAPI BOOL WINAPI GetClassInfoExW(HINSTANCE, LPCWSTR, LPWNDCLASSEXW);
+WINUSERAPI HBITMAP WINAPI LoadBitmapW(HINSTANCE, LPCWSTR);
+WINUSERAPI HANDLE WINAPI LoadImageW(HINSTANCE, LPCWSTR, UINT, int, int, UINT);
+#define IS_INTRESOURCE(r) ((((ULONG_PTR)(r)) >> 16) == 0)
+#define MAPVK_VK_TO_VSC 0
+#define MAPVK_VSC_TO_VK 1
+#define MAPVK_VK_TO_CHAR 2
+WINUSERAPI UINT WINAPI RegisterClipboardFormatW(LPCWSTR);
+WINUSERAPI UINT WINAPI RegisterClipboardFormatA(LPCSTR);
+WINUSERAPI BOOL WINAPI DestroyCursor(HCURSOR);
+WINUSERAPI HCURSOR WINAPI CreateCursor(HINSTANCE, int, int, int, int, const VOID *, const VOID *);
+WINUSERAPI HCURSOR WINAPI LoadCursorFromFileW(LPCWSTR);
+WINUSERAPI HCURSOR WINAPI LoadCursorFromFileA(LPCSTR);
+WINUSERAPI DWORD WINAPI GetGuiResources(HANDLE, DWORD);
+WINUSERAPI DWORD WINAPI WaitForInputIdle(HANDLE, DWORD);
+#define GR_GDIOBJECTS 0
+#define GR_USEROBJECTS 1
+typedef MENUITEMINFOW MENUITEMINFO, *LPMENUITEMINFO;
+typedef LPCMENUITEMINFOW LPCMENUITEMINFO;
+WINUSERAPI int WINAPI LoadStringW(HINSTANCE, UINT, LPWSTR, int);
+WINUSERAPI int WINAPI LoadStringA(HINSTANCE, UINT, LPSTR, int);
+WINUSERAPI HMENU WINAPI LoadMenuW(HINSTANCE, LPCWSTR);
+WINUSERAPI HMENU WINAPI LoadMenuA(HINSTANCE, LPCSTR);
+WINUSERAPI HMENU WINAPI LoadMenuIndirectW(const void *);
+WINUSERAPI INT_PTR WINAPI DialogBoxParamW(HINSTANCE, LPCWSTR, HWND, DLGPROC, LPARAM);
+WINUSERAPI INT_PTR WINAPI DialogBoxParamA(HINSTANCE, LPCSTR, HWND, DLGPROC, LPARAM);
+WINUSERAPI HWND WINAPI CreateDialogParamW(HINSTANCE, LPCWSTR, HWND, DLGPROC, LPARAM);
+WINUSERAPI HWND WINAPI CreateDialogParamA(HINSTANCE, LPCSTR, HWND, DLGPROC, LPARAM);
+WINUSERAPI HACCEL WINAPI LoadAcceleratorsW(HINSTANCE, LPCWSTR);
+WINUSERAPI HACCEL WINAPI LoadAcceleratorsA(HINSTANCE, LPCSTR);
+WINUSERAPI HACCEL WINAPI CreateAcceleratorTableW(LPACCEL, int);
+WINUSERAPI HACCEL WINAPI CreateAcceleratorTableA(LPACCEL, int);
+WINUSERAPI BOOL WINAPI DestroyAcceleratorTable(HACCEL);
+WINUSERAPI int WINAPI CopyAcceleratorTableW(HACCEL, LPACCEL, int);
+WINUSERAPI int WINAPI CopyAcceleratorTableA(HACCEL, LPACCEL, int);
+WINUSERAPI int WINAPI TranslateAcceleratorW(HWND, HACCEL, LPMSG);
+WINUSERAPI int WINAPI TranslateAcceleratorA(HWND, HACCEL, LPMSG);
+WINUSERAPI BOOL WINAPI InsertMenuW(HMENU, UINT, UINT, UINT_PTR, LPCWSTR);
+WINUSERAPI BOOL WINAPI InsertMenuA(HMENU, UINT, UINT, UINT_PTR, LPCSTR);
+WINUSERAPI BOOL WINAPI ModifyMenuW(HMENU, UINT, UINT, UINT_PTR, LPCWSTR);
+WINUSERAPI BOOL WINAPI RemoveMenu(HMENU, UINT, UINT);
+WINUSERAPI BOOL WINAPI DeleteMenu(HMENU, UINT, UINT);
+WINUSERAPI UINT WINAPI GetMenuState(HMENU, UINT, UINT);
+WINUSERAPI UINT WINAPI GetMenuItemID(HMENU, int);
+WINUSERAPI int WINAPI GetMenuStringW(HMENU, UINT, LPWSTR, int, UINT);
+WINUSERAPI BOOL WINAPI CheckMenuRadioItem(HMENU, UINT, UINT, UINT, UINT);
+WINUSERAPI BOOL WINAPI GetMenuItemInfoW(HMENU, UINT, BOOL, LPMENUITEMINFOW);
+WINUSERAPI BOOL WINAPI SetMenuItemInfoW(HMENU, UINT, BOOL, LPCMENUITEMINFOW);
+WINUSERAPI BOOL WINAPI InsertMenuItemW(HMENU, UINT, BOOL, LPCMENUITEMINFOW);
+WINUSERAPI BOOL WINAPI SetMenuDefaultItem(HMENU, UINT, UINT);
+WINUSERAPI UINT WINAPI GetMenuDefaultItem(HMENU, UINT, UINT);
+WINUSERAPI HMENU WINAPI GetSystemMenu(HWND, BOOL);
+WINUSERAPI BOOL WINAPI TrackPopupMenuEx(HMENU, UINT, int, int, HWND, LPVOID);
+WINUSERAPI HWND WINAPI GetParent(HWND);
+WINUSERAPI BOOL WINAPI IsWindow(HWND);
+WINUSERAPI BOOL WINAPI IsWindowVisible(HWND);
+WINUSERAPI BOOL WINAPI EnableWindow(HWND, BOOL);
+WINUSERAPI BOOL WINAPI IsWindowEnabled(HWND);
+WINUSERAPI BOOL WINAPI ClientToScreen(HWND, LPPOINT);
+WINUSERAPI BOOL WINAPI ScreenToClient(HWND, LPPOINT);
+WINUSERAPI BOOL WINAPI AdjustWindowRect(LPRECT, DWORD, BOOL);
+WINUSERAPI BOOL WINAPI AdjustWindowRectEx(LPRECT, DWORD, BOOL, DWORD);
+WINUSERAPI BOOL WINAPI TrackMouseEvent(LPTRACKMOUSEEVENT);
+WINUSERAPI SHORT WINAPI GetKeyState(int);
+WINUSERAPI SHORT WINAPI GetAsyncKeyState(int);
+WINUSERAPI BOOL WINAPI MessageBeep(UINT);
+WINUSERAPI int WINAPI GetDlgCtrlID(HWND);
+WINUSERAPI HWND WINAPI GetDlgItem(HWND, int);
+WINUSERAPI BOOL WINAPI IsChild(HWND, HWND);
+WINUSERAPI HWND WINAPI GetWindow(HWND, UINT);
+#define GetNextWindow(h, cmd) GetWindow(h, cmd)
+WINUSERAPI BOOL WINAPI SystemParametersInfoW(UINT, UINT, PVOID, UINT);
+WINUSERAPI BOOL WINAPI SystemParametersInfoA(UINT, UINT, PVOID, UINT);
+WINUSERAPI HMENU WINAPI CreateMenu(void);
+WINUSERAPI HMENU WINAPI CreatePopupMenu(void);
+WINUSERAPI BOOL WINAPI DestroyMenu(HMENU);
+WINUSERAPI BOOL WINAPI AppendMenuW(HMENU, UINT, UINT_PTR, LPCWSTR);
+WINUSERAPI BOOL WINAPI AppendMenuA(HMENU, UINT, UINT_PTR, LPCSTR);
+WINUSERAPI BOOL WINAPI EnableMenuItem(HMENU, UINT, UINT);
+WINUSERAPI DWORD WINAPI CheckMenuItem(HMENU, UINT, UINT);
+WINUSERAPI int WINAPI GetMenuItemCount(HMENU);
+WINUSERAPI HMENU WINAPI GetSubMenu(HMENU, int);
+WINUSERAPI HMENU WINAPI GetMenu(HWND);
+WINUSERAPI BOOL WINAPI SetMenu(HWND, HMENU);
+WINUSERAPI BOOL WINAPI DrawMenuBar(HWND);
+WINUSERAPI BOOL WINAPI TrackPopupMenu(HMENU, UINT, int, int, int, HWND, const RECT *);
+WINUSERAPI LRESULT WINAPI DefDlgProcW(HWND, UINT, WPARAM, LPARAM);
+WINUSERAPI LRESULT WINAPI DefDlgProcA(HWND, UINT, WPARAM, LPARAM);
+WINUSERAPI HWND WINAPI GetNextDlgTabItem(HWND, HWND, BOOL);
+WINUSERAPI BOOL WINAPI IsDialogMessageW(HWND, LPMSG);
+WINUSERAPI BOOL WINAPI IsDialogMessageA(HWND, LPMSG);
+WINUSERAPI BOOL WINAPI MapDialogRect(HWND, LPRECT);
+WINUSERAPI HWND WINAPI CreateDialogIndirectParamW(HINSTANCE, LPCDLGTEMPLATEW, HWND, DLGPROC, LPARAM);
+WINUSERAPI HWND WINAPI CreateDialogIndirectParamA(HINSTANCE, LPCDLGTEMPLATEA, HWND, DLGPROC, LPARAM);
+WINUSERAPI INT_PTR WINAPI DialogBoxIndirectParamW(HINSTANCE, LPCDLGTEMPLATEW, HWND, DLGPROC, LPARAM);
+WINUSERAPI INT_PTR WINAPI DialogBoxIndirectParamA(HINSTANCE, LPCDLGTEMPLATEA, HWND, DLGPROC, LPARAM);
+#define CreateDialogIndirectW(i, t, o, p) CreateDialogIndirectParamW(i, t, o, p, 0)
+#define CreateDialogIndirectA(i, t, o, p) CreateDialogIndirectParamA(i, t, o, p, 0)
+#define DialogBoxIndirectW(i, t, o, p) DialogBoxIndirectParamW(i, t, o, p, 0)
+#define DialogBoxIndirectA(i, t, o, p) DialogBoxIndirectParamA(i, t, o, p, 0)
+WINUSERAPI BOOL WINAPI EndDialog(HWND, INT_PTR);
+WINUSERAPI LRESULT WINAPI SendDlgItemMessageW(HWND, int, UINT, WPARAM, LPARAM);
+WINUSERAPI LRESULT WINAPI SendDlgItemMessageA(HWND, int, UINT, WPARAM, LPARAM);
+WINUSERAPI BOOL WINAPI SetDlgItemTextW(HWND, int, LPCWSTR);
+WINUSERAPI BOOL WINAPI SetDlgItemTextA(HWND, int, LPCSTR);
+WINUSERAPI UINT WINAPI GetDlgItemTextW(HWND, int, LPWSTR, int);
+WINUSERAPI UINT WINAPI GetDlgItemTextA(HWND, int, LPSTR, int);
+WINUSERAPI UINT WINAPI GetDlgItemInt(HWND, int, BOOL *, BOOL);
+WINUSERAPI BOOL WINAPI SetDlgItemInt(HWND, int, UINT, BOOL);
+WINUSERAPI BOOL WINAPI CheckDlgButton(HWND, int, UINT);
+WINUSERAPI UINT WINAPI IsDlgButtonChecked(HWND, int);
+WINUSERAPI BOOL WINAPI CheckRadioButton(HWND, int, int, int);
+WINUSERAPI int WINAPI MessageBoxW(HWND, LPCWSTR, LPCWSTR, UINT);
+WINUSERAPI int WINAPI MessageBoxA(HWND, LPCSTR, LPCSTR, UINT);
+WINUSERAPI BOOL WINAPI OpenClipboard(HWND);
+WINUSERAPI BOOL WINAPI CloseClipboard(void);
+WINUSERAPI BOOL WINAPI EmptyClipboard(void);
+WINUSERAPI HANDLE WINAPI SetClipboardData(UINT, HANDLE);
+WINUSERAPI HANDLE WINAPI GetClipboardData(UINT);
+WINUSERAPI BOOL WINAPI IsClipboardFormatAvailable(UINT);
+/* kernel32's, in USER.ZDL here */
+WINUSERAPI int WINAPI SetScrollInfo(HWND, int, LPCSCROLLINFO, BOOL);
+WINUSERAPI BOOL WINAPI GetScrollInfo(HWND, int, LPSCROLLINFO);
+WINUSERAPI int WINAPI SetScrollPos(HWND, int, int, BOOL);
+WINUSERAPI int WINAPI GetScrollPos(HWND, int);
+WINUSERAPI BOOL WINAPI SetScrollRange(HWND, int, int, int, BOOL);
+WINUSERAPI BOOL WINAPI GetScrollRange(HWND, int, int *, int *);
+WINUSERAPI BOOL WINAPI ShowScrollBar(HWND, int, BOOL);
+WINUSERAPI BOOL WINAPI EnableScrollBar(HWND, UINT, UINT);
+WINUSERAPI BOOL WINAPI ScrollWindow(HWND, int, int, const RECT *, const RECT *);
+WINUSERAPI int WINAPI ScrollWindowEx(HWND, int, int, const RECT *, const RECT *, HANDLE, LPRECT, UINT);
+
+/* GDI.ZDL (FillRect, DrawText, the system colors: in USER.ZDL, as user32) */
+WINGDIAPI HGDIOBJ WINAPI GetStockObject(int);
+WINGDIAPI HBRUSH WINAPI CreateSolidBrush(COLORREF);
+WINGDIAPI HPEN WINAPI CreatePen(int, int, COLORREF);
+WINGDIAPI HFONT WINAPI CreateFontIndirectW(const LOGFONTW *);
+WINGDIAPI HFONT WINAPI CreateFontIndirectA(const LOGFONTA *);
+WINGDIAPI HFONT WINAPI CreateFontW(int, int, int, int, int, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, LPCWSTR);
+WINGDIAPI HFONT WINAPI CreateFontA(int, int, int, int, int, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, LPCSTR);
+WINGDIAPI BOOL WINAPI DeleteObject(HGDIOBJ);
+WINGDIAPI HGDIOBJ WINAPI SelectObject(HDC, HGDIOBJ);
+WINGDIAPI COLORREF WINAPI SetTextColor(HDC, COLORREF);
+WINGDIAPI COLORREF WINAPI GetTextColor(HDC);
+WINGDIAPI COLORREF WINAPI SetBkColor(HDC, COLORREF);
+WINGDIAPI COLORREF WINAPI GetBkColor(HDC);
+WINGDIAPI int WINAPI SetBkMode(HDC, int);
+WINGDIAPI int WINAPI GetBkMode(HDC);
+WINGDIAPI BOOL WINAPI TextOutW(HDC, int, int, LPCWSTR, int);
+WINGDIAPI BOOL WINAPI TextOutA(HDC, int, int, LPCSTR, int);
+WINUSERAPI int WINAPI DrawTextW(HDC, LPCWSTR, int, LPRECT, UINT);
+WINUSERAPI int WINAPI DrawTextA(HDC, LPCSTR, int, LPRECT, UINT);
+WINGDIAPI BOOL WINAPI GetTextExtentPoint32W(HDC, LPCWSTR, int, LPSIZE);
+WINGDIAPI BOOL WINAPI GetTextExtentPoint32A(HDC, LPCSTR, int, LPSIZE);
+WINGDIAPI BOOL WINAPI GetTextMetricsW(HDC, LPTEXTMETRICW);
+WINGDIAPI BOOL WINAPI GetTextMetricsA(HDC, LPTEXTMETRICA);
+WINUSERAPI int WINAPI FillRect(HDC, const RECT *, HBRUSH);
+WINUSERAPI int WINAPI FrameRect(HDC, const RECT *, HBRUSH);
+WINGDIAPI BOOL WINAPI Rectangle(HDC, int, int, int, int);
+WINGDIAPI BOOL WINAPI Ellipse(HDC, int, int, int, int);
+WINGDIAPI BOOL WINAPI RoundRect(HDC, int, int, int, int, int, int);
+WINGDIAPI BOOL WINAPI MoveToEx(HDC, int, int, LPPOINT);
+WINGDIAPI BOOL WINAPI LineTo(HDC, int, int);
+WINGDIAPI COLORREF WINAPI SetPixel(HDC, int, int, COLORREF);
+WINGDIAPI COLORREF WINAPI GetPixel(HDC, int, int);
+WINGDIAPI int WINAPI GetDeviceCaps(HDC, int);
+
+/* BITMAPS, MEMORY DCS, BLITS: 32 bpp inside; DIB sections of 32 bpp */
+typedef struct tagBITMAPINFOHEADER {
+    DWORD biSize;
+    LONG biWidth, biHeight;
+    WORD biPlanes, biBitCount;
+    DWORD biCompression, biSizeImage;
+    LONG biXPelsPerMeter, biYPelsPerMeter;
+    DWORD biClrUsed, biClrImportant;
+} BITMAPINFOHEADER, *LPBITMAPINFOHEADER, *PBITMAPINFOHEADER;
+typedef struct tagRGBQUAD { BYTE rgbBlue, rgbGreen, rgbRed, rgbReserved; } RGBQUAD, *LPRGBQUAD;
+typedef struct tagBITMAPINFO { BITMAPINFOHEADER bmiHeader; RGBQUAD bmiColors[1]; } BITMAPINFO, *LPBITMAPINFO, *PBITMAPINFO;
+#pragma pack(push, 2)
+typedef struct tagBITMAPFILEHEADER { WORD bfType; DWORD bfSize; WORD bfReserved1, bfReserved2; DWORD bfOffBits; } BITMAPFILEHEADER, *LPBITMAPFILEHEADER;
+#pragma pack(pop)
+typedef struct tagBITMAP { LONG bmType, bmWidth, bmHeight, bmWidthBytes; WORD bmPlanes, bmBitsPixel; LPVOID bmBits; } BITMAP, *PBITMAP, *LPBITMAP;
+typedef struct tagDIBSECTION { BITMAP dsBm; BITMAPINFOHEADER dsBmih; DWORD dsBitfields[3]; HANDLE dshSection; DWORD dsOffset; } DIBSECTION, *LPDIBSECTION;
+typedef struct tagLOGBRUSH { UINT lbStyle; COLORREF lbColor; ULONG_PTR lbHatch; } LOGBRUSH, *LPLOGBRUSH;
+#define BI_RGB 0L
+#define BI_RLE8 1L
+#define BI_RLE4 2L
+#define BI_BITFIELDS 3L
+#define DIB_RGB_COLORS 0
+#define DIB_PAL_COLORS 1
+#define CBM_INIT 0x04L
+#define SRCCOPY 0x00CC0020
+#define SRCPAINT 0x00EE0086
+#define SRCAND 0x008800C6
+#define SRCINVERT 0x00660046
+#define SRCERASE 0x00440328
+#define NOTSRCCOPY 0x00330008
+#define NOTSRCERASE 0x001100A6
+#define MERGECOPY 0x00C000CA
+#define MERGEPAINT 0x00BB0226
+#define PATCOPY 0x00F00021
+#define PATPAINT 0x00FB0A09
+#define PATINVERT 0x005A0049
+#define DSTINVERT 0x00550009
+#define BLACKNESS 0x00000042
+#define WHITENESS 0x00FF0062
+#define BLACKONWHITE 1
+#define WHITEONBLACK 2
+#define COLORONCOLOR 3
+#define HALFTONE 4
+#define STRETCH_DELETESCANS COLORONCOLOR
+#define OBJ_PEN 1
+#define OBJ_BRUSH 2
+#define OBJ_DC 3
+#define OBJ_FONT 6
+#define OBJ_BITMAP 7
+#define OBJ_MEMDC 10
+WINGDIAPI HDC WINAPI CreateCompatibleDC(HDC);
+WINGDIAPI BOOL WINAPI DeleteDC(HDC);
+WINGDIAPI HBITMAP WINAPI CreateCompatibleBitmap(HDC, int, int);
+WINGDIAPI HBITMAP WINAPI CreateBitmap(int, int, UINT, UINT, const void *);
+WINGDIAPI HBITMAP WINAPI CreateDIBitmap(HDC, const BITMAPINFOHEADER *, DWORD, const void *, const BITMAPINFO *, UINT);
+WINGDIAPI HBITMAP WINAPI CreateDIBSection(HDC, const BITMAPINFO *, UINT, void **, HANDLE, DWORD);
+WINGDIAPI int WINAPI StretchDIBits(HDC, int, int, int, int, int, int, int, int, const void *, const BITMAPINFO *, UINT, DWORD);
+WINGDIAPI int WINAPI SetDIBitsToDevice(HDC, int, int, DWORD, DWORD, int, int, UINT, UINT, const void *, const BITMAPINFO *, UINT);
+WINGDIAPI int WINAPI GetDIBits(HDC, HBITMAP, UINT, UINT, LPVOID, LPBITMAPINFO, UINT);
+WINGDIAPI BOOL WINAPI BitBlt(HDC, int, int, int, int, HDC, int, int, DWORD);
+WINGDIAPI BOOL WINAPI StretchBlt(HDC, int, int, int, int, HDC, int, int, int, int, DWORD);
+WINGDIAPI BOOL WINAPI PatBlt(HDC, int, int, int, int, DWORD);
+WINGDIAPI int WINAPI SetStretchBltMode(HDC, int);
+WINGDIAPI int WINAPI GetStretchBltMode(HDC);
+WINGDIAPI HGDIOBJ WINAPI GetCurrentObject(HDC, UINT);
+WINGDIAPI int WINAPI GetObjectW(HANDLE, int, LPVOID);
+WINGDIAPI int WINAPI GetObjectA(HANDLE, int, LPVOID);
+WINGDIAPI DWORD WINAPI GetObjectType(HGDIOBJ);
+#ifdef UNICODE
+#define GetObject GetObjectW
+#else
+#define GetObject GetObjectA
+#endif
+WINUSERAPI DWORD WINAPI GetSysColor(int);
+WINUSERAPI BOOL WINAPI SetSysColors(int, const INT *, const COLORREF *);
+WINUSERAPI HBRUSH WINAPI GetSysColorBrush(int);
+WINGDIAPI COLORREF WINAPI SetDCBrushColor(HDC, COLORREF);
+WINGDIAPI COLORREF WINAPI SetDCPenColor(HDC, COLORREF);
+
+/* A OR W */
+#ifdef UNICODE
+#define WNDCLASSEX WNDCLASSEXW
+#define WNDCLASS WNDCLASSW
+#define CREATESTRUCT CREATESTRUCTW
+#define TEXTMETRIC TEXTMETRICW
+#define LOGFONT LOGFONTW
+#define RegisterClassEx RegisterClassExW
+#define RegisterClass RegisterClassW
+#define UnregisterClass UnregisterClassW
+#define CreateWindowEx CreateWindowExW
+#define CreateWindow CreateWindowW
+#define DefWindowProc DefWindowProcW
+#define CallWindowProc CallWindowProcW
+#define GetMessage GetMessageW
+#define PeekMessage PeekMessageW
+#define DispatchMessage DispatchMessageW
+#define PostMessage PostMessageW
+#define SendMessage SendMessageW
+#define SetWindowText SetWindowTextW
+#define GetWindowText GetWindowTextW
+#define GetWindowTextLength GetWindowTextLengthW
+#define GetWindowLongPtr GetWindowLongPtrW
+#define SetWindowLongPtr SetWindowLongPtrW
+#define GetWindowLong GetWindowLongW
+#define SetWindowLong SetWindowLongW
+#define LoadCursor LoadCursorW
+#define LoadCursorFromFile LoadCursorFromFileW
+#define LoadIcon LoadIconW
+#define SystemParametersInfo SystemParametersInfoW
+#define AppendMenu AppendMenuW
+#define DefDlgProc DefDlgProcW
+#define IsDialogMessage IsDialogMessageW
+#define CreateDialogIndirectParam CreateDialogIndirectParamW
+#define CreateDialogIndirect CreateDialogIndirectW
+#define DialogBoxIndirectParam DialogBoxIndirectParamW
+#define DialogBoxIndirect DialogBoxIndirectW
+#define SendDlgItemMessage SendDlgItemMessageW
+#define SetDlgItemText SetDlgItemTextW
+#define GetDlgItemText GetDlgItemTextW
+#define MessageBox MessageBoxW
+#define MessageBoxIndirect MessageBoxIndirectW
+#define MSGBOXPARAMS MSGBOXPARAMSW
+#define GetUserObjectInformation GetUserObjectInformationW
+#define CreateFontIndirect CreateFontIndirectW
+#define CreateFont CreateFontW
+#define TextOut TextOutW
+#define DrawText DrawTextW
+#define GetTextExtentPoint32 GetTextExtentPoint32W
+#define GetTextMetrics GetTextMetricsW
+#define GetModuleHandle GetModuleHandleW
+#define LoadString LoadStringW
+#define MapVirtualKey MapVirtualKeyW
+#define GetMonitorInfo GetMonitorInfoW
+#define MONITORINFOEX MONITORINFOEXW
+#define GetClipboardFormatName GetClipboardFormatNameW
+#define GetClassInfo GetClassInfoW
+#define GetClassInfoEx GetClassInfoExW
+#define LoadBitmap LoadBitmapW
+#define LoadImage LoadImageW
+#define RegisterClipboardFormat RegisterClipboardFormatW
+#define LoadMenu LoadMenuW
+#define LoadMenuIndirect LoadMenuIndirectW
+#define DialogBoxParam DialogBoxParamW
+#define DialogBox(i, n, o, p) DialogBoxParamW((i), (n), (o), (p), 0)
+#define CreateDialogParam CreateDialogParamW
+#define CreateDialog(i, n, o, p) CreateDialogParamW((i), (n), (o), (p), 0)
+#define LoadAccelerators LoadAcceleratorsW
+#define CreateAcceleratorTable CreateAcceleratorTableW
+#define CopyAcceleratorTable CopyAcceleratorTableW
+#define TranslateAccelerator TranslateAcceleratorW
+#define InsertMenu InsertMenuW
+#define ModifyMenu ModifyMenuW
+#define GetMenuString GetMenuStringW
+#define GetMenuItemInfo GetMenuItemInfoW
+#define SetMenuItemInfo SetMenuItemInfoW
+#define InsertMenuItem InsertMenuItemW
+#define LPCREATESTRUCT LPCREATESTRUCTW
+#define CharUpper CharUpperW
+#define CharLower CharLowerW
+#define CharUpperBuff CharUpperBuffW
+#define CharLowerBuff CharLowerBuffW
+#define CharNext CharNextW
+#define CharPrev CharPrevW
+#define IsCharAlpha IsCharAlphaW
+#define IsCharAlphaNumeric IsCharAlphaNumericW
+#define IsCharUpper IsCharUpperW
+#define IsCharLower IsCharLowerW
+#define MAKEINTRESOURCE MAKEINTRESOURCEW
+#else
+#define WNDCLASSEX WNDCLASSEXA
+#define WNDCLASS WNDCLASSA
+#define CREATESTRUCT CREATESTRUCTA
+#define TEXTMETRIC TEXTMETRICA
+#define LOGFONT LOGFONTA
+#define RegisterClassEx RegisterClassExA
+#define RegisterClass RegisterClassA
+#define UnregisterClass UnregisterClassA
+#define CreateWindowEx CreateWindowExA
+#define CreateWindow CreateWindowA
+#define DefWindowProc DefWindowProcA
+#define CallWindowProc CallWindowProcA
+#define GetMessage GetMessageA
+#define PeekMessage PeekMessageA
+#define DispatchMessage DispatchMessageA
+#define PostMessage PostMessageA
+#define SendMessage SendMessageA
+#define SetWindowText SetWindowTextA
+#define GetWindowText GetWindowTextA
+#define GetWindowTextLength GetWindowTextLengthA
+#define GetWindowLongPtr GetWindowLongPtrA
+#define SetWindowLongPtr SetWindowLongPtrA
+#define GetWindowLong GetWindowLongA
+#define SetWindowLong SetWindowLongA
+#define LoadCursor LoadCursorA
+#define LoadCursorFromFile LoadCursorFromFileA
+#define LoadIcon LoadIconA
+#define SystemParametersInfo SystemParametersInfoA
+#define AppendMenu AppendMenuA
+#define DefDlgProc DefDlgProcA
+#define IsDialogMessage IsDialogMessageA
+#define CreateDialogIndirectParam CreateDialogIndirectParamA
+#define CreateDialogIndirect CreateDialogIndirectA
+#define DialogBoxIndirectParam DialogBoxIndirectParamA
+#define DialogBoxIndirect DialogBoxIndirectA
+#define SendDlgItemMessage SendDlgItemMessageA
+#define SetDlgItemText SetDlgItemTextA
+#define GetDlgItemText GetDlgItemTextA
+#define MessageBox MessageBoxA
+#define MessageBoxIndirect MessageBoxIndirectA
+#define MSGBOXPARAMS MSGBOXPARAMSA
+#define GetUserObjectInformation GetUserObjectInformationA
+#define CreateFontIndirect CreateFontIndirectA
+#define CreateFont CreateFontA
+#define TextOut TextOutA
+#define DrawText DrawTextA
+#define GetTextExtentPoint32 GetTextExtentPoint32A
+#define GetTextMetrics GetTextMetricsA
+#define GetModuleHandle GetModuleHandleA
+#define LoadString LoadStringA
+#define RegisterClipboardFormat RegisterClipboardFormatA
+#define MapVirtualKey MapVirtualKeyA
+#define GetMonitorInfo GetMonitorInfoA
+#define GetClassInfo GetClassInfoA
+#define LoadBitmap LoadBitmapA
+#define LoadImage LoadImageA
+#define LoadMenu LoadMenuA
+#define DialogBoxParam DialogBoxParamA
+#define DialogBox(i, n, o, p) DialogBoxParamA((i), (n), (o), (p), 0)
+#define CreateDialogParam CreateDialogParamA
+#define CreateDialog(i, n, o, p) CreateDialogParamA((i), (n), (o), (p), 0)
+#define LoadAccelerators LoadAcceleratorsA
+#define TranslateAccelerator TranslateAcceleratorA
+#define InsertMenu InsertMenuA
+#define LPCREATESTRUCT LPCREATESTRUCTA
+#define CharUpper CharUpperA
+#define CharLower CharLowerA
+#define MAKEINTRESOURCE MAKEINTRESOURCEA
+#endif
+
+
+/* USER32 AND GDI32: records and handles the functions below use */
+typedef int *LPINT, *PINT;
+typedef UINT *PUINT, *LPUINT;
+typedef struct _POINTL { LONG x, y; } POINTL, *PPOINTL;
+DECLARE_HANDLE(HHOOK);
+DECLARE_HANDLE(HKL);
+typedef BOOL(CALLBACK *WNDENUMPROC)(HWND, LPARAM);
+typedef LRESULT(CALLBACK *HOOKPROC)(int, WPARAM, LPARAM);
+typedef struct tagWINDOWINFO { DWORD cbSize; RECT rcWindow, rcClient; DWORD dwStyle, dwExStyle, dwWindowStatus; UINT cxWindowBorders, cyWindowBorders; ATOM atomWindowType; WORD wCreatorVersion; } WINDOWINFO, *PWINDOWINFO, *LPWINDOWINFO;
+typedef struct tagDRAWTEXTPARAMS { UINT cbSize; int iTabLength, iLeftMargin, iRightMargin; UINT uiLengthDrawn; } DRAWTEXTPARAMS, *LPDRAWTEXTPARAMS;
+typedef struct _ICONINFO { BOOL fIcon; DWORD xHotspot, yHotspot; HBITMAP hbmMask, hbmColor; } ICONINFO, *PICONINFO;
+typedef struct tagCURSORINFO { DWORD cbSize, flags; HCURSOR hCursor; POINT ptScreenPos; } CURSORINFO, *PCURSORINFO, *LPCURSORINFO;
+typedef struct tagLASTINPUTINFO { UINT cbSize; DWORD dwTime; } LASTINPUTINFO, *PLASTINPUTINFO;
+typedef struct _DISPLAY_DEVICEW { DWORD cb; WCHAR DeviceName[32], DeviceString[128]; DWORD StateFlags; WCHAR DeviceID[128], DeviceKey[128]; } DISPLAY_DEVICEW, *PDISPLAY_DEVICEW;
+typedef struct _devicemodeW {
+    WCHAR dmDeviceName[32];
+    WORD dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
+    DWORD dmFields;
+    union {
+        struct { short dmOrientation, dmPaperSize, dmPaperLength, dmPaperWidth, dmScale, dmCopies, dmDefaultSource, dmPrintQuality; };
+        struct { POINTL dmPosition; DWORD dmDisplayOrientation, dmDisplayFixedOutput; };
+    };
+    short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
+    WCHAR dmFormName[32];
+    WORD dmLogPixels;
+    DWORD dmBitsPerPel, dmPelsWidth, dmPelsHeight;
+    union { DWORD dmDisplayFlags; DWORD dmNup; };
+    DWORD dmDisplayFrequency, dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
+} DEVMODEW, *PDEVMODEW, *LPDEVMODEW;
+typedef struct _ABC { int abcA; UINT abcB; int abcC; } ABC, *LPABC;
+typedef struct tagLOGPEN { UINT lopnStyle; POINT lopnWidth; COLORREF lopnColor; } LOGPEN, *LPLOGPEN;
+typedef struct _BLENDFUNCTION { BYTE BlendOp, BlendFlags, SourceConstantAlpha, AlphaFormat; } BLENDFUNCTION, *PBLENDFUNCTION;
+typedef struct _TRIVERTEX { LONG x, y; USHORT Red, Green, Blue, Alpha; } TRIVERTEX, *PTRIVERTEX;
+typedef struct _GRADIENT_RECT { ULONG UpperLeft, LowerRight; } GRADIENT_RECT, *PGRADIENT_RECT;
+typedef struct _GRADIENT_TRIANGLE { ULONG Vertex1, Vertex2, Vertex3; } GRADIENT_TRIANGLE, *PGRADIENT_TRIANGLE;
+typedef struct _RGNDATAHEADER { DWORD dwSize, iType, nCount, nRgnSize; RECT rcBound; } RGNDATAHEADER;
+typedef struct _RGNDATA { RGNDATAHEADER rdh; char Buffer[1]; } RGNDATA, *LPRGNDATA;
+#define RDH_RECTANGLES 1
+typedef struct _FIXED { WORD fract; short value; } FIXED;
+typedef struct _MAT2 { FIXED eM11, eM12, eM21, eM22; } MAT2;
+typedef struct _GLYPHMETRICS { UINT gmBlackBoxX, gmBlackBoxY; POINT gmptGlyphOrigin; short gmCellIncX, gmCellIncY; } GLYPHMETRICS, *LPGLYPHMETRICS;
+typedef struct tagENUMLOGFONTEXW { LOGFONTW elfLogFont; WCHAR elfFullName[64], elfStyle[32], elfScript[32]; } ENUMLOGFONTEXW, *LPENUMLOGFONTEXW;
+typedef struct tagNEWTEXTMETRICW {
+    LONG tmHeight, tmAscent, tmDescent, tmInternalLeading, tmExternalLeading, tmAveCharWidth, tmMaxCharWidth, tmWeight, tmOverhang, tmDigitizedAspectX, tmDigitizedAspectY;
+    WCHAR tmFirstChar, tmLastChar, tmDefaultChar, tmBreakChar;
+    BYTE tmItalic, tmUnderlined, tmStruckOut, tmPitchAndFamily, tmCharSet;
+    DWORD ntmFlags;
+    UINT ntmSizeEM, ntmCellHeight, ntmAvgWidth;
+} NEWTEXTMETRICW;
+typedef struct tagFONTSIGNATURE { DWORD fsUsb[4], fsCsb[2]; } FONTSIGNATURE;
+typedef struct tagNEWTEXTMETRICEXW { NEWTEXTMETRICW ntmTm; FONTSIGNATURE ntmFontSig; } NEWTEXTMETRICEXW;
+typedef struct tagNEWTEXTMETRICA {
+    LONG tmHeight, tmAscent, tmDescent, tmInternalLeading, tmExternalLeading, tmAveCharWidth, tmMaxCharWidth, tmWeight, tmOverhang, tmDigitizedAspectX, tmDigitizedAspectY;
+    BYTE tmFirstChar, tmLastChar, tmDefaultChar, tmBreakChar;
+    BYTE tmItalic, tmUnderlined, tmStruckOut, tmPitchAndFamily, tmCharSet;
+    DWORD ntmFlags;
+    UINT ntmSizeEM, ntmCellHeight, ntmAvgWidth;
+} NEWTEXTMETRICA;
+typedef struct tagENUMLOGFONTW { LOGFONTW elfLogFont; WCHAR elfFullName[64], elfStyle[32]; } ENUMLOGFONTW, *LPENUMLOGFONTW;
+typedef struct tagENUMLOGFONTA { LOGFONTA elfLogFont; BYTE elfFullName[64], elfStyle[32]; } ENUMLOGFONTA, *LPENUMLOGFONTA;
+typedef int(CALLBACK *FONTENUMPROCW)(const LOGFONTW *, const TEXTMETRICW *, DWORD, LPARAM);
+
+/* USER32 AND GDI32: constants */
+#define GCL_MENUNAME (-8)
+#define GCL_HBRBACKGROUND (-10)
+#define GCL_HCURSOR (-12)
+#define GCL_HMODULE (-16)
+#define GCL_CBWNDEXTRA (-18)
+#define GCL_CBCLSEXTRA (-20)
+#define GCL_WNDPROC (-24)
+#define GCW_ATOM (-32)
+#define GCLP_MENUNAME (-8)
+#define GCLP_HMODULE (-16)
+#define GCLP_WNDPROC (-24)
+#define SMTO_NORMAL 0x0000
+#define SMTO_BLOCK 0x0001
+#define SMTO_ABORTIFHUNG 0x0002
+#define SMTO_NOTIMEOUTIFNOTHUNG 0x0008
+#define BDR_RAISEDOUTER 0x0001
+#define BDR_SUNKENOUTER 0x0002
+#define BDR_RAISEDINNER 0x0004
+#define BDR_SUNKENINNER 0x0008
+#define BDR_OUTER (BDR_RAISEDOUTER | BDR_SUNKENOUTER)
+#define BDR_INNER (BDR_RAISEDINNER | BDR_SUNKENINNER)
+#define BDR_RAISED (BDR_RAISEDOUTER | BDR_RAISEDINNER)
+#define BDR_SUNKEN (BDR_SUNKENOUTER | BDR_SUNKENINNER)
+#define EDGE_RAISED (BDR_RAISEDOUTER | BDR_RAISEDINNER)
+#define EDGE_SUNKEN (BDR_SUNKENOUTER | BDR_SUNKENINNER)
+#define EDGE_ETCHED (BDR_SUNKENOUTER | BDR_RAISEDINNER)
+#define EDGE_BUMP (BDR_RAISEDOUTER | BDR_SUNKENINNER)
+#define BF_LEFT 0x0001
+#define BF_TOP 0x0002
+#define BF_RIGHT 0x0004
+#define BF_BOTTOM 0x0008
+#define BF_TOPLEFT (BF_TOP | BF_LEFT)
+#define BF_TOPRIGHT (BF_TOP | BF_RIGHT)
+#define BF_BOTTOMLEFT (BF_BOTTOM | BF_LEFT)
+#define BF_BOTTOMRIGHT (BF_BOTTOM | BF_RIGHT)
+#define BF_RECT (BF_LEFT | BF_TOP | BF_RIGHT | BF_BOTTOM)
+#define BF_DIAGONAL 0x0010
+#define BF_MIDDLE 0x0800
+#define BF_SOFT 0x1000
+#define BF_ADJUST 0x2000
+#define BF_FLAT 0x4000
+#define BF_MONO 0x8000
+#define DFC_CAPTION 1
+#define DFC_MENU 2
+#define DFC_SCROLL 3
+#define DFC_BUTTON 4
+#define DFC_POPUPMENU 5
+#define DFCS_CAPTIONCLOSE 0x0000
+#define DFCS_CAPTIONMIN 0x0001
+#define DFCS_CAPTIONMAX 0x0002
+#define DFCS_CAPTIONRESTORE 0x0003
+#define DFCS_CAPTIONHELP 0x0004
+#define DFCS_MENUARROW 0x0000
+#define DFCS_MENUCHECK 0x0001
+#define DFCS_MENUBULLET 0x0002
+#define DFCS_SCROLLUP 0x0000
+#define DFCS_SCROLLDOWN 0x0001
+#define DFCS_SCROLLLEFT 0x0002
+#define DFCS_SCROLLRIGHT 0x0003
+#define DFCS_SCROLLCOMBOBOX 0x0005
+#define DFCS_SCROLLSIZEGRIP 0x0008
+#define DFCS_BUTTONCHECK 0x0000
+#define DFCS_BUTTONRADIOIMAGE 0x0001
+#define DFCS_BUTTONRADIOMASK 0x0002
+#define DFCS_BUTTONRADIO 0x0004
+#define DFCS_BUTTON3STATE 0x0008
+#define DFCS_BUTTONPUSH 0x0010
+#define DFCS_INACTIVE 0x0100
+#define DFCS_PUSHED 0x0200
+#define DFCS_CHECKED 0x0400
+#define DFCS_FLAT 0x4000
+#define DFCS_MONO 0x8000
+#define WH_KEYBOARD 2
+#define WH_GETMESSAGE 3
+#define WH_CALLWNDPROC 4
+#define WH_CBT 5
+#define HCBT_MOVESIZE 0
+#define HCBT_MINMAX 1
+#define HCBT_QS 2
+#define HCBT_CREATEWND 3
+#define HCBT_DESTROYWND 4
+#define HCBT_ACTIVATE 5
+#define HCBT_CLICKSKIPPED 6
+#define HCBT_KEYSKIPPED 7
+#define HCBT_SYSCOMMAND 8
+#define HCBT_SETFOCUS 9
+typedef struct tagCBT_CREATEWNDW {
+    struct tagCREATESTRUCTW *lpcs;
+    HWND hwndInsertAfter;
+} CBT_CREATEWNDW, *LPCBT_CREATEWNDW;
+typedef struct tagCBT_CREATEWNDA {
+    struct tagCREATESTRUCTA *lpcs;
+    HWND hwndInsertAfter;
+} CBT_CREATEWNDA, *LPCBT_CREATEWNDA;
+#ifdef UNICODE
+typedef CBT_CREATEWNDW CBT_CREATEWND;
+typedef LPCBT_CREATEWNDW LPCBT_CREATEWND;
+#else
+typedef CBT_CREATEWNDA CBT_CREATEWND;
+typedef LPCBT_CREATEWNDA LPCBT_CREATEWND;
+#endif
+#define WC_DIALOG (MAKEINTATOM(0x8002))
+#define WH_MOUSE 7
+#define WH_KEYBOARD_LL 13
+#define WH_MOUSE_LL 14
+#define HC_ACTION 0
+#define MOD_ALT 0x0001
+#define MOD_CONTROL 0x0002
+#define MOD_SHIFT 0x0004
+#define MOD_WIN 0x0008
+#define MOD_NOREPEAT 0x4000
+#define CURSOR_SHOWING 0x00000001
+#define ENUM_CURRENT_SETTINGS ((DWORD)-1)
+#define ENUM_REGISTRY_SETTINGS ((DWORD)-2)
+#define DM_BITSPERPEL 0x00040000L
+#define DM_PELSWIDTH 0x00080000L
+#define DM_PELSHEIGHT 0x00100000L
+#define DM_DISPLAYFLAGS 0x00200000L
+#define DM_DISPLAYFREQUENCY 0x00400000L
+#define CDS_UPDATEREGISTRY 0x00000001
+#define CDS_TEST 0x00000002
+#define CDS_FULLSCREEN 0x00000004
+#define DISP_CHANGE_SUCCESSFUL 0
+#define DISP_CHANGE_RESTART 1
+#define DISP_CHANGE_FAILED (-1)
+#define DISP_CHANGE_BADMODE (-2)
+#define DISPLAY_DEVICE_ATTACHED_TO_DESKTOP 0x00000001
+#define DISPLAY_DEVICE_PRIMARY_DEVICE 0x00000004
+#define INPUT_MOUSE 0
+#define INPUT_KEYBOARD 1
+#define INPUT_HARDWARE 2
+#define KEYEVENTF_EXTENDEDKEY 0x0001
+#define KEYEVENTF_KEYUP 0x0002
+#define KEYEVENTF_UNICODE 0x0004
+typedef struct tagMOUSEINPUT {
+    LONG dx, dy;
+    DWORD mouseData, dwFlags, time;
+    ULONG_PTR dwExtraInfo;
+} MOUSEINPUT, *PMOUSEINPUT, *LPMOUSEINPUT;
+typedef struct tagKEYBDINPUT {
+    WORD wVk, wScan;
+    DWORD dwFlags, time;
+    ULONG_PTR dwExtraInfo;
+} KEYBDINPUT, *PKEYBDINPUT, *LPKEYBDINPUT;
+typedef struct tagHARDWAREINPUT {
+    DWORD uMsg;
+    WORD wParamL, wParamH;
+} HARDWAREINPUT, *PHARDWAREINPUT, *LPHARDWAREINPUT;
+typedef struct tagINPUT {
+    DWORD type;
+    union {
+        MOUSEINPUT mi;
+        KEYBDINPUT ki;
+        HARDWAREINPUT hi;
+    };
+} INPUT, *PINPUT, *LPINPUT;
+#define ERROR 0
+#define NULLREGION 1
+#define SIMPLEREGION 2
+#define COMPLEXREGION 3
+#define RGN_AND 1
+#define RGN_OR 2
+#define RGN_XOR 3
+#define RGN_DIFF 4
+#define RGN_COPY 5
+#define ALTERNATE 1
+#define WINDING 2
+#define R2_BLACK 1
+#define R2_NOTMERGEPEN 2
+#define R2_MASKNOTPEN 3
+#define R2_NOTCOPYPEN 4
+#define R2_MASKPENNOT 5
+#define R2_NOT 6
+#define R2_XORPEN 7
+#define R2_NOTMASKPEN 8
+#define R2_MASKPEN 9
+#define R2_NOTXORPEN 10
+#define R2_NOP 11
+#define R2_MERGENOTPEN 12
+#define R2_COPYPEN 13
+#define R2_MERGEPENNOT 14
+#define R2_MERGEPEN 15
+#define R2_WHITE 16
+#define MM_TEXT 1
+#define MM_LOMETRIC 2
+#define MM_HIMETRIC 3
+#define MM_LOENGLISH 4
+#define MM_HIENGLISH 5
+#define MM_TWIPS 6
+#define MM_ISOTROPIC 7
+#define MM_ANISOTROPIC 8
+#define GM_COMPATIBLE 1
+#define GM_ADVANCED 2
+#define AD_COUNTERCLOCKWISE 1
+#define AD_CLOCKWISE 2
+#define TA_NOUPDATECP 0
+#define TA_UPDATECP 1
+#define TA_LEFT 0
+#define TA_RIGHT 2
+#define TA_CENTER 6
+#define TA_TOP 0
+#define TA_BOTTOM 8
+#define TA_BASELINE 24
+#define TA_RTLREADING 256
+#define ETO_OPAQUE 0x0002
+#define ETO_CLIPPED 0x0004
+#define ETO_GLYPH_INDEX 0x0010
+#define ETO_RTLREADING 0x0080
+#define ETO_IGNORELANGUAGE 0x1000
+#define GDI_ERROR (0xFFFFFFFFL)
+#define HGDI_ERROR ((HANDLE)-1)
+#define HS_HORIZONTAL 0
+#define HS_VERTICAL 1
+#define HS_FDIAGONAL 2
+#define HS_BDIAGONAL 3
+#define HS_CROSS 4
+#define HS_DIAGCROSS 5
+#define BS_SOLID 0
+#define BS_NULL 1
+#define BS_HOLLOW BS_NULL
+#define BS_HATCHED 2
+#define BS_PATTERN 3
+#define BS_DIBPATTERNPT 6
+#define PS_DASH 1
+#define PS_DOT 2
+#define PS_DASHDOT 3
+#define PS_DASHDOTDOT 4
+#define PS_INSIDEFRAME 6
+#define PS_USERSTYLE 7
+#define PS_ALTERNATE 8
+#define PS_COSMETIC 0x00000000
+#define PS_GEOMETRIC 0x00010000
+#define PS_ENDCAP_ROUND 0x00000000
+#define PS_ENDCAP_SQUARE 0x00000100
+#define PS_ENDCAP_FLAT 0x00000200
+#define PS_JOIN_ROUND 0x00000000
+#define PS_JOIN_BEVEL 0x00001000
+#define PS_JOIN_MITER 0x00002000
+#define OBJ_REGION 8
+#define AC_SRC_OVER 0x00
+#define AC_SRC_ALPHA 0x01
+#define GRADIENT_FILL_RECT_H 0x00000000
+#define GRADIENT_FILL_RECT_V 0x00000001
+#define GRADIENT_FILL_TRIANGLE 0x00000002
+#define FR_PRIVATE 0x10
+#define FR_NOT_ENUM 0x20
+#define TRUETYPE_FONTTYPE 0x004
+#define DEVICE_FONTTYPE 0x002
+#define RASTER_FONTTYPE 0x0001
+#define GGO_METRICS 0
+#define GGO_BITMAP 1
+#define GGO_NATIVE 2
+#define GGO_GRAY8_BITMAP 6
+#define GGO_GLYPH_INDEX 0x0080
+#define FW_HEAVY 900
+
+/* USER32 AND GDI32: A/W names (W's without an A here: W either way) */
+#ifdef UNICODE
+#define NEWTEXTMETRIC NEWTEXTMETRICW
+#define ENUMLOGFONT ENUMLOGFONTW
+#define ICONMETRICS ICONMETRICSW
+#define SetProp SetPropW
+#define GetProp GetPropW
+#define RemoveProp RemovePropW
+#define FindWindow FindWindowW
+#define FindWindowEx FindWindowExW
+#define GetClassName GetClassNameW
+#define GetClassLong GetClassLongW
+#define GetClassLongPtr GetClassLongPtrW
+#define SetClassLong SetClassLongW
+#define SetClassLongPtr SetClassLongPtrW
+#define SendMessageTimeout SendMessageTimeoutW
+#define SendNotifyMessage SendNotifyMessageW
+#define PostThreadMessage PostThreadMessageW
+#define RegisterWindowMessage RegisterWindowMessageW
+#define VkKeyScan VkKeyScanW
+#define GetKeyNameText GetKeyNameTextW
+#define GetKeyboardLayoutName GetKeyboardLayoutNameW
+#define SetWindowsHookEx SetWindowsHookExW
+#define EnumDisplaySettings EnumDisplaySettingsW
+#define EnumDisplaySettingsEx EnumDisplaySettingsExW
+#define ChangeDisplaySettings ChangeDisplaySettingsW
+#define ChangeDisplaySettingsEx ChangeDisplaySettingsExW
+#define EnumDisplayDevices EnumDisplayDevicesW
+#define DrawTextEx DrawTextExW
+#define TabbedTextOut TabbedTextOutW
+#define GetTabbedTextExtent GetTabbedTextExtentW
+#define GrayString GrayStringW
+#define ExtTextOut ExtTextOutW
+#define GetTextExtentExPoint GetTextExtentExPointW
+#define GetTextExtentPoint GetTextExtentPointW
+#define GetCharWidth32 GetCharWidth32W
+#define GetCharWidth GetCharWidthW
+#define GetCharABCWidths GetCharABCWidthsW
+#define GetTextFace GetTextFaceW
+#define EnumFontFamiliesEx EnumFontFamiliesExW
+#define EnumFontFamilies EnumFontFamiliesW
+#define EnumFonts EnumFontsW
+#define AddFontResourceEx AddFontResourceExW
+#define RemoveFontResourceEx RemoveFontResourceExW
+#define GetGlyphOutline GetGlyphOutlineW
+#define GetOutlineTextMetrics GetOutlineTextMetricsW
+#define CreateIC CreateICW
+#define CreateDC CreateDCW
+#define AddFontResource AddFontResourceW
+#define RemoveFontResource RemoveFontResourceW
+#define CreateEnhMetaFile CreateEnhMetaFileW
+#define CopyEnhMetaFile CopyEnhMetaFileW
+#define WinHelp WinHelpW
+#define GetKerningPairs GetKerningPairsW
+#define DEVMODE DEVMODEW
+#define DISPLAY_DEVICE DISPLAY_DEVICEW
+#define ENUMLOGFONTEX ENUMLOGFONTEXW
+#define NEWTEXTMETRICEX NEWTEXTMETRICEXW
+#define FONTENUMPROC FONTENUMPROCW
+#define wsprintf wsprintfW
+#define wvsprintf wvsprintfW
+#else
+#define NEWTEXTMETRIC NEWTEXTMETRICA
+#define ENUMLOGFONT ENUMLOGFONTA
+#define ICONMETRICS ICONMETRICSA
+#define SetProp SetPropA
+#define GetProp GetPropA
+#define RemoveProp RemovePropA
+#define FindWindow FindWindowA
+#define FindWindowEx FindWindowExA
+#define GetClassName GetClassNameA
+#define GetClassLong GetClassLongA
+#define GetClassLongPtr GetClassLongPtrA
+#define SetClassLong SetClassLongA
+#define SetClassLongPtr SetClassLongPtrA
+#define SendMessageTimeout SendMessageTimeoutA
+#define PostThreadMessage PostThreadMessageA
+#define RegisterWindowMessage RegisterWindowMessageA
+#define VkKeyScan VkKeyScanA
+#define SetWindowsHookEx SetWindowsHookExA
+#define DrawTextEx DrawTextExA
+#define ExtTextOut ExtTextOutA
+#define GetTextExtentExPoint GetTextExtentExPointA
+#define GetTextFace GetTextFaceA
+#define GetTextExtentPoint GetTextExtentPointA
+#define GetCharWidth32 GetCharWidth32A
+#define GetCharWidth GetCharWidthA
+#define EnumFontFamilies EnumFontFamiliesA
+#define GetGlyphOutline GetGlyphOutlineA
+#define GetOutlineTextMetrics GetOutlineTextMetricsA
+#define CreateIC CreateICA
+#define CreateDC CreateDCA
+#define CreateMetaFile CreateMetaFileA
+#define wsprintf wsprintfA
+#define wvsprintf wvsprintfA
+#define ModifyMenu ModifyMenuA
+#define GetMenuString GetMenuStringA
+#define GetMenuItemInfo GetMenuItemInfoA
+#define SetMenuItemInfo SetMenuItemInfoA
+#define GetClassInfoEx GetClassInfoExA
+#define CharNext CharNextA
+#define TabbedTextOut TabbedTextOutA
+#define GrayString GrayStringA
+#define EnumDisplayDevices EnumDisplayDevicesA
+#define DISPLAY_DEVICE DISPLAY_DEVICEA
+#define WinHelp WinHelpA
+#define EnumFontFamiliesEx EnumFontFamiliesExA
+#define EnumFonts EnumFontsA
+#define GetKerningPairs GetKerningPairsA
+#define AddFontResource AddFontResourceA
+#define RemoveFontResource RemoveFontResourceA
+#define CreateEnhMetaFile CreateEnhMetaFileA
+#define CopyEnhMetaFile CopyEnhMetaFileA
+#define GetTabbedTextExtent GetTabbedTextExtentA
+#define EnumDisplaySettings EnumDisplaySettingsA
+#define ChangeDisplaySettings ChangeDisplaySettingsA
+#define ChangeDisplaySettingsEx ChangeDisplaySettingsExA
+#define DEVMODE DEVMODEA
+#define CharPrev CharPrevA
+#endif
+
+/* DEVMODE: the fields set (DM_*), modes of DocumentProperties, the
+   values of paper, bins, orientation, duplex, colour, quality */
+#define DM_UPDATE 1
+#define DM_COPY 2
+#define DM_PROMPT 4
+#define DM_MODIFY 8
+#define DM_IN_PROMPT DM_PROMPT
+#define DM_OUT_DEFAULT DM_UPDATE
+#define DM_COLLATE 0x00008000L
+#define DM_COLOR 0x00000800L
+#define DM_COPIES 0x00000100L
+#define DM_DEFAULTSOURCE 0x00000200L
+#define DM_DISPLAYFIXEDOUTPUT 0x20000000L
+#define DM_DUPLEX 0x00001000L
+#define DM_IN_BUFFER DM_MODIFY
+#define DM_MEDIATYPE 0x02000000L
+#define DM_ORIENTATION 0x00000001L
+#define DM_OUT_BUFFER DM_COPY
+#define DM_PAPERLENGTH 0x00000004L
+#define DM_PAPERSIZE 0x00000002L
+#define DM_PAPERWIDTH 0x00000008L
+#define DM_PRINTQUALITY 0x00000400L
+#define DM_YRESOLUTION 0x00002000L
+#define DMBIN_AUTO 7
+#define DMBIN_CASSETTE 14
+#define DMBIN_ENVELOPE 5
+#define DMBIN_ENVMANUAL 6
+#define DMBIN_FORMSOURCE 15
+#define DMBIN_LARGECAPACITY 11
+#define DMBIN_LARGEFMT 10
+#define DMBIN_LOWER 2
+#define DMBIN_MANUAL 4
+#define DMBIN_MIDDLE 3
+#define DMBIN_ONLYONE 1
+#define DMBIN_SMALLFMT 9
+#define DMBIN_TRACTOR 8
+#define DMBIN_USER 256
+#define DMCOLLATE_FALSE 0
+#define DMCOLLATE_TRUE 1
+#define DMCOLOR_COLOR 2
+#define DMCOLOR_MONOCHROME 1
+#define DMDUP_HORIZONTAL 3
+#define DMDUP_SIMPLEX 1
+#define DMDUP_VERTICAL 2
+#define DMPAPER_10X11 45
+#define DMPAPER_10X14 16
+#define DMPAPER_11X17 17
+#define DMPAPER_15X11 46
+#define DMPAPER_9X11 44
+#define DMPAPER_A2 66
+#define DMPAPER_A3 8
+#define DMPAPER_A3_EXTRA 63
+#define DMPAPER_A3_EXTRA_TRANSVERSE 68
+#define DMPAPER_A3_TRANSVERSE 67
+#define DMPAPER_A4 9
+#define DMPAPER_A4SMALL 10
+#define DMPAPER_A4_EXTRA 53
+#define DMPAPER_A4_PLUS 60
+#define DMPAPER_A4_TRANSVERSE 55
+#define DMPAPER_A5 11
+#define DMPAPER_A5_EXTRA 64
+#define DMPAPER_A5_TRANSVERSE 61
+#define DMPAPER_A_PLUS 57
+#define DMPAPER_B4 12
+#define DMPAPER_B5 13
+#define DMPAPER_B5_EXTRA 65
+#define DMPAPER_B5_TRANSVERSE 62
+#define DMPAPER_B_PLUS 58
+#define DMPAPER_CSHEET 24
+#define DMPAPER_DSHEET 25
+#define DMPAPER_ENV_10 20
+#define DMPAPER_ENV_11 21
+#define DMPAPER_ENV_12 22
+#define DMPAPER_ENV_14 23
+#define DMPAPER_ENV_9 19
+#define DMPAPER_ENV_B4 33
+#define DMPAPER_ENV_B5 34
+#define DMPAPER_ENV_B6 35
+#define DMPAPER_ENV_C3 29
+#define DMPAPER_ENV_C4 30
+#define DMPAPER_ENV_C5 28
+#define DMPAPER_ENV_C6 31
+#define DMPAPER_ENV_C65 32
+#define DMPAPER_ENV_DL 27
+#define DMPAPER_ENV_INVITE 47
+#define DMPAPER_ENV_ITALY 36
+#define DMPAPER_ENV_MONARCH 37
+#define DMPAPER_ENV_PERSONAL 38
+#define DMPAPER_ESHEET 26
+#define DMPAPER_EXECUTIVE 7
+#define DMPAPER_FANFOLD_LGL_GERMAN 41
+#define DMPAPER_FANFOLD_STD_GERMAN 40
+#define DMPAPER_FANFOLD_US 39
+#define DMPAPER_FOLIO 14
+#define DMPAPER_ISO_B4 42
+#define DMPAPER_JAPANESE_POSTCARD 43
+#define DMPAPER_LEDGER 4
+#define DMPAPER_LEGAL 5
+#define DMPAPER_LEGAL_EXTRA 51
+#define DMPAPER_LETTER 1
+#define DMPAPER_LETTERSMALL 2
+#define DMPAPER_LETTER_EXTRA 50
+#define DMPAPER_LETTER_EXTRA_TRANSVERSE 56
+#define DMPAPER_LETTER_PLUS 59
+#define DMPAPER_LETTER_TRANSVERSE 54
+#define DMPAPER_NOTE 18
+#define DMPAPER_QUARTO 15
+#define DMPAPER_STATEMENT 6
+#define DMPAPER_TABLOID 3
+#define DMPAPER_TABLOID_EXTRA 52
+#define DMPAPER_USER 256
+#define DMRES_DRAFT (-1)
+#define DMRES_HIGH (-4)
+#define DMRES_LOW (-2)
+#define DMRES_MEDIUM (-3)
+
+/* OWNER-DRAWN ITEMS, ACTIVATION, TRACKING SIZES, MESSAGE BOX MASKS */
+#define ARRAYSIZE(a) _countof(a)
+#define VK_CLEAR 0x0C
+#define WM_MOUSEACTIVATE 0x0021
+#define MA_ACTIVATE 1
+#define MA_ACTIVATEANDEAT 2
+#define MA_NOACTIVATE 3
+#define MA_NOACTIVATEANDEAT 4
+#define SM_CXMINTRACK 34
+#define SM_CYMINTRACK 35
+#define SM_CXMAXTRACK 59
+#define SM_CYMAXTRACK 60
+#define MB_TYPEMASK 0x0000000FL
+#define MB_ICONMASK 0x000000F0L
+#define MB_DEFMASK 0x00000F00L
+#define MB_MODEMASK 0x00003000L
+#define MB_MISCMASK 0x0000C000L
+#define ODT_MENU 1
+#define ODT_LISTBOX 2
+#define ODT_COMBOBOX 3
+#define ODT_BUTTON 4
+#define ODT_STATIC 5
+#define ODA_DRAWENTIRE 0x0001
+#define ODA_SELECT 0x0002
+#define ODA_FOCUS 0x0004
+#define ODS_SELECTED 0x0001
+#define ODS_GRAYED 0x0002
+#define ODS_DISABLED 0x0004
+#define ODS_CHECKED 0x0008
+#define ODS_FOCUS 0x0010
+#define ODS_DEFAULT 0x0020
+#define ODS_COMBOBOXEDIT 0x1000
+#define ODS_HOTLIGHT 0x0040
+#define ODS_INACTIVE 0x0080
+#define ODS_NOACCEL 0x0100
+#define ODS_NOFOCUSRECT 0x0200
+#define LBS_NODATA 0x2000L
+typedef struct tagDRAWITEMSTRUCT { UINT CtlType, CtlID, itemID, itemAction, itemState; HWND hwndItem; HDC hDC; RECT rcItem; ULONG_PTR itemData; } DRAWITEMSTRUCT, *PDRAWITEMSTRUCT, *LPDRAWITEMSTRUCT;
+typedef struct tagMEASUREITEMSTRUCT { UINT CtlType, CtlID, itemID, itemWidth, itemHeight; ULONG_PTR itemData; } MEASUREITEMSTRUCT, *PMEASUREITEMSTRUCT, *LPMEASUREITEMSTRUCT;
+typedef struct tagMINMAXINFO { POINT ptReserved, ptMaxSize, ptMaxPosition, ptMinTrackSize, ptMaxTrackSize; } MINMAXINFO, *PMINMAXINFO, *LPMINMAXINFO;
+DECLARE_HANDLE(HDWP);
+WINUSERAPI HDWP WINAPI BeginDeferWindowPos(int);
+WINUSERAPI HDWP WINAPI DeferWindowPos(HDWP, HWND, HWND, int, int, int, int, UINT);
+WINUSERAPI BOOL WINAPI EndDeferWindowPos(HDWP);
+/* DPI awareness by context (Windows 10's): a program's is its file's
+   (ZDOS's program flags), fixed */
+DECLARE_HANDLE(DPI_AWARENESS_CONTEXT);
+#define DPI_AWARENESS_CONTEXT_UNAWARE ((DPI_AWARENESS_CONTEXT)-1)
+#define DPI_AWARENESS_CONTEXT_SYSTEM_AWARE ((DPI_AWARENESS_CONTEXT)-2)
+#define DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE ((DPI_AWARENESS_CONTEXT)-3)
+#define DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 ((DPI_AWARENESS_CONTEXT)-4)
+#define DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED ((DPI_AWARENESS_CONTEXT)-5)
+typedef enum DPI_AWARENESS { DPI_AWARENESS_INVALID = -1, DPI_AWARENESS_UNAWARE = 0, DPI_AWARENESS_SYSTEM_AWARE = 1, DPI_AWARENESS_PER_MONITOR_AWARE = 2 } DPI_AWARENESS;
+WINUSERAPI DPI_AWARENESS_CONTEXT WINAPI GetThreadDpiAwarenessContext(void);
+WINUSERAPI DPI_AWARENESS_CONTEXT WINAPI SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT);
+WINUSERAPI DPI_AWARENESS_CONTEXT WINAPI GetWindowDpiAwarenessContext(HWND);
+WINUSERAPI DPI_AWARENESS WINAPI GetAwarenessFromDpiAwarenessContext(DPI_AWARENESS_CONTEXT);
+WINUSERAPI BOOL WINAPI AreDpiAwarenessContextsEqual(DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT);
+WINUSERAPI BOOL WINAPI IsValidDpiAwarenessContext(DPI_AWARENESS_CONTEXT);
+WINUSERAPI DPI_AWARENESS_CONTEXT WINAPI GetDpiAwarenessContextForProcess(HANDLE);
+WINUSERAPI BOOL WINAPI SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT);
+WINUSERAPI BOOL WINAPI IsCharAlphaNumericA(CHAR);
+WINUSERAPI BOOL WINAPI IsCharAlphaA(CHAR);
+/* GDI's: font quality, device kinds, the V5 bitmap header */
+#define NONANTIALIASED_QUALITY 3
+#define ANTIALIASED_QUALITY 4
+#define CLEARTYPE_QUALITY 5
+#define CLEARTYPE_NATURAL_QUALITY 6
+#define TECHNOLOGY 2
+#define DT_PLOTTER 0
+#define DT_RASDISPLAY 1
+#define DT_RASPRINTER 2
+#define DT_RASCAMERA 3
+#define DT_CHARSTREAM 4
+#define DT_METAFILE 5
+#define DT_DISPFILE 6
+typedef LONG FXPT2DOT30;
+typedef struct tagCIEXYZ { FXPT2DOT30 ciexyzX, ciexyzY, ciexyzZ; } CIEXYZ;
+typedef struct tagCIEXYZTRIPLE { CIEXYZ ciexyzRed, ciexyzGreen, ciexyzBlue; } CIEXYZTRIPLE;
+typedef struct {
+    DWORD bV4Size; LONG bV4Width, bV4Height; WORD bV4Planes, bV4BitCount;
+    DWORD bV4V4Compression, bV4SizeImage; LONG bV4XPelsPerMeter, bV4YPelsPerMeter;
+    DWORD bV4ClrUsed, bV4ClrImportant, bV4RedMask, bV4GreenMask, bV4BlueMask, bV4AlphaMask, bV4CSType;
+    CIEXYZTRIPLE bV4Endpoints; DWORD bV4GammaRed, bV4GammaGreen, bV4GammaBlue;
+} BITMAPV4HEADER, *PBITMAPV4HEADER, *LPBITMAPV4HEADER;
+typedef struct {
+    DWORD bV5Size; LONG bV5Width, bV5Height; WORD bV5Planes, bV5BitCount;
+    DWORD bV5Compression, bV5SizeImage; LONG bV5XPelsPerMeter, bV5YPelsPerMeter;
+    DWORD bV5ClrUsed, bV5ClrImportant, bV5RedMask, bV5GreenMask, bV5BlueMask, bV5AlphaMask, bV5CSType;
+    CIEXYZTRIPLE bV5Endpoints; DWORD bV5GammaRed, bV5GammaGreen, bV5GammaBlue;
+    DWORD bV5Intent, bV5ProfileData, bV5ProfileSize, bV5Reserved;
+} BITMAPV5HEADER, *PBITMAPV5HEADER, *LPBITMAPV5HEADER;
+#define LCS_sRGB 0x73524742
+#define LCS_WINDOWS_COLOR_SPACE 0x57696E20
+#define LCS_GM_IMAGES 4
+
+/* QUEUE STATUS, IME MESSAGES, KEYS, FONT WEIGHTS, LOCALES */
+#define USER_TIMER_MINIMUM 0x0000000A
+#define USER_TIMER_MAXIMUM 0x7FFFFFFF
+#define WM_IME_REQUEST 0x0288
+#define WM_IME_KEYDOWN 0x0290
+#define WM_IME_KEYUP 0x0291
+#define WM_IME_CONTROL 0x0283
+#define WM_IME_COMPOSITIONFULL 0x0284
+#define WM_IME_SELECT 0x0285
+#define WM_DPICHANGED_BEFOREPARENT 0x02E2
+#define WM_DPICHANGED_AFTERPARENT 0x02E3
+#define WM_GETDPISCALEDSIZE 0x02E4
+#define WHEEL_PAGESCROLL 0xFFFFFFFF
+#define VK_KANA 0x15
+#define VK_HANGUL 0x15
+#define VK_JUNJA 0x17
+#define VK_FINAL 0x18
+#define VK_HANJA 0x19
+#define VK_KANJI 0x19
+#define VK_CONVERT 0x1C
+#define VK_NONCONVERT 0x1D
+#define VK_PROCESSKEY 0xE5
+#define UNICODE_NOCHAR 0xFFFF
+#define SM_CXDRAG 68
+#define SM_CYDRAG 69
+#define QS_KEY 0x0001
+#define QS_MOUSEMOVE 0x0002
+#define QS_MOUSEBUTTON 0x0004
+#define QS_POSTMESSAGE 0x0008
+#define QS_TIMER 0x0010
+#define QS_PAINT 0x0020
+#define QS_SENDMESSAGE 0x0040
+#define QS_HOTKEY 0x0080
+#define QS_ALLPOSTMESSAGE 0x0100
+#define QS_RAWINPUT 0x0400
+#define QS_MOUSE (QS_MOUSEMOVE | QS_MOUSEBUTTON)
+#define QS_INPUT (QS_MOUSE | QS_KEY | QS_RAWINPUT)
+#define QS_ALLEVENTS (QS_INPUT | QS_POSTMESSAGE | QS_TIMER | QS_PAINT | QS_HOTKEY)
+#define QS_ALLINPUT (QS_INPUT | QS_POSTMESSAGE | QS_TIMER | QS_PAINT | QS_HOTKEY | QS_SENDMESSAGE)
+#define CS_GLOBALCLASS 0x4000
+#define CS_BYTEALIGNCLIENT 0x1000
+#define CS_BYTEALIGNWINDOW 0x2000
+#define CS_IME 0x00010000
+#define CS_DROPSHADOW 0x00020000
+#define COLOR_3DHIGHLIGHT 20
+#define COLOR_3DHILIGHT 20
+#define COLOR_BTNHILIGHT 20
+#define EM_LINESCROLL 0x00B6
+#define MAKELRESULT(l, h) ((LRESULT)(DWORD)MAKELONG(l, h))
+#define FW_ULTRALIGHT 200
+#define FW_EXTRALIGHT 200
+#define FW_REGULAR 400
+#define FW_DEMIBOLD 600
+#define FW_EXTRABOLD 800
+#define FW_ULTRABOLD 800
+#define ANSI_CHARSET 0
+#define SYMBOL_CHARSET 2
+#define SHIFTJIS_CHARSET 128
+#define HANGEUL_CHARSET 129
+#define HANGUL_CHARSET 129
+#define GB2312_CHARSET 134
+#define CHINESEBIG5_CHARSET 136
+#define OEM_CHARSET 255
+#define JOHAB_CHARSET 130
+#define HEBREW_CHARSET 177
+#define ARABIC_CHARSET 178
+#define GREEK_CHARSET 161
+#define TURKISH_CHARSET 162
+#define VIETNAMESE_CHARSET 163
+#define THAI_CHARSET 222
+#define EASTEUROPE_CHARSET 238
+#define RUSSIAN_CHARSET 204
+#define MAC_CHARSET 77
+#define BALTIC_CHARSET 186
+#define LOCALE_NAME_MAX_LENGTH 85
+#define LOCALE_NAME_USER_DEFAULT NULL
+#define LOCALE_NAME_INVARIANT L""
+#define LOCALE_NAME_SYSTEM_DEFAULT L"!x-sys-default-locale"
+#define IS_TEXT_UNICODE_ASCII16 0x0001
+#define IS_TEXT_UNICODE_REVERSE_ASCII16 0x0010
+#define IS_TEXT_UNICODE_STATISTICS 0x0002
+#define IS_TEXT_UNICODE_REVERSE_STATISTICS 0x0020
+#define IS_TEXT_UNICODE_CONTROLS 0x0004
+#define IS_TEXT_UNICODE_REVERSE_CONTROLS 0x0040
+#define IS_TEXT_UNICODE_SIGNATURE 0x0008
+#define IS_TEXT_UNICODE_REVERSE_SIGNATURE 0x0080
+#define IS_TEXT_UNICODE_ILLEGAL_CHARS 0x0100
+#define IS_TEXT_UNICODE_ODD_LENGTH 0x0200
+#define IS_TEXT_UNICODE_DBCS_LEADBYTE 0x0400
+#define IS_TEXT_UNICODE_NULL_BYTES 0x1000
+#define IS_TEXT_UNICODE_UNICODE_MASK 0x000F
+#define IS_TEXT_UNICODE_REVERSE_MASK 0x00F0
+#define IS_TEXT_UNICODE_NOT_UNICODE_MASK 0x0F00
+#define IS_TEXT_UNICODE_NOT_ASCII_MASK 0xF000
+#define IS_HIGH_SURROGATE(c) (((c) >= 0xd800) && ((c) <= 0xdbff))
+#define IS_LOW_SURROGATE(c) (((c) >= 0xdc00) && ((c) <= 0xdfff))
+#define IS_SURROGATE_PAIR(h, l) (IS_HIGH_SURROGATE(h) && IS_LOW_SURROGATE(l))
+#define REPLACEFILE_WRITE_THROUGH 0x00000001
+#define REPLACEFILE_IGNORE_MERGE_ERRORS 0x00000002
+#define REPLACEFILE_IGNORE_ACL_ERRORS 0x00000004
+
+/* LOCALE NAMES, ReplaceFile, IsTextUnicode, GetUpdateRgn */
+WINBASEAPI int WINAPI LCIDToLocaleName(LCID, LPWSTR, int, DWORD);
+WINBASEAPI LCID WINAPI LocaleNameToLCID(LPCWSTR, DWORD);
+WINBASEAPI int WINAPI ResolveLocaleName(LPCWSTR, LPWSTR, int);
+WINBASEAPI BOOL WINAPI IsValidLocaleName(LPCWSTR);
+WINBASEAPI int WINAPI GetLocaleInfoEx(LPCWSTR, LCTYPE, LPWSTR, int);
+WINBASEAPI int WINAPI GetUserDefaultLocaleName(LPWSTR, int);
+WINBASEAPI int WINAPI GetSystemDefaultLocaleName(LPWSTR, int);
+WINBASEAPI BOOL WINAPI ReplaceFileW(LPCWSTR, LPCWSTR, LPCWSTR, DWORD, LPVOID, LPVOID);
+BOOL WINAPI IsTextUnicode(const VOID *, int, LPINT);
+WINUSERAPI int WINAPI GetUpdateRgn(HWND, HRGN, BOOL);
+#define ReplaceFile ReplaceFileW
+
+/* LIMITS, DRAWTEXT, VOLUMES, ERRORS */
+#define MAXDWORD 0xffffffff
+#define MAXBYTE 0xff
+#define MAXWORD 0xffff
+#define MAXCHAR 0x7f
+#define MAXSHORT 0x7fff
+#define MAXLONG 0x7fffffff
+#define MB_RTLREADING 0x00100000L
+#define DT_EXPANDTABS 0x00000040
+#define DT_EDITCONTROL 0x00002000
+#define DT_TABSTOP 0x00000080
+#define DT_EXTERNALLEADING 0x00000200
+#define DT_INTERNAL 0x00001000
+#define DT_PATH_ELLIPSIS 0x00004000
+#define DT_RTLREADING 0x00020000
+#define DT_WORD_ELLIPSIS 0x00040000
+#define COLOR_3DSHADOW 16
+#define SPI_GETMOUSEVANISH 0x1020
+#define HOVER_DEFAULT 0xFFFFFFFF
+#define LSFW_LOCK 1
+#define LSFW_UNLOCK 2
+#define OBJID_WINDOW ((LONG)0x00000000)
+#define OBJID_CLIENT ((LONG)0xFFFFFFFC)
+#define OBJID_CARET ((LONG)0xFFFFFFF8)
+#define CHILDID_SELF 0
+#define EVENT_OBJECT_LOCATIONCHANGE 0x800B
+#define EVENT_OBJECT_FOCUS 0x8005
+#define PHYSICALWIDTH 110
+#define PHYSICALHEIGHT 111
+#define PHYSICALOFFSETX 112
+#define PHYSICALOFFSETY 113
+#define SCALINGFACTORX 114
+#define SCALINGFACTORY 115
+#define RT_RCDATA MAKEINTRESOURCE(10)
+#define WC_DEFAULTCHAR 0x00000040
+#define WC_SEPCHARS 0x00000020
+#define WC_DISCARDNS 0x00000010
+#define LCMAP_LINGUISTIC_CASING 0x01000000
+#define TIME_NOMINUTESORSECONDS 0x00000001
+#define TIME_NOSECONDS 0x00000002
+#define TIME_NOTIMEMARKER 0x00000004
+#define TIME_FORCE24HOURFORMAT 0x00000008
+#define DATE_SHORTDATE 0x00000001
+#define DATE_LONGDATE 0x00000002
+#define LOCKFILE_FAIL_IMMEDIATELY 0x00000001
+#define LOCKFILE_EXCLUSIVE_LOCK 0x00000002
+#define FILE_NAME_NORMALIZED 0x0
+#define FILE_NAME_OPENED 0x8
+#define VOLUME_NAME_DOS 0x0
+#define VOLUME_NAME_GUID 0x1
+#define VOLUME_NAME_NT 0x2
+#define VOLUME_NAME_NONE 0x4
+#define MUI_LANGUAGE_EXACT 0x10
+#define ERROR_OLD_WIN_VERSION 1150L
+#define ERROR_MUI_INVALID_LOCALE_NAME 15103L
+#define ERROR_DLL_INIT_FAILED 1114L
+#define FILE_GENERIC_EXECUTE (STANDARD_RIGHTS_EXECUTE | FILE_READ_ATTRIBUTES | FILE_EXECUTE | SYNCHRONIZE)
+#define GetScode(hr) ((SCODE)(hr))
+#define SCODE_CODE(sc) ((sc) & 0xFFFF)
+#define SCODE_FACILITY(sc) (((sc) >> 16) & 0x1fff)
+#define SCODE_SEVERITY(sc) (((sc) >> 31) & 0x1)
+
+/* MIN AND MAX, PRINTING, CLIPBOARD LISTENERS, MESSAGE WAITS,
+   PATHS, UI LANGUAGES */
+#ifndef NOMINMAX
+#ifndef max
+#define max(a, b) (((a) > (b)) ? (a) : (b))
+#endif
+#ifndef min
+#define min(a, b) (((a) < (b)) ? (a) : (b))
+#endif
+#endif
+typedef CHAR *PCH, *LPCH; /* winbase.h: LPCCH, LPWCH, LPCWCH */
+typedef struct _DOCINFOW { int cbSize; LPCWSTR lpszDocName, lpszOutput, lpszDatatype; DWORD fwType; } DOCINFOW, *LPDOCINFOW;
+typedef struct _DOCINFOA { int cbSize; LPCSTR lpszDocName, lpszOutput, lpszDatatype; DWORD fwType; } DOCINFOA, *LPDOCINFOA;
+#define DOCINFO DOCINFOW
+#define LPDOCINFO LPDOCINFOW
+#define LPLOGFONT LPLOGFONTW
+typedef WCHAR *PZZWSTR;
+typedef const WCHAR *PCZZWSTR;
+WINGDIAPI int WINAPI StartDocW(HDC, const DOCINFOW *);
+WINGDIAPI int WINAPI StartDocA(HDC, const DOCINFOA *);
+WINGDIAPI int WINAPI EndDoc(HDC);
+WINGDIAPI int WINAPI StartPage(HDC);
+WINGDIAPI int WINAPI EndPage(HDC);
+WINGDIAPI int WINAPI AbortDoc(HDC);
+#define StartDoc StartDocW
+WINUSERAPI BOOL WINAPI LockSetForegroundWindow(UINT);
+WINUSERAPI BOOL WINAPI AddClipboardFormatListener(HWND);
+WINUSERAPI BOOL WINAPI RemoveClipboardFormatListener(HWND);
+WINUSERAPI DWORD WINAPI MsgWaitForMultipleObjects(DWORD, const HANDLE *, BOOL, DWORD, DWORD);
+WINUSERAPI DWORD WINAPI MsgWaitForMultipleObjectsEx(DWORD, const HANDLE *, DWORD, DWORD, DWORD);
+#define MWMO_WAITALL 0x0001
+#define MWMO_ALERTABLE 0x0002
+#define MWMO_INPUTAVAILABLE 0x0004
+WINBASEAPI DWORD WINAPI GetFinalPathNameByHandleW(HANDLE, LPWSTR, DWORD, DWORD);
+WINBASEAPI DWORD WINAPI SearchPathW(LPCWSTR, LPCWSTR, LPCWSTR, DWORD, LPWSTR, LPWSTR *);
+WINBASEAPI BOOL WINAPI SetProcessPreferredUILanguages(DWORD, PCZZWSTR, PULONG);
+WINBASEAPI BOOL WINAPI GetUserPreferredUILanguages(DWORD, PULONG, PZZWSTR, PULONG);
+WINBASEAPI LANGID WINAPI SetThreadUILanguage(LANGID);
+WINBASEAPI LANGID WINAPI GetThreadUILanguage(void);
+WINBASEAPI LANGID WINAPI GetSystemDefaultUILanguage(void);
+WINBASEAPI LANGID WINAPI GetUserDefaultUILanguage(void);
+WINBASEAPI BOOL WINAPI GetSystemPreferredUILanguages(DWORD, PULONG, PWSTR, PULONG);
+WINBASEAPI BOOL WINAPI GetThreadPreferredUILanguages(DWORD, PULONG, PWSTR, PULONG);
+WINBASEAPI BOOL WINAPI SetThreadPreferredUILanguages(DWORD, PCWSTR, PULONG);
+#ifdef UNICODE
+#define GetFinalPathNameByHandle GetFinalPathNameByHandleW
+#else
+#define GetFinalPathNameByHandle GetFinalPathNameByHandleA
+#endif
+#ifdef UNICODE
+#define SearchPath SearchPathW
+#else
+#define SearchPath SearchPathA
+#endif
+
+/* VIRTUAL SCREEN, SYSTEM ICONS, DATE FORMATS, SECURITY */
+#define SM_XVIRTUALSCREEN 76
+#define SM_YVIRTUALSCREEN 77
+#define SM_CXVIRTUALSCREEN 78
+#define SM_CYVIRTUALSCREEN 79
+#define SM_CMONITORS 80
+#define SM_SAMEDISPLAYFORMAT 81
+#define IDI_HAND MAKEINTRESOURCE(32513)
+#define IDI_QUESTION MAKEINTRESOURCE(32514)
+#define IDI_EXCLAMATION MAKEINTRESOURCE(32515)
+#define IDI_ASTERISK MAKEINTRESOURCE(32516)
+#define IDI_WINLOGO MAKEINTRESOURCE(32517)
+#define IDI_SHIELD MAKEINTRESOURCE(32518)
+#define IDI_WARNING IDI_EXCLAMATION
+#define IDI_ERROR IDI_HAND
+#define IDI_INFORMATION IDI_ASTERISK
+#define DI_MASK 0x0001
+#define DI_IMAGE 0x0002
+#define DI_NORMAL 0x0003
+#define DI_COMPAT 0x0004
+#define DI_DEFAULTSIZE 0x0008
+#define DI_NOMIRROR 0x0010
+#define IDANI_OPEN 1
+#define IDANI_CAPTION 3
+#define SPI_GETANIMATION 0x0048
+#define SPI_SETANIMATION 0x0049
+#define EM_SHOWSCROLLBAR (WM_USER + 96)
+#define IS_TEXT_UNICODE_UTF8 0x0800
+#define DATE_YEARMONTH 0x00000008
+#define DATE_LTRREADING 0x00000010
+#define DATE_RTLREADING 0x00000020
+#define DATE_AUTOLAYOUT 0x00000040
+#define SECURITY_NT_AUTHORITY {0, 0, 0, 0, 0, 5}
+#define SECURITY_WORLD_SID_AUTHORITY {0, 0, 0, 0, 0, 1}
+#define SECURITY_BUILTIN_DOMAIN_RID 0x00000020L
+#define SECURITY_LOCAL_SYSTEM_RID 0x00000012L
+#define DOMAIN_ALIAS_RID_ADMINS 0x00000220L
+#define DOMAIN_ALIAS_RID_USERS 0x00000221L
+
+/* NON-CLIENT METRICS, ANIMATION, COMBO BOX INFO */
+typedef struct tagNONCLIENTMETRICSW {
+    UINT cbSize; int iBorderWidth, iScrollWidth, iScrollHeight, iCaptionWidth, iCaptionHeight; LOGFONTW lfCaptionFont;
+    int iSmCaptionWidth, iSmCaptionHeight; LOGFONTW lfSmCaptionFont; int iMenuWidth, iMenuHeight;
+    LOGFONTW lfMenuFont, lfStatusFont, lfMessageFont; int iPaddedBorderWidth;
+} NONCLIENTMETRICSW, *PNONCLIENTMETRICSW, *LPNONCLIENTMETRICSW;
+typedef struct tagNONCLIENTMETRICSA {
+    UINT cbSize; int iBorderWidth, iScrollWidth, iScrollHeight, iCaptionWidth, iCaptionHeight; LOGFONTA lfCaptionFont;
+    int iSmCaptionWidth, iSmCaptionHeight; LOGFONTA lfSmCaptionFont; int iMenuWidth, iMenuHeight;
+    LOGFONTA lfMenuFont, lfStatusFont, lfMessageFont; int iPaddedBorderWidth;
+} NONCLIENTMETRICSA, *PNONCLIENTMETRICSA, *LPNONCLIENTMETRICSA;
+typedef struct tagICONMETRICSW { UINT cbSize; int iHorzSpacing, iVertSpacing, iTitleWrap; LOGFONTW lfFont; } ICONMETRICSW, *PICONMETRICSW, *LPICONMETRICSW;
+typedef struct tagICONMETRICSA { UINT cbSize; int iHorzSpacing, iVertSpacing, iTitleWrap; LOGFONTA lfFont; } ICONMETRICSA, *PICONMETRICSA, *LPICONMETRICSA;
+typedef struct tagANIMATIONINFO { UINT cbSize; int iMinAnimate; } ANIMATIONINFO, *LPANIMATIONINFO;
+typedef struct tagCOMBOBOXINFO { DWORD cbSize; RECT rcItem, rcButton; DWORD stateButton; HWND hwndCombo, hwndItem, hwndList; } COMBOBOXINFO, *PCOMBOBOXINFO, *LPCOMBOBOXINFO;
+WINUSERAPI BOOL WINAPI GetComboBoxInfo(HWND, PCOMBOBOXINFO);
+WINUSERAPI BOOL WINAPI DrawAnimatedRects(HWND, int, const RECT *, const RECT *);
+WINUSERAPI void WINAPI NotifyWinEvent(DWORD, HWND, LONG, LONG);
+WINBASEAPI BOOL WINAPI LockFileEx(HANDLE, DWORD, DWORD, DWORD, DWORD, LPOVERLAPPED);
+WINBASEAPI BOOL WINAPI UnlockFileEx(HANDLE, DWORD, DWORD, DWORD, LPOVERLAPPED);
+WINBASEAPI int WINAPI GetDateFormatW(LCID, DWORD, const SYSTEMTIME *, LPCWSTR, LPWSTR, int);
+WINBASEAPI int WINAPI GetTimeFormatW(LCID, DWORD, const SYSTEMTIME *, LPCWSTR, LPWSTR, int);
+WINBASEAPI int WINAPI GetDateFormatEx(LPCWSTR, DWORD, const SYSTEMTIME *, LPCWSTR, LPWSTR, int, LPCWSTR);
+WINBASEAPI int WINAPI GetTimeFormatEx(LPCWSTR, DWORD, const SYSTEMTIME *, LPCWSTR, LPWSTR, int);
+#define NONCLIENTMETRICS NONCLIENTMETRICSW
+#define LPNONCLIENTMETRICS LPNONCLIENTMETRICSW
+#define GetDateFormat GetDateFormatW
+#define GetTimeFormat GetTimeFormatW
+
+/* SPLIT BUTTONS, COMMAND LINKS */
+#define BS_DEFSPLITBUTTON 0x0000000DL
+#define BS_COMMANDLINK 0x0000000EL
+#define BS_DEFCOMMANDLINK 0x0000000FL
+#define SS_EDITCONTROL 0x00002000L
+
+/* POWER EVENTS, ACCESSIBLE OBJECTS, CHARSETS */
+#define WM_POWERBROADCAST 0x0218
+#define PBT_APMQUERYSUSPEND 0x0000
+#define PBT_APMSUSPEND 0x0004
+#define PBT_APMRESUMECRITICAL 0x0006
+#define PBT_APMRESUMESUSPEND 0x0007
+#define PBT_APMRESUMEAUTOMATIC 0x0012
+#define PBT_POWERSETTINGCHANGE 0x8013
+#define SW_MAX 11
+#define SM_CXSIZEFRAME 32
+#define SM_CYSIZEFRAME 33
+#define SM_CXPADDEDBORDER 92
+#define OBJID_MENU ((LONG)0xFFFFFFFD)
+#define OBJID_SYSMENU ((LONG)0xFFFFFFFF)
+#define OBJID_VSCROLL ((LONG)0xFFFFFFFB)
+#define OBJID_HSCROLL ((LONG)0xFFFFFFFA)
+#define ETO_NUMERICSLOCAL 0x0400
+#define ETO_NUMERICSLATIN 0x0800
+#define ETO_PDY 0x2000
+#define TCI_SRCCHARSET 1
+#define TCI_SRCCODEPAGE 2
+#define TCI_SRCFONTSIG 3
+#define TCI_SRCLOCALE 0x1000
+
+/* WM_COPYDATA, MENU BAR INFO, CHARSETS, CODE PAGES */
+typedef struct tagCOPYDATASTRUCT { ULONG_PTR dwData; DWORD cbData; PVOID lpData; } COPYDATASTRUCT, *PCOPYDATASTRUCT;
+typedef struct tagMENUBARINFO { DWORD cbSize; RECT rcBar; HMENU hMenu; HWND hwndMenu; BOOL fBarFocused : 1; BOOL fFocused : 1; BOOL fUnused : 30; } MENUBARINFO, *PMENUBARINFO, *LPMENUBARINFO;
+typedef struct tagCHARSETINFO { UINT ciCharset, ciACP; FONTSIGNATURE fs; } CHARSETINFO, *PCHARSETINFO, *LPCHARSETINFO;
+typedef struct _cpinfoexW { UINT MaxCharSize; BYTE DefaultChar[MAX_DEFAULTCHAR]; BYTE LeadByte[MAX_LEADBYTES]; WCHAR UnicodeDefaultChar; UINT CodePage; WCHAR CodePageName[MAX_PATH]; } CPINFOEXW, *LPCPINFOEXW;
+WINUSERAPI BOOL WINAPI GetMenuBarInfo(HWND, LONG, LONG, PMENUBARINFO);
+WINGDIAPI BOOL WINAPI TranslateCharsetInfo(DWORD *, LPCHARSETINFO, DWORD);
+WINBASEAPI BOOL WINAPI GetCPInfoExW(UINT, DWORD, LPCPINFOEXW);
+#define CPINFOEX CPINFOEXW
+#define LPCPINFOEX LPCPINFOEXW
+#define GetCPInfoEx GetCPInfoExW
+
+/* LAYERED WINDOWS, OWNED POPUPS, SIZE GRIPS */
+WINUSERAPI BOOL WINAPI ShowOwnedPopups(HWND, BOOL);
+WINUSERAPI BOOL WINAPI SetLayeredWindowAttributes(HWND, COLORREF, BYTE, DWORD);
+WINUSERAPI BOOL WINAPI GetLayeredWindowAttributes(HWND, COLORREF *, BYTE *, DWORD *);
+WINUSERAPI int WINAPI CountClipboardFormats(void);
+
+#define LWA_COLORKEY 0x00000001
+#define LWA_ALPHA 0x00000002
+#define SM_CXHTHUMB 10
+#define SM_CYVTHUMB 9
+#define SBS_SIZEBOX 0x0008L
+#define SBS_SIZEGRIP 0x0010L
+#define DT_HIDEPREFIX 0x00100000
+#define DT_PREFIXONLY 0x00200000
+
+/* RESOURCE TYPES */
+#define RT_CURSOR MAKEINTRESOURCE(1)
+#define RT_BITMAP MAKEINTRESOURCE(2)
+#define RT_ICON MAKEINTRESOURCE(3)
+#define RT_MENU MAKEINTRESOURCE(4)
+#define RT_DIALOG MAKEINTRESOURCE(5)
+#define RT_STRING MAKEINTRESOURCE(6)
+#define RT_FONTDIR MAKEINTRESOURCE(7)
+#define RT_FONT MAKEINTRESOURCE(8)
+#define RT_ACCELERATOR MAKEINTRESOURCE(9)
+#define RT_MESSAGETABLE MAKEINTRESOURCE(11)
+#define RT_GROUP_CURSOR MAKEINTRESOURCE(12)
+#define RT_GROUP_ICON MAKEINTRESOURCE(14)
+#define RT_VERSION MAKEINTRESOURCE(16)
+#define RT_DLGINCLUDE MAKEINTRESOURCE(17)
+#define RT_PLUGPLAY MAKEINTRESOURCE(19)
+#define RT_VXD MAKEINTRESOURCE(20)
+#define RT_ANICURSOR MAKEINTRESOURCE(21)
+#define RT_ANIICON MAKEINTRESOURCE(22)
+#define RT_HTML MAKEINTRESOURCE(23)
+#define RT_MANIFEST MAKEINTRESOURCE(24)
+#define LR_COPYRETURNORG 0x00000004
+#define LR_COPYDELETEORG 0x00000008
+#define LR_COPYFROMRESOURCE 0x00004000
+#define WM_CHOOSEFONT_GETLOGFONT (WM_USER + 1)
+#define WM_CHOOSEFONT_SETLOGFONT (WM_USER + 101)
+#define WM_CHOOSEFONT_SETFLAGS (WM_USER + 102)
+#define CREATE_NEW_PROCESS_GROUP 0x00000200
+
+/* RESOURCES, CLIPBOARD SEQUENCE, PER-DPI SETTINGS */
+#define UnlockResource(h) ((void)(h), 0)
+WINUSERAPI DWORD WINAPI GetClipboardSequenceNumber(void);
+WINUSERAPI BOOL WINAPI SystemParametersInfoForDpi(UINT, UINT, PVOID, UINT, UINT);
+
+/* HIGH CONTRAST */
+typedef struct tagHIGHCONTRASTW { UINT cbSize; DWORD dwFlags; LPWSTR lpszDefaultScheme; } HIGHCONTRASTW, *LPHIGHCONTRASTW;
+#define HIGHCONTRAST HIGHCONTRASTW
+#define LPHIGHCONTRAST LPHIGHCONTRASTW
+
+#define HCF_HIGHCONTRASTON 0x00000001
+#define HCF_AVAILABLE 0x00000002
+#define HCF_HOTKEYACTIVE 0x00000004
+#define SPI_SETHIGHCONTRAST 0x0043
+
+/* USER32 AND GDI32: the functions */
+/* MDI's default procedures (no MDICLIENT class yet) */
+WINUSERAPI LRESULT WINAPI DefFrameProcW(HWND, HWND, UINT, WPARAM, LPARAM);
+WINUSERAPI LRESULT WINAPI DefFrameProcA(HWND, HWND, UINT, WPARAM, LPARAM);
+WINUSERAPI LRESULT WINAPI DefMDIChildProcW(HWND, UINT, WPARAM, LPARAM);
+WINUSERAPI LRESULT WINAPI DefMDIChildProcA(HWND, UINT, WPARAM, LPARAM);
+typedef struct tagMENUITEMINFOA { UINT cbSize, fMask, fType, fState, wID; HMENU hSubMenu; HBITMAP hbmpChecked, hbmpUnchecked; ULONG_PTR dwItemData; LPSTR dwTypeData; UINT cch; HBITMAP hbmpItem; } MENUITEMINFOA, *LPMENUITEMINFOA;
+typedef const MENUITEMINFOA *LPCMENUITEMINFOA;
+WINUSERAPI BOOL WINAPI InsertMenuItemA(HMENU, UINT, BOOL, LPCMENUITEMINFOA);
+WINUSERAPI BOOL WINAPI GetMenuItemInfoA(HMENU, UINT, BOOL, LPMENUITEMINFOA);
+WINUSERAPI BOOL WINAPI SetMenuItemInfoA(HMENU, UINT, BOOL, LPCMENUITEMINFOA);
+WINUSERAPI BOOL WINAPI ModifyMenuA(HMENU, UINT, UINT, UINT_PTR, LPCSTR);
+WINUSERAPI int WINAPI GetMenuStringA(HMENU, UINT, LPSTR, int, UINT);
+WINUSERAPI BOOL WINAPI IsMenu(HMENU);
+struct tagHELPINFO;
+typedef void(CALLBACK *MSGBOXCALLBACK)(struct tagHELPINFO *);
+typedef struct tagMSGBOXPARAMSA {
+    UINT cbSize;
+    HWND hwndOwner;
+    HINSTANCE hInstance;
+    LPCSTR lpszText, lpszCaption;
+    DWORD dwStyle;
+    LPCSTR lpszIcon;
+    DWORD_PTR dwContextHelpId;
+    MSGBOXCALLBACK lpfnMsgBoxCallback;
+    DWORD dwLanguageId;
+} MSGBOXPARAMSA, *PMSGBOXPARAMSA, *LPMSGBOXPARAMSA;
+typedef struct tagMSGBOXPARAMSW {
+    UINT cbSize;
+    HWND hwndOwner;
+    HINSTANCE hInstance;
+    LPCWSTR lpszText, lpszCaption;
+    DWORD dwStyle;
+    LPCWSTR lpszIcon;
+    DWORD_PTR dwContextHelpId;
+    MSGBOXCALLBACK lpfnMsgBoxCallback;
+    DWORD dwLanguageId;
+} MSGBOXPARAMSW, *PMSGBOXPARAMSW, *LPMSGBOXPARAMSW;
+#define MB_USERICON 0x00000080L
+WINUSERAPI int WINAPI MessageBoxIndirectA(const MSGBOXPARAMSA *);
+WINUSERAPI int WINAPI MessageBoxIndirectW(const MSGBOXPARAMSW *);
+WINUSERAPI BOOL WINAPI CloseWindow(HWND);
+WINUSERAPI BOOL WINAPI OpenIcon(HWND);
+/* one window station and desktop: WinSta0\Default */
+DECLARE_HANDLE(HWINSTA);
+DECLARE_HANDLE(HDESK);
+#define UOI_FLAGS 1
+#define UOI_NAME 2
+#define UOI_TYPE 3
+#define UOI_USER_SID 4
+#define UOI_HEAPSIZE 5
+#define UOI_IO 6
+#define WSF_VISIBLE 0x0001L
+typedef struct tagUSEROBJECTFLAGS { BOOL fInherit, fReserved; DWORD dwFlags; } USEROBJECTFLAGS, *PUSEROBJECTFLAGS;
+WINUSERAPI HWINSTA WINAPI GetProcessWindowStation(void);
+WINUSERAPI HDESK WINAPI GetThreadDesktop(DWORD);
+WINUSERAPI BOOL WINAPI GetUserObjectInformationA(HANDLE, int, PVOID, DWORD, LPDWORD);
+WINUSERAPI BOOL WINAPI GetUserObjectInformationW(HANDLE, int, PVOID, DWORD, LPDWORD);
+WINUSERAPI HDESK WINAPI OpenInputDesktop(DWORD, BOOL, DWORD);
+WINUSERAPI HDESK WINAPI OpenDesktopA(LPCSTR, DWORD, BOOL, DWORD);
+WINUSERAPI HDESK WINAPI OpenDesktopW(LPCWSTR, DWORD, BOOL, DWORD);
+WINUSERAPI HDESK WINAPI CreateDesktopA(LPCSTR, LPCSTR, void *, DWORD, DWORD, LPSECURITY_ATTRIBUTES);
+WINUSERAPI HDESK WINAPI CreateDesktopW(LPCWSTR, LPCWSTR, void *, DWORD, DWORD, LPSECURITY_ATTRIBUTES);
+WINUSERAPI BOOL WINAPI CloseDesktop(HDESK);
+WINUSERAPI BOOL WINAPI SetThreadDesktop(HDESK);
+WINUSERAPI BOOL WINAPI EnumDesktopWindows(HDESK, WNDENUMPROC, LPARAM);
+WINUSERAPI HWINSTA WINAPI CreateWindowStationA(LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES);
+WINUSERAPI HWINSTA WINAPI CreateWindowStationW(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES);
+WINUSERAPI HWINSTA WINAPI OpenWindowStationA(LPCSTR, BOOL, DWORD);
+WINUSERAPI HWINSTA WINAPI OpenWindowStationW(LPCWSTR, BOOL, DWORD);
+WINUSERAPI BOOL WINAPI CloseWindowStation(HWINSTA);
+WINUSERAPI BOOL WINAPI SetProcessWindowStation(HWINSTA);
+WINUSERAPI BOOL WINAPI GetUserObjectSecurity(HANDLE, DWORD *, PVOID, DWORD, LPDWORD);
+WINUSERAPI BOOL WINAPI UserHandleGrantAccess(HANDLE, HANDLE, BOOL);
+#define DESKTOP_READOBJECTS 0x0001L
+#define DESKTOP_CREATEWINDOW 0x0002L
+#define DESKTOP_ENUMERATE 0x0040L
+#define DESKTOP_SWITCHDESKTOP 0x0100L
+#define WINSTA_ENUMDESKTOPS 0x0001L
+#define WINSTA_READATTRIBUTES 0x0002L
+#define WINSTA_ENUMERATE 0x0100L
+
+/* WINDOW SHAPES, LAYERED WINDOWS' PICTURES, PRINTWINDOW */
+WINUSERAPI int WINAPI SetWindowRgn(HWND, HRGN, BOOL);
+WINUSERAPI int WINAPI GetWindowRgn(HWND, HRGN);
+WINUSERAPI int WINAPI GetWindowRgnBox(HWND, LPRECT);
+#define ULW_COLORKEY 0x00000001
+#define ULW_ALPHA 0x00000002
+#define ULW_OPAQUE 0x00000004
+#define ULW_EX_NORESIZE 0x00000008
+WINUSERAPI BOOL WINAPI UpdateLayeredWindow(HWND, HDC, POINT *, SIZE *, HDC, POINT *, COLORREF, BLENDFUNCTION *, DWORD);
+typedef struct tagUPDATELAYEREDWINDOWINFO { DWORD cbSize; HDC hdcDst; const POINT *pptDst; const SIZE *psize; HDC hdcSrc; const POINT *pptSrc; COLORREF crKey; const BLENDFUNCTION *pblend; DWORD dwFlags; const RECT *prcDirty; } UPDATELAYEREDWINDOWINFO, *PUPDATELAYEREDWINDOWINFO;
+WINUSERAPI BOOL WINAPI UpdateLayeredWindowIndirect(HWND, const UPDATELAYEREDWINDOWINFO *);
+#define PW_CLIENTONLY 0x00000001
+#define PW_RENDERFULLCONTENT 0x00000002
+WINUSERAPI BOOL WINAPI PrintWindow(HWND, HDC, UINT);
+
+/* OEM TEXT (code page 437) */
+WINUSERAPI BOOL WINAPI OemToCharA(LPCSTR, LPSTR);
+WINUSERAPI BOOL WINAPI OemToCharW(LPCSTR, LPWSTR);
+WINUSERAPI BOOL WINAPI OemToCharBuffA(LPCSTR, LPSTR, DWORD);
+WINUSERAPI BOOL WINAPI OemToCharBuffW(LPCSTR, LPWSTR, DWORD);
+WINUSERAPI BOOL WINAPI CharToOemA(LPCSTR, LPSTR);
+WINUSERAPI BOOL WINAPI CharToOemW(LPCWSTR, LPSTR);
+WINUSERAPI BOOL WINAPI CharToOemBuffA(LPCSTR, LPSTR, DWORD);
+WINUSERAPI BOOL WINAPI CharToOemBuffW(LPCWSTR, LPSTR, DWORD);
+WINUSERAPI BOOL WINAPI IsCharLowerA(CHAR);
+WINUSERAPI BOOL WINAPI IsCharUpperA(CHAR);
+
+/* KEYBOARD LAYOUTS: the one there is */
+#define KL_NAMELENGTH 9
+#define KLF_ACTIVATE 0x00000001
+#define KLF_SUBSTITUTE_OK 0x00000002
+#define KLF_SETFORPROCESS 0x00000100
+WINUSERAPI int WINAPI GetKeyboardType(int);
+WINUSERAPI int WINAPI GetKeyNameTextA(LONG, LPSTR, int);
+WINUSERAPI HKL WINAPI LoadKeyboardLayoutA(LPCSTR, UINT);
+WINUSERAPI HKL WINAPI LoadKeyboardLayoutW(LPCWSTR, UINT);
+WINUSERAPI BOOL WINAPI UnloadKeyboardLayout(HKL);
+WINUSERAPI BOOL WINAPI GetKeyboardLayoutNameA(LPSTR);
+WINUSERAPI int WINAPI ToAsciiEx(UINT, UINT, const BYTE *, LPWORD, UINT, HKL);
+WINUSERAPI SHORT WINAPI VkKeyScanExA(CHAR, HKL);
+WINUSERAPI SHORT WINAPI VkKeyScanExW(WCHAR, HKL);
+WINUSERAPI UINT WINAPI MapVirtualKeyExA(UINT, UINT, HKL);
+WINUSERAPI UINT WINAPI MapVirtualKeyExW(UINT, UINT, HKL);
+
+/* THE CLIPBOARD'S OWNERS AND FORMATS */
+WINUSERAPI UINT WINAPI EnumClipboardFormats(UINT);
+WINUSERAPI HWND WINAPI GetClipboardOwner(void);
+WINUSERAPI HWND WINAPI GetClipboardViewer(void);
+WINUSERAPI HWND WINAPI GetOpenClipboardWindow(void);
+WINUSERAPI int WINAPI GetClipboardFormatNameA(UINT, LPSTR, int);
+WINUSERAPI int WINAPI GetPriorityClipboardFormat(UINT *, int);
+
+/* MESSAGES BETWEEN THREADS (one queue per program here) */
+#define ISMEX_NOSEND 0x00000000
+#define ISMEX_SEND 0x00000001
+#define ISMEX_NOTIFY 0x00000002
+#define ISMEX_CALLBACK 0x00000004
+#define ISMEX_REPLIED 0x00000008
+WINUSERAPI LPARAM WINAPI GetMessageExtraInfo(void);
+WINUSERAPI LPARAM WINAPI SetMessageExtraInfo(LPARAM);
+WINUSERAPI BOOL WINAPI InSendMessage(void);
+WINUSERAPI DWORD WINAPI InSendMessageEx(LPVOID);
+WINUSERAPI BOOL WINAPI ReplyMessage(LRESULT);
+WINUSERAPI BOOL WINAPI AttachThreadInput(DWORD, DWORD, BOOL);
+WINUSERAPI BOOL WINAPI SendNotifyMessageA(HWND, UINT, WPARAM, LPARAM);
+WINUSERAPI BOOL WINAPI IsHungAppWindow(HWND);
+typedef struct tagGUITHREADINFO { DWORD cbSize, flags; HWND hwndActive, hwndFocus, hwndCapture, hwndMenuOwner, hwndMoveSize, hwndCaret; RECT rcCaret; } GUITHREADINFO, *PGUITHREADINFO, *LPGUITHREADINFO;
+WINUSERAPI BOOL WINAPI GetGUIThreadInfo(DWORD, PGUITHREADINFO);
+WINUSERAPI BOOL WINAPI IsGUIThread(BOOL);
+WINUSERAPI BOOL WINAPI IsProcessDPIAware(void);
+WINUSERAPI BOOL WINAPI SetProcessDPIAware(void);
+
+/* DRAWSTATE, SCROLLDC */
+typedef BOOL(CALLBACK *DRAWSTATEPROC)(HDC, LPARAM, WPARAM, int, int);
+#define DST_COMPLEX 0x0000
+#define DST_TEXT 0x0001
+#define DST_PREFIXTEXT 0x0002
+#define DST_ICON 0x0003
+#define DST_BITMAP 0x0004
+#define DSS_NORMAL 0x0000
+#define DSS_UNION 0x0010
+#define DSS_DISABLED 0x0020
+#define DSS_MONO 0x0080
+#define DSS_HIDEPREFIX 0x0200
+#define DSS_PREFIXONLY 0x0400
+#define DSS_RIGHT 0x8000
+WINUSERAPI BOOL WINAPI DrawStateA(HDC, HBRUSH, DRAWSTATEPROC, LPARAM, WPARAM, int, int, int, int, UINT);
+WINUSERAPI BOOL WINAPI DrawStateW(HDC, HBRUSH, DRAWSTATEPROC, LPARAM, WPARAM, int, int, int, int, UINT);
+WINUSERAPI BOOL WINAPI ScrollDC(HDC, int, int, const RECT *, const RECT *, HRGN, LPRECT);
+WINUSERAPI HWND WINAPI WindowFromDC(HDC);
+
+/* MENUS' MENUINFO, HELP IDS, CLASSES */
+#define MIM_MAXHEIGHT 0x00000001
+#define MIM_BACKGROUND 0x00000002
+#define MIM_HELPID 0x00000004
+#define MIM_MENUDATA 0x00000008
+#define MIM_STYLE 0x00000010
+#define MIM_APPLYTOSUBMENUS 0x80000000
+#define MNS_NOCHECK 0x80000000
+#define MNS_MODELESS 0x40000000
+#define MNS_DRAGDROP 0x20000000
+#define MNS_AUTODISMISS 0x10000000
+#define MNS_NOTIFYBYPOS 0x08000000
+#define MNS_CHECKORBMP 0x04000000
+typedef struct tagMENUINFO { DWORD cbSize, fMask, dwStyle; UINT cyMax; HBRUSH hbrBack; DWORD dwContextHelpID; ULONG_PTR dwMenuData; } MENUINFO, *LPMENUINFO;
+typedef const MENUINFO *LPCMENUINFO;
+WINUSERAPI BOOL WINAPI SetMenuInfo(HMENU, LPCMENUINFO);
+WINUSERAPI BOOL WINAPI GetMenuInfo(HMENU, LPMENUINFO);
+WINUSERAPI BOOL WINAPI EndMenu(void);
+WINUSERAPI BOOL WINAPI SetWindowContextHelpId(HWND, DWORD);
+WINUSERAPI DWORD WINAPI GetWindowContextHelpId(HWND);
+WINUSERAPI UINT WINAPI RealGetWindowClassA(HWND, LPSTR, UINT);
+WINUSERAPI UINT WINAPI RealGetWindowClassW(HWND, LPWSTR, UINT);
+WINUSERAPI ULONG_PTR WINAPI GetClassLongPtrA(HWND, int);
+WINUSERAPI ULONG_PTR WINAPI SetClassLongPtrA(HWND, int, LONG_PTR);
+
+/* RAW INPUT DEVICES' DETAILS */
+#define RIDI_PREPARSEDDATA 0x20000005
+#define RIDI_DEVICENAME 0x20000007
+#define RIDI_DEVICEINFO 0x2000000b
+typedef struct tagRID_DEVICE_INFO_MOUSE { DWORD dwId, dwNumberOfButtons, dwSampleRate; BOOL fHasHorizontalWheel; } RID_DEVICE_INFO_MOUSE, *PRID_DEVICE_INFO_MOUSE;
+typedef struct tagRID_DEVICE_INFO_KEYBOARD { DWORD dwType, dwSubType, dwKeyboardMode, dwNumberOfFunctionKeys, dwNumberOfIndicators, dwNumberOfKeysTotal; } RID_DEVICE_INFO_KEYBOARD, *PRID_DEVICE_INFO_KEYBOARD;
+typedef struct tagRID_DEVICE_INFO_HID { DWORD dwVendorId, dwProductId, dwVersionNumber; USHORT usUsagePage, usUsage; } RID_DEVICE_INFO_HID, *PRID_DEVICE_INFO_HID;
+typedef struct tagRID_DEVICE_INFO { DWORD cbSize, dwType; union { RID_DEVICE_INFO_MOUSE mouse; RID_DEVICE_INFO_KEYBOARD keyboard; RID_DEVICE_INFO_HID hid; }; } RID_DEVICE_INFO, *PRID_DEVICE_INFO, *LPRID_DEVICE_INFO;
+WINUSERAPI UINT WINAPI GetRawInputDeviceInfoA(HANDLE, UINT, LPVOID, PUINT);
+WINUSERAPI UINT WINAPI GetRawInputDeviceInfoW(HANDLE, UINT, LPVOID, PUINT);
+
+/* DEVICE AND POWER NOTIFICATIONS (never sent here) */
+typedef PVOID HDEVNOTIFY;
+typedef PVOID HPOWERNOTIFY;
+#define DEVICE_NOTIFY_WINDOW_HANDLE 0x00000000
+#define DEVICE_NOTIFY_SERVICE_HANDLE 0x00000001
+#define DEVICE_NOTIFY_ALL_INTERFACE_CLASSES 0x00000004
+WINUSERAPI HDEVNOTIFY WINAPI RegisterDeviceNotificationA(HANDLE, LPVOID, DWORD);
+WINUSERAPI HDEVNOTIFY WINAPI RegisterDeviceNotificationW(HANDLE, LPVOID, DWORD);
+WINUSERAPI BOOL WINAPI UnregisterDeviceNotification(HDEVNOTIFY);
+WINUSERAPI HPOWERNOTIFY WINAPI RegisterPowerSettingNotification(HANDLE, const void *, DWORD);
+WINUSERAPI BOOL WINAPI UnregisterPowerSettingNotification(HPOWERNOTIFY);
+
+/* TOUCH (none comes) AND WINEVENT HOOKS (never called) */
+#define WM_TOUCH 0x0240
+#define TWF_FINETOUCH 0x00000001
+#define TWF_WANTPALM 0x00000002
+DECLARE_HANDLE(HTOUCHINPUT);
+typedef struct tagTOUCHINPUT { LONG x, y; HANDLE hSource; DWORD dwID, dwFlags, dwMask, dwTime; ULONG_PTR dwExtraInfo; DWORD cxContact, cyContact; } TOUCHINPUT, *PTOUCHINPUT;
+WINUSERAPI BOOL WINAPI RegisterTouchWindow(HWND, ULONG);
+WINUSERAPI BOOL WINAPI UnregisterTouchWindow(HWND);
+WINUSERAPI BOOL WINAPI IsTouchWindow(HWND, PULONG);
+WINUSERAPI BOOL WINAPI GetTouchInputInfo(HTOUCHINPUT, UINT, PTOUCHINPUT, int);
+WINUSERAPI BOOL WINAPI CloseTouchInputHandle(HTOUCHINPUT);
+DECLARE_HANDLE(HWINEVENTHOOK);
+typedef void(CALLBACK *WINEVENTPROC)(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD);
+#define WINEVENT_OUTOFCONTEXT 0x0000
+#define WINEVENT_SKIPOWNTHREAD 0x0001
+#define WINEVENT_SKIPOWNPROCESS 0x0002
+#define WINEVENT_INCONTEXT 0x0004
+#define EVENT_MIN 0x00000001
+#define EVENT_MAX 0x7FFFFFFF
+#define EVENT_SYSTEM_FOREGROUND 0x0003
+WINUSERAPI HWINEVENTHOOK WINAPI SetWinEventHook(DWORD, DWORD, HMODULE, WINEVENTPROC, DWORD, DWORD, DWORD);
+WINUSERAPI BOOL WINAPI UnhookWinEvent(HWINEVENTHOOK);
+
+#ifdef UNICODE
+#define OpenDesktop OpenDesktopW
+#define CreateDesktop CreateDesktopW
+#define CreateWindowStation CreateWindowStationW
+#define OpenWindowStation OpenWindowStationW
+#define OemToChar OemToCharW
+#define OemToCharBuff OemToCharBuffW
+#define CharToOem CharToOemW
+#define CharToOemBuff CharToOemBuffW
+#define LoadKeyboardLayout LoadKeyboardLayoutW
+#define VkKeyScanEx VkKeyScanExW
+#define MapVirtualKeyEx MapVirtualKeyExW
+#define DrawState DrawStateW
+#define RealGetWindowClass RealGetWindowClassW
+#define GetRawInputDeviceInfo GetRawInputDeviceInfoW
+#define RegisterDeviceNotification RegisterDeviceNotificationW
+#else
+#define OpenDesktop OpenDesktopA
+#define CreateDesktop CreateDesktopA
+#define CreateWindowStation CreateWindowStationA
+#define OpenWindowStation OpenWindowStationA
+#define OemToChar OemToCharA
+#define OemToCharBuff OemToCharBuffA
+#define CharToOem CharToOemA
+#define CharToOemBuff CharToOemBuffA
+#define LoadKeyboardLayout LoadKeyboardLayoutA
+#define VkKeyScanEx VkKeyScanExA
+#define MapVirtualKeyEx MapVirtualKeyExA
+#define DrawState DrawStateA
+#define RealGetWindowClass RealGetWindowClassA
+#define GetRawInputDeviceInfo GetRawInputDeviceInfoA
+#define RegisterDeviceNotification RegisterDeviceNotificationA
+#endif
+WINUSERAPI LONG WINAPI GetMenuCheckMarkDimensions(void);
+WINUSERAPI BOOL WINAPI GetClassInfoExA(HINSTANCE, LPCSTR, LPWNDCLASSEXA);
+WINUSERAPI LPSTR WINAPI CharNextA(LPCSTR);
+WINUSERAPI BOOL WINAPI SetMessageQueue(int);
+WINUSERAPI BOOL WINAPI InvertRect(HDC, const RECT *);
+WINUSERAPI int WINAPI ExcludeUpdateRgn(HDC, HWND);
+WINUSERAPI BOOL WINAPI ExitWindowsEx(UINT, DWORD);
+WINUSERAPI BOOL WINAPI WinHelpA(HWND, LPCSTR, UINT, ULONG_PTR);
+WINUSERAPI LONG WINAPI TabbedTextOutA(HDC, int, int, LPCSTR, int, int, const INT *, int);
+WINUSERAPI BOOL WINAPI GrayStringA(HDC, HBRUSH, void *, LPARAM, int, int, int, int, int);
+typedef struct _DISPLAY_DEVICEA { DWORD cb; CHAR DeviceName[32], DeviceString[128]; DWORD StateFlags; CHAR DeviceID[128], DeviceKey[128]; } DISPLAY_DEVICEA, *PDISPLAY_DEVICEA;
+WINUSERAPI BOOL WINAPI EnumDisplayDevicesA(LPCSTR, DWORD, PDISPLAY_DEVICEA, DWORD);
+WINUSERAPI BOOL WINAPI TranslateMDISysAccel(HWND, LPMSG);
+/* display configuration: not supported (ERROR_NOT_SUPPORTED) */
+WINUSERAPI LONG WINAPI GetDisplayConfigBufferSizes(UINT, UINT *, UINT *);
+WINUSERAPI LONG WINAPI QueryDisplayConfig(UINT, UINT *, void *, UINT *, void *, void *);
+WINUSERAPI LONG WINAPI DisplayConfigGetDeviceInfo(void *);
+/* Pixel formats: GDI's generic one; no OpenGL */
+typedef struct tagPIXELFORMATDESCRIPTOR {
+    WORD nSize, nVersion;
+    DWORD dwFlags;
+    BYTE iPixelType, cColorBits, cRedBits, cRedShift, cGreenBits, cGreenShift, cBlueBits, cBlueShift, cAlphaBits, cAlphaShift;
+    BYTE cAccumBits, cAccumRedBits, cAccumGreenBits, cAccumBlueBits, cAccumAlphaBits, cDepthBits, cStencilBits, cAuxBuffers, iLayerType, bReserved;
+    DWORD dwLayerMask, dwVisibleMask, dwDamageMask;
+} PIXELFORMATDESCRIPTOR, *PPIXELFORMATDESCRIPTOR, *LPPIXELFORMATDESCRIPTOR;
+#define PFD_TYPE_RGBA 0
+#define PFD_TYPE_COLORINDEX 1
+#define PFD_MAIN_PLANE 0
+#define PFD_DOUBLEBUFFER 0x00000001
+#define PFD_STEREO 0x00000002
+#define PFD_DRAW_TO_WINDOW 0x00000004
+#define PFD_DRAW_TO_BITMAP 0x00000008
+#define PFD_SUPPORT_GDI 0x00000010
+#define PFD_SUPPORT_OPENGL 0x00000020
+#define PFD_GENERIC_FORMAT 0x00000040
+#define PFD_GENERIC_ACCELERATED 0x00001000
+#define PFD_DEPTH_DONTCARE 0x20000000
+#define PFD_DOUBLEBUFFER_DONTCARE 0x40000000
+WINGDIAPI int WINAPI ChoosePixelFormat(HDC, const PIXELFORMATDESCRIPTOR *);
+WINGDIAPI int WINAPI DescribePixelFormat(HDC, int, UINT, LPPIXELFORMATDESCRIPTOR);
+WINGDIAPI BOOL WINAPI SetPixelFormat(HDC, int, const PIXELFORMATDESCRIPTOR *);
+WINGDIAPI int WINAPI GetPixelFormat(HDC);
+WINGDIAPI BOOL WINAPI SwapBuffers(HDC);
+/* wsprintf: USER.ZDL's (cdecl, C's va_list) */
+int wsprintfW(LPWSTR, LPCWSTR, ...);
+int wsprintfA(LPSTR, LPCSTR, ...);
+int wvsprintfW(LPWSTR, LPCWSTR, va_list);
+int wvsprintfA(LPSTR, LPCSTR, va_list);
+WINUSERAPI BOOL WINAPI SetRect(LPRECT, int, int, int, int);
+WINUSERAPI BOOL WINAPI SetRectEmpty(LPRECT);
+WINUSERAPI BOOL WINAPI CopyRect(LPRECT, const RECT *);
+WINUSERAPI BOOL WINAPI InflateRect(LPRECT, int, int);
+WINUSERAPI BOOL WINAPI OffsetRect(LPRECT, int, int);
+WINUSERAPI BOOL WINAPI IsRectEmpty(const RECT *);
+WINUSERAPI BOOL WINAPI EqualRect(const RECT *, const RECT *);
+WINUSERAPI BOOL WINAPI PtInRect(const RECT *, POINT);
+WINUSERAPI BOOL WINAPI IntersectRect(LPRECT, const RECT *, const RECT *);
+WINUSERAPI BOOL WINAPI UnionRect(LPRECT, const RECT *, const RECT *);
+WINUSERAPI BOOL WINAPI SubtractRect(LPRECT, const RECT *, const RECT *);
+WINUSERAPI BOOL WINAPI SetPropW(HWND, LPCWSTR, HANDLE);
+WINUSERAPI BOOL WINAPI SetPropA(HWND, LPCSTR, HANDLE);
+WINUSERAPI HANDLE WINAPI GetPropW(HWND, LPCWSTR);
+WINUSERAPI HANDLE WINAPI GetPropA(HWND, LPCSTR);
+WINUSERAPI HANDLE WINAPI RemovePropW(HWND, LPCWSTR);
+WINUSERAPI HANDLE WINAPI RemovePropA(HWND, LPCSTR);
+WINUSERAPI BOOL WINAPI EnumWindows(WNDENUMPROC, LPARAM);
+WINUSERAPI BOOL WINAPI EnumThreadWindows(DWORD, WNDENUMPROC, LPARAM);
+WINUSERAPI BOOL WINAPI EnumChildWindows(HWND, WNDENUMPROC, LPARAM);
+WINUSERAPI HWND WINAPI FindWindowW(LPCWSTR, LPCWSTR);
+WINUSERAPI HWND WINAPI FindWindowA(LPCSTR, LPCSTR);
+WINUSERAPI HWND WINAPI FindWindowExW(HWND, HWND, LPCWSTR, LPCWSTR);
+WINUSERAPI HWND WINAPI FindWindowExA(HWND, HWND, LPCSTR, LPCSTR);
+WINUSERAPI int WINAPI GetClassNameW(HWND, LPWSTR, int);
+WINUSERAPI int WINAPI GetClassNameA(HWND, LPSTR, int);
+WINUSERAPI ULONG_PTR WINAPI GetClassLongPtrW(HWND, int);
+WINUSERAPI DWORD WINAPI GetClassLongW(HWND, int);
+WINUSERAPI DWORD WINAPI GetClassLongA(HWND, int);
+WINUSERAPI DWORD WINAPI SetClassLongA(HWND, int, LONG);
+WINUSERAPI ULONG_PTR WINAPI SetClassLongPtrW(HWND, int, LONG_PTR);
+WINUSERAPI DWORD WINAPI SetClassLongW(HWND, int, LONG);
+WINUSERAPI HWND WINAPI GetAncestor(HWND, UINT);
+WINUSERAPI HWND WINAPI GetDesktopWindow(void);
+WINUSERAPI HWND WINAPI GetShellWindow(void);
+WINUSERAPI HWND WINAPI GetForegroundWindow(void);
+WINUSERAPI HWND WINAPI GetTopWindow(HWND);
+WINUSERAPI HWND WINAPI GetLastActivePopup(HWND);
+WINUSERAPI BOOL WINAPI IsWindowUnicode(HWND);
+WINUSERAPI BOOL WINAPI IsIconic(HWND);
+WINUSERAPI DWORD WINAPI GetWindowThreadProcessId(HWND, LPDWORD);
+WINUSERAPI int WINAPI MapWindowPoints(HWND, HWND, LPPOINT, UINT);
+WINUSERAPI BOOL WINAPI RedrawWindow(HWND, const RECT *, HRGN, UINT);
+WINUSERAPI BOOL WINAPI InvalidateRgn(HWND, HRGN, BOOL);
+WINUSERAPI BOOL WINAPI ValidateRgn(HWND, HRGN);
+WINUSERAPI HDC WINAPI GetWindowDC(HWND);
+WINUSERAPI BOOL WINAPI LockWindowUpdate(HWND);
+WINUSERAPI BOOL WINAPI FlashWindow(HWND, BOOL);
+WINUSERAPI BOOL WINAPI FlashWindowEx(const void *);
+WINUSERAPI BOOL WINAPI ShowWindowAsync(HWND, int);
+WINUSERAPI BOOL WINAPI BringWindowToTop(HWND);
+WINUSERAPI BOOL WINAPI GetWindowInfo(HWND, PWINDOWINFO);
+WINUSERAPI LRESULT WINAPI SendMessageTimeoutW(HWND, UINT, WPARAM, LPARAM, UINT, UINT, PDWORD_PTR);
+WINUSERAPI LRESULT WINAPI SendMessageTimeoutA(HWND, UINT, WPARAM, LPARAM, UINT, UINT, PDWORD_PTR);
+WINUSERAPI BOOL WINAPI SendNotifyMessageW(HWND, UINT, WPARAM, LPARAM);
+WINUSERAPI BOOL WINAPI PostThreadMessageW(DWORD, UINT, WPARAM, LPARAM);
+WINUSERAPI BOOL WINAPI PostThreadMessageA(DWORD, UINT, WPARAM, LPARAM);
+WINUSERAPI UINT WINAPI RegisterWindowMessageW(LPCWSTR);
+WINUSERAPI UINT WINAPI RegisterWindowMessageA(LPCSTR);
+WINUSERAPI BOOL WINAPI AllowSetForegroundWindow(DWORD);
+WINUSERAPI BOOL WINAPI CreateCaret(HWND, HBITMAP, int, int);
+WINUSERAPI BOOL WINAPI DestroyCaret(void);
+WINUSERAPI BOOL WINAPI ShowCaret(HWND);
+WINUSERAPI BOOL WINAPI HideCaret(HWND);
+WINUSERAPI BOOL WINAPI SetCaretPos(int, int);
+WINUSERAPI BOOL WINAPI GetCaretPos(LPPOINT);
+WINUSERAPI BOOL WINAPI SetCaretBlinkTime(UINT);
+WINUSERAPI UINT WINAPI GetCaretBlinkTime(void);
+WINUSERAPI BOOL WINAPI GetKeyboardState(PBYTE);
+WINUSERAPI BOOL WINAPI SetKeyboardState(PBYTE);
+WINUSERAPI HKL WINAPI GetKeyboardLayout(DWORD);
+WINUSERAPI int WINAPI GetKeyboardLayoutList(int, HKL *);
+WINUSERAPI HKL WINAPI ActivateKeyboardLayout(HKL, UINT);
+WINUSERAPI BOOL WINAPI GetKeyboardLayoutNameW(LPWSTR);
+WINUSERAPI int WINAPI ToUnicode(UINT, UINT, const BYTE *, LPWSTR, int, UINT);
+WINUSERAPI int WINAPI ToUnicodeEx(UINT, UINT, const BYTE *, LPWSTR, int, UINT, HKL);
+WINUSERAPI int WINAPI ToAscii(UINT, UINT, const BYTE *, LPWORD, UINT);
+WINUSERAPI SHORT WINAPI VkKeyScanW(WCHAR);
+WINUSERAPI SHORT WINAPI VkKeyScanA(CHAR);
+WINUSERAPI int WINAPI GetKeyNameTextW(LONG, LPWSTR, int);
+WINUSERAPI DWORD WINAPI GetMessagePos(void);
+WINUSERAPI LONG WINAPI GetMessageTime(void);
+WINUSERAPI UINT WINAPI GetDoubleClickTime(void);
+WINUSERAPI BOOL WINAPI SetDoubleClickTime(UINT);
+WINUSERAPI BOOL WINAPI GetInputState(void);
+WINUSERAPI DWORD WINAPI GetQueueStatus(UINT);
+WINUSERAPI BOOL WINAPI GetLastInputInfo(PLASTINPUTINFO);
+WINUSERAPI UINT WINAPI SendInput(UINT, const void *, int);
+WINUSERAPI void WINAPI keybd_event(BYTE, BYTE, DWORD, ULONG_PTR);
+WINUSERAPI void WINAPI mouse_event(DWORD, DWORD, DWORD, DWORD, ULONG_PTR);
+WINUSERAPI BOOL WINAPI BlockInput(BOOL);
+WINUSERAPI HHOOK WINAPI SetWindowsHookExW(int, HOOKPROC, HINSTANCE, DWORD);
+WINUSERAPI HHOOK WINAPI SetWindowsHookExA(int, HOOKPROC, HINSTANCE, DWORD);
+WINUSERAPI BOOL WINAPI UnhookWindowsHookEx(HHOOK);
+WINUSERAPI LRESULT WINAPI CallNextHookEx(HHOOK, int, WPARAM, LPARAM);
+WINUSERAPI BOOL WINAPI RegisterHotKey(HWND, int, UINT, UINT);
+WINUSERAPI BOOL WINAPI UnregisterHotKey(HWND, int);
+/* Raw input (WM_INPUT): the mouse's own movement and the keys */
+#define WM_INPUT 0x00FF
+#define RIM_INPUT 0
+#define RIM_TYPEMOUSE 0
+#define RIM_TYPEKEYBOARD 1
+#define RIDEV_REMOVE 0x00000001
+#define RIDEV_NOLEGACY 0x00000030
+#define RIDEV_INPUTSINK 0x00000100
+#define RID_INPUT 0x10000003
+#define RID_HEADER 0x10000005
+#define MOUSE_MOVE_RELATIVE 0
+#define RI_MOUSE_LEFT_BUTTON_DOWN 0x0001
+#define RI_MOUSE_LEFT_BUTTON_UP 0x0002
+#define RI_MOUSE_RIGHT_BUTTON_DOWN 0x0004
+#define RI_MOUSE_RIGHT_BUTTON_UP 0x0008
+#define RI_MOUSE_MIDDLE_BUTTON_DOWN 0x0010
+#define RI_MOUSE_MIDDLE_BUTTON_UP 0x0020
+#define RI_MOUSE_WHEEL 0x0400
+#define RI_KEY_MAKE 0
+#define RI_KEY_BREAK 1
+#define RI_KEY_E0 2
+DECLARE_HANDLE(HRAWINPUT);
+typedef struct tagRAWINPUTDEVICE { USHORT usUsagePage, usUsage; DWORD dwFlags; HWND hwndTarget; } RAWINPUTDEVICE, *PRAWINPUTDEVICE;
+typedef const RAWINPUTDEVICE *PCRAWINPUTDEVICE;
+typedef struct tagRAWINPUTDEVICELIST { HANDLE hDevice; DWORD dwType; } RAWINPUTDEVICELIST, *PRAWINPUTDEVICELIST;
+typedef struct tagRAWINPUTHEADER { DWORD dwType, dwSize; HANDLE hDevice; WPARAM wParam; } RAWINPUTHEADER, *PRAWINPUTHEADER;
+typedef struct tagRAWMOUSE {
+    USHORT usFlags;
+    union { ULONG ulButtons; struct { USHORT usButtonFlags, usButtonData; }; };
+    ULONG ulRawButtons;
+    LONG lLastX, lLastY;
+    ULONG ulExtraInformation;
+} RAWMOUSE, *PRAWMOUSE;
+typedef struct tagRAWKEYBOARD { USHORT MakeCode, Flags, Reserved, VKey; UINT Message; ULONG ExtraInformation; } RAWKEYBOARD, *PRAWKEYBOARD;
+typedef struct tagRAWHID { DWORD dwSizeHid, dwCount; BYTE bRawData[1]; } RAWHID, *PRAWHID;
+typedef struct tagRAWINPUT { RAWINPUTHEADER header; union { RAWMOUSE mouse; RAWKEYBOARD keyboard; RAWHID hid; } data; } RAWINPUT, *PRAWINPUT, *LPRAWINPUT;
+#define GET_RAWINPUT_CODE_WPARAM(w) ((w) & 0xff)
+#define NEXTRAWINPUTBLOCK(p) ((PRAWINPUT)(((ULONG_PTR)((PBYTE)(p) + (p)->header.dwSize) + sizeof(ULONG_PTR) - 1) & ~(sizeof(ULONG_PTR) - 1)))
+WINUSERAPI BOOL WINAPI RegisterRawInputDevices(PCRAWINPUTDEVICE, UINT, UINT);
+WINUSERAPI UINT WINAPI GetRawInputData(HRAWINPUT, UINT, LPVOID, PUINT, UINT);
+WINUSERAPI UINT WINAPI GetRegisteredRawInputDevices(PRAWINPUTDEVICE, PUINT, UINT);
+WINUSERAPI UINT WINAPI GetRawInputDeviceList(PRAWINPUTDEVICELIST, PUINT, UINT);
+WINUSERAPI UINT WINAPI GetRawInputBuffer(PRAWINPUT, PUINT, UINT);
+WINUSERAPI LRESULT WINAPI DefRawInputProc(PRAWINPUT *, INT, UINT);
+WINUSERAPI BOOL WINAPI ClipCursor(const RECT *);
+WINUSERAPI BOOL WINAPI GetClipCursor(LPRECT);
+WINUSERAPI BOOL WINAPI GetCursorInfo(PCURSORINFO);
+WINUSERAPI HCURSOR WINAPI GetCursor(void);
+WINUSERAPI BOOL WINAPI EnumDisplaySettingsW(LPCWSTR, DWORD, DEVMODEW *);
+WINUSERAPI BOOL WINAPI EnumDisplaySettingsExW(LPCWSTR, DWORD, DEVMODEW *, DWORD);
+WINUSERAPI LONG WINAPI ChangeDisplaySettingsW(DEVMODEW *, DWORD);
+WINUSERAPI LONG WINAPI ChangeDisplaySettingsExW(LPCWSTR, DEVMODEW *, HWND, DWORD, LPVOID);
+WINUSERAPI BOOL WINAPI EnumDisplayDevicesW(LPCWSTR, DWORD, PDISPLAY_DEVICEW, DWORD);
+WINUSERAPI BOOL WINAPI DrawFocusRect(HDC, const RECT *);
+WINUSERAPI BOOL WINAPI DrawEdge(HDC, LPRECT, UINT, UINT);
+WINUSERAPI BOOL WINAPI DrawFrameControl(HDC, LPRECT, UINT, UINT);
+WINUSERAPI int WINAPI DrawTextExW(HDC, LPWSTR, int, LPRECT, UINT, LPDRAWTEXTPARAMS);
+WINUSERAPI int WINAPI DrawTextExA(HDC, LPSTR, int, LPRECT, UINT, LPDRAWTEXTPARAMS);
+WINUSERAPI LONG WINAPI TabbedTextOutW(HDC, int, int, LPCWSTR, int, int, const INT *, int);
+WINUSERAPI DWORD WINAPI GetTabbedTextExtentW(HDC, LPCWSTR, int, int, const INT *);
+WINUSERAPI BOOL WINAPI GrayStringW(HDC, HBRUSH, void *, LPARAM, int, int, int, int, int);
+WINUSERAPI BOOL WINAPI DrawIcon(HDC, int, int, HICON);
+WINUSERAPI BOOL WINAPI DrawIconEx(HDC, int, int, HICON, int, int, UINT, HBRUSH, UINT);
+WINUSERAPI BOOL WINAPI GetIconInfo(HICON, PICONINFO);
+WINUSERAPI HICON WINAPI CreateIconIndirect(PICONINFO);
+WINUSERAPI HICON WINAPI CreateIconFromResource(PBYTE, DWORD, BOOL, DWORD);
+WINUSERAPI HICON WINAPI CreateIconFromResourceEx(PBYTE, DWORD, BOOL, DWORD, int, int, UINT);
+WINUSERAPI HICON WINAPI CreateIcon(HINSTANCE, int, int, BYTE, BYTE, const BYTE *, const BYTE *);
+WINUSERAPI int WINAPI LookupIconIdFromDirectoryEx(PBYTE, BOOL, int, int, UINT);
+WINUSERAPI int WINAPI LookupIconIdFromDirectory(PBYTE, BOOL);
+WINGDIAPI HRGN WINAPI CreateRectRgn(int, int, int, int);
+WINGDIAPI HRGN WINAPI CreateRectRgnIndirect(const RECT *);
+WINGDIAPI HRGN WINAPI CreateRoundRectRgn(int, int, int, int, int, int);
+WINGDIAPI HRGN WINAPI CreateEllipticRgn(int, int, int, int);
+WINGDIAPI HRGN WINAPI CreateEllipticRgnIndirect(const RECT *);
+WINGDIAPI HRGN WINAPI CreatePolygonRgn(const POINT *, int, int);
+WINGDIAPI BOOL WINAPI SetRectRgn(HRGN, int, int, int, int);
+WINGDIAPI int WINAPI CombineRgn(HRGN, HRGN, HRGN, int);
+WINGDIAPI int WINAPI OffsetRgn(HRGN, int, int);
+WINGDIAPI int WINAPI GetRgnBox(HRGN, LPRECT);
+WINGDIAPI BOOL WINAPI PtInRegion(HRGN, int, int);
+WINGDIAPI BOOL WINAPI RectInRegion(HRGN, const RECT *);
+WINGDIAPI BOOL WINAPI EqualRgn(HRGN, HRGN);
+WINGDIAPI DWORD WINAPI GetRegionData(HRGN, DWORD, LPRGNDATA);
+WINGDIAPI BOOL WINAPI FillRgn(HDC, HRGN, HBRUSH);
+WINGDIAPI BOOL WINAPI PaintRgn(HDC, HRGN);
+WINGDIAPI BOOL WINAPI FrameRgn(HDC, HRGN, HBRUSH, int, int);
+WINGDIAPI BOOL WINAPI InvertRgn(HDC, HRGN);
+WINGDIAPI int WINAPI ExtSelectClipRgn(HDC, HRGN, int);
+WINGDIAPI int WINAPI SelectClipRgn(HDC, HRGN);
+WINGDIAPI int WINAPI GetClipRgn(HDC, HRGN);
+WINGDIAPI int WINAPI IntersectClipRect(HDC, int, int, int, int);
+WINGDIAPI int WINAPI ExcludeClipRect(HDC, int, int, int, int);
+WINGDIAPI int WINAPI OffsetClipRgn(HDC, int, int);
+WINGDIAPI int WINAPI GetClipBox(HDC, LPRECT);
+WINGDIAPI BOOL WINAPI PtVisible(HDC, int, int);
+WINGDIAPI BOOL WINAPI RectVisible(HDC, const RECT *);
+WINGDIAPI int WINAPI SaveDC(HDC);
+WINGDIAPI BOOL WINAPI RestoreDC(HDC, int);
+WINGDIAPI BOOL WINAPI SetViewportOrgEx(HDC, int, int, LPPOINT);
+WINGDIAPI BOOL WINAPI GetViewportOrgEx(HDC, LPPOINT);
+WINGDIAPI BOOL WINAPI OffsetViewportOrgEx(HDC, int, int, LPPOINT);
+WINGDIAPI BOOL WINAPI SetWindowOrgEx(HDC, int, int, LPPOINT);
+WINGDIAPI BOOL WINAPI GetWindowOrgEx(HDC, LPPOINT);
+WINGDIAPI BOOL WINAPI OffsetWindowOrgEx(HDC, int, int, LPPOINT);
+WINGDIAPI BOOL WINAPI SetViewportExtEx(HDC, int, int, LPSIZE);
+WINGDIAPI BOOL WINAPI SetWindowExtEx(HDC, int, int, LPSIZE);
+WINGDIAPI BOOL WINAPI GetViewportExtEx(HDC, LPSIZE);
+WINGDIAPI BOOL WINAPI GetWindowExtEx(HDC, LPSIZE);
+WINGDIAPI int WINAPI SetMapMode(HDC, int);
+WINGDIAPI int WINAPI GetMapMode(HDC);
+WINGDIAPI BOOL WINAPI LPtoDP(HDC, LPPOINT, int);
+WINGDIAPI BOOL WINAPI DPtoLP(HDC, LPPOINT, int);
+WINGDIAPI BOOL WINAPI GetDCOrgEx(HDC, LPPOINT);
+WINGDIAPI int WINAPI SetGraphicsMode(HDC, int);
+WINGDIAPI int WINAPI GetGraphicsMode(HDC);
+WINGDIAPI BOOL WINAPI SetWorldTransform(HDC, const void *);
+WINGDIAPI BOOL WINAPI ModifyWorldTransform(HDC, const void *, DWORD);
+WINGDIAPI int WINAPI SetROP2(HDC, int);
+WINGDIAPI int WINAPI GetROP2(HDC);
+WINGDIAPI int WINAPI SetPolyFillMode(HDC, int);
+WINGDIAPI int WINAPI GetPolyFillMode(HDC);
+WINGDIAPI BOOL WINAPI SetBrushOrgEx(HDC, int, int, LPPOINT);
+WINGDIAPI BOOL WINAPI GetCurrentPositionEx(HDC, LPPOINT);
+WINGDIAPI COLORREF WINAPI GetDCBrushColor(HDC);
+WINGDIAPI COLORREF WINAPI GetDCPenColor(HDC);
+WINGDIAPI int WINAPI SetArcDirection(HDC, int);
+WINGDIAPI int WINAPI GetArcDirection(HDC);
+WINGDIAPI BOOL WINAPI ExtTextOutW(HDC, int, int, UINT, const RECT *, LPCWSTR, UINT, const INT *);
+WINGDIAPI BOOL WINAPI ExtTextOutA(HDC, int, int, UINT, const RECT *, LPCSTR, UINT, const INT *);
+WINGDIAPI UINT WINAPI SetTextAlign(HDC, UINT);
+WINGDIAPI UINT WINAPI GetTextAlign(HDC);
+WINGDIAPI int WINAPI SetTextCharacterExtra(HDC, int);
+WINGDIAPI int WINAPI GetTextCharacterExtra(HDC);
+WINGDIAPI BOOL WINAPI GetTextExtentExPointW(HDC, LPCWSTR, int, int, LPINT, LPINT, LPSIZE);
+WINGDIAPI BOOL WINAPI GetTextExtentExPointA(HDC, LPCSTR, int, int, LPINT, LPINT, LPSIZE);
+WINGDIAPI BOOL WINAPI GetTextExtentPointW(HDC, LPCWSTR, int, LPSIZE);
+WINGDIAPI BOOL WINAPI GetCharWidth32W(HDC, UINT, UINT, LPINT);
+WINGDIAPI BOOL WINAPI GetCharWidthW(HDC, UINT, UINT, LPINT);
+WINGDIAPI BOOL WINAPI GetCharABCWidthsW(HDC, UINT, UINT, LPABC);
+WINGDIAPI BOOL WINAPI GetCharABCWidthsA(HDC, UINT, UINT, LPABC);
+/* palettes: kept as tables, the screen is true colour */
+typedef struct tagPALETTEENTRY {
+    BYTE peRed, peGreen, peBlue, peFlags;
+} PALETTEENTRY, *PPALETTEENTRY, *LPPALETTEENTRY;
+typedef struct tagLOGPALETTE {
+    WORD palVersion;
+    WORD palNumEntries;
+    PALETTEENTRY palPalEntry[1];
+} LOGPALETTE, *PLOGPALETTE, *LPLOGPALETTE;
+#define PC_RESERVED 0x01
+#define PC_EXPLICIT 0x02
+#define PC_NOCOLLAPSE 0x04
+#define SYSPAL_ERROR 0
+#define SYSPAL_STATIC 1
+#define SYSPAL_NOSTATIC 2
+#define SYSPAL_NOSTATIC256 3
+#define OBJ_PAL 5
+#define PALETTEINDEX(i) ((COLORREF)(0x01000000 | (DWORD)(WORD)(i)))
+#define PALETTERGB(r, g, b) (0x02000000 | RGB(r, g, b))
+WINGDIAPI HPALETTE WINAPI CreatePalette(const LOGPALETTE *);
+WINGDIAPI HPALETTE WINAPI CreateHalftonePalette(HDC);
+WINGDIAPI HPALETTE WINAPI SelectPalette(HDC, HPALETTE, BOOL);
+WINGDIAPI UINT WINAPI RealizePalette(HDC);
+WINGDIAPI BOOL WINAPI UnrealizeObject(HGDIOBJ);
+WINGDIAPI BOOL WINAPI UpdateColors(HDC);
+WINGDIAPI UINT WINAPI GetPaletteEntries(HPALETTE, UINT, UINT, LPPALETTEENTRY);
+WINGDIAPI UINT WINAPI SetPaletteEntries(HPALETTE, UINT, UINT, const PALETTEENTRY *);
+WINGDIAPI BOOL WINAPI AnimatePalette(HPALETTE, UINT, UINT, const PALETTEENTRY *);
+WINGDIAPI BOOL WINAPI ResizePalette(HPALETTE, UINT);
+WINGDIAPI UINT WINAPI GetNearestPaletteIndex(HPALETTE, COLORREF);
+WINGDIAPI COLORREF WINAPI GetNearestColor(HDC, COLORREF);
+WINGDIAPI UINT WINAPI GetSystemPaletteEntries(HDC, UINT, UINT, LPPALETTEENTRY);
+WINGDIAPI UINT WINAPI GetSystemPaletteUse(HDC);
+WINGDIAPI UINT WINAPI SetSystemPaletteUse(HDC, UINT);
+WINGDIAPI UINT WINAPI GetDIBColorTable(HDC, UINT, UINT, RGBQUAD *);
+WINGDIAPI UINT WINAPI SetDIBColorTable(HDC, UINT, UINT, const RGBQUAD *);
+/* display DCs by name; no escapes; metafiles fail (none made) */
+DECLARE_HANDLE(HMETAFILE);
+typedef struct tagXFORM { FLOAT eM11, eM12, eM21, eM22, eDx, eDy; } XFORM, *PXFORM, *LPXFORM;
+typedef int(CALLBACK *FONTENUMPROCA)(const LOGFONTA *, const TEXTMETRICA *, DWORD, LPARAM);
+struct tagHANDLETABLE;
+struct tagMETARECORD;
+typedef int(CALLBACK *MFENUMPROC)(HDC, struct tagHANDLETABLE *, struct tagMETARECORD *, int, LPARAM);
+#define QUERYESCSUPPORT 8
+#define GGI_MARK_NONEXISTING_GLYPHS 0x0001
+WINGDIAPI HDC WINAPI CreateDCA(LPCSTR, LPCSTR, LPCSTR, const void *);
+WINGDIAPI HDC WINAPI CreateICA(LPCSTR, LPCSTR, LPCSTR, const void *);
+WINGDIAPI HDC WINAPI CreateICW(LPCWSTR, LPCWSTR, LPCWSTR, const void *);
+WINGDIAPI int WINAPI Escape(HDC, int, int, LPCSTR, LPVOID);
+WINGDIAPI HRGN WINAPI ExtCreateRegion(const XFORM *, DWORD, const RGNDATA *);
+WINGDIAPI BOOL WINAPI GetCharWidth32A(HDC, UINT, UINT, LPINT);
+WINGDIAPI BOOL WINAPI GetCharWidthA(HDC, UINT, UINT, LPINT);
+WINGDIAPI DWORD WINAPI GetGlyphIndicesW(HDC, LPCWSTR, int, LPWORD, DWORD);
+WINGDIAPI DWORD WINAPI GetGlyphOutlineA(HDC, UINT, UINT, LPGLYPHMETRICS, DWORD, LPVOID, const MAT2 *);
+WINGDIAPI UINT WINAPI GetOutlineTextMetricsA(HDC, UINT, LPVOID);
+WINGDIAPI BOOL WINAPI GetTextExtentPointA(HDC, LPCSTR, int, LPSIZE);
+WINGDIAPI BOOL WINAPI GetWorldTransform(HDC, LPXFORM);
+WINGDIAPI BOOL WINAPI ScaleViewportExtEx(HDC, int, int, int, int, LPSIZE);
+WINGDIAPI BOOL WINAPI ScaleWindowExtEx(HDC, int, int, int, int, LPSIZE);
+WINGDIAPI HDC WINAPI CreateMetaFileA(LPCSTR);
+WINGDIAPI HMETAFILE WINAPI CloseMetaFile(HDC);
+
+typedef struct _RECTL { LONG left, top, right, bottom; } RECTL, *PRECTL, *LPRECTL;
+typedef SIZE SIZEL, *PSIZEL, *LPSIZEL;
+#pragma pack(push, 2)
+typedef struct tagMETAHEADER {
+    WORD mtType, mtHeaderSize, mtVersion;
+    DWORD mtSize;
+    WORD mtNoObjects;
+    DWORD mtMaxRecord;
+    WORD mtNoParameters;
+} METAHEADER, *PMETAHEADER, *LPMETAHEADER;
+#pragma pack(pop)
+typedef struct tagENHMETAHEADER {
+    DWORD iType, nSize;
+    RECTL rclBounds, rclFrame;
+    DWORD dSignature, nVersion, nBytes, nRecords;
+    WORD nHandles, sReserved;
+    DWORD nDescription, offDescription, nPalEntries;
+    SIZEL szlDevice, szlMillimeters;
+    DWORD cbPixelFormat, offPixelFormat, bOpenGL;
+    SIZEL szlMicrometers;
+} ENHMETAHEADER, *PENHMETAHEADER, *LPENHMETAHEADER;
+/* metafile records (META_*, EMR_*): their numbers */
+#define EMR_ABORTPATH 68
+#define EMR_ANGLEARC 41
+#define EMR_ARC 45
+#define EMR_ARCTO 55
+#define EMR_BEGINPATH 59
+#define EMR_BITBLT 76
+#define EMR_CHORD 46
+#define EMR_CLOSEFIGURE 61
+#define EMR_CREATEBRUSHINDIRECT 39
+#define EMR_CREATEDIBPATTERNBRUSHPT 94
+#define EMR_CREATEMONOBRUSH 93
+#define EMR_CREATEPALETTE 49
+#define EMR_CREATEPEN 38
+#define EMR_DELETEOBJECT 40
+#define EMR_ELLIPSE 42
+#define EMR_ENDPATH 60
+#define EMR_EOF 14
+#define EMR_EXCLUDECLIPRECT 29
+#define EMR_EXTCREATEFONTINDIRECTW 82
+#define EMR_EXTCREATEPEN 95
+#define EMR_EXTFLOODFILL 53
+#define EMR_EXTSELECTCLIPRGN 75
+#define EMR_EXTTEXTOUTA 83
+#define EMR_EXTTEXTOUTW 84
+#define EMR_FILLPATH 62
+#define EMR_FILLRGN 71
+#define EMR_FLATTENPATH 65
+#define EMR_FRAMERGN 72
+#define EMR_GDICOMMENT 70
+#define EMR_HEADER 1
+#define EMR_INTERSECTCLIPRECT 30
+#define EMR_INVERTRGN 73
+#define EMR_LINETO 54
+#define EMR_MASKBLT 78
+#define EMR_MODIFYWORLDTRANSFORM 36
+#define EMR_MOVETOEX 27
+#define EMR_OFFSETCLIPRGN 26
+#define EMR_PAINTRGN 74
+#define EMR_PIE 47
+#define EMR_PLGBLT 79
+#define EMR_POLYBEZIER16 85
+#define EMR_POLYBEZIER 2
+#define EMR_POLYBEZIERTO16 88
+#define EMR_POLYBEZIERTO 5
+#define EMR_POLYDRAW16 92
+#define EMR_POLYDRAW 56
+#define EMR_POLYGON16 86
+#define EMR_POLYGON 3
+#define EMR_POLYLINE16 87
+#define EMR_POLYLINE 4
+#define EMR_POLYLINETO16 89
+#define EMR_POLYLINETO 6
+#define EMR_POLYPOLYGON16 91
+#define EMR_POLYPOLYGON 8
+#define EMR_POLYPOLYLINE16 90
+#define EMR_POLYPOLYLINE 7
+#define EMR_POLYTEXTOUTA 96
+#define EMR_POLYTEXTOUTW 97
+#define EMR_REALIZEPALETTE 52
+#define EMR_RECTANGLE 43
+#define EMR_RESIZEPALETTE 51
+#define EMR_RESTOREDC 34
+#define EMR_ROUNDRECT 44
+#define EMR_SAVEDC 33
+#define EMR_SCALEVIEWPORTEXTEX 31
+#define EMR_SCALEWINDOWEXTEX 32
+#define EMR_SELECTCLIPPATH 67
+#define EMR_SELECTOBJECT 37
+#define EMR_SELECTPALETTE 48
+#define EMR_SETARCDIRECTION 57
+#define EMR_SETBKCOLOR 25
+#define EMR_SETBKMODE 18
+#define EMR_SETBRUSHORGEX 13
+#define EMR_SETCOLORADJUSTMENT 23
+#define EMR_SETDIBITSTODEVICE 80
+#define EMR_SETMAPMODE 17
+#define EMR_SETMAPPERFLAGS 16
+#define EMR_SETMETARGN 28
+#define EMR_SETMITERLIMIT 58
+#define EMR_SETPALETTEENTRIES 50
+#define EMR_SETPIXELV 15
+#define EMR_SETPOLYFILLMODE 19
+#define EMR_SETROP2 20
+#define EMR_SETSTRETCHBLTMODE 21
+#define EMR_SETTEXTALIGN 22
+#define EMR_SETTEXTCOLOR 24
+#define EMR_SETVIEWPORTEXTEX 11
+#define EMR_SETVIEWPORTORGEX 12
+#define EMR_SETWINDOWEXTEX 9
+#define EMR_SETWINDOWORGEX 10
+#define EMR_SETWORLDTRANSFORM 35
+#define EMR_STRETCHBLT 77
+#define EMR_STRETCHDIBITS 81
+#define EMR_STROKEANDFILLPATH 63
+#define EMR_STROKEPATH 64
+#define EMR_WIDENPATH 66
+#define META_ANIMATEPALETTE 0x0436
+#define META_ARC 0x0817
+#define META_BITBLT 0x0922
+#define META_CHORD 0x0830
+#define META_CREATEBRUSHINDIRECT 0x02FC
+#define META_CREATEFONTINDIRECT 0x02FB
+#define META_CREATEPALETTE 0x00f7
+#define META_CREATEPATTERNBRUSH 0x01F9
+#define META_CREATEPENINDIRECT 0x02FA
+#define META_CREATEREGION 0x06FF
+#define META_DELETEOBJECT 0x01f0
+#define META_DIBBITBLT 0x0940
+#define META_DIBCREATEPATTERNBRUSH 0x0142
+#define META_DIBSTRETCHBLT 0x0b41
+#define META_ELLIPSE 0x0418
+#define META_ESCAPE 0x0626
+#define META_EXCLUDECLIPRECT 0x0415
+#define META_EXTFLOODFILL 0x0548
+#define META_EXTTEXTOUT 0x0a32
+#define META_FILLREGION 0x0228
+#define META_FLOODFILL 0x0419
+#define META_FRAMEREGION 0x0429
+#define META_INTERSECTCLIPRECT 0x0416
+#define META_INVERTREGION 0x012A
+#define META_LINETO 0x0213
+#define META_MOVETO 0x0214
+#define META_OFFSETCLIPRGN 0x0220
+#define META_OFFSETVIEWPORTORG 0x0211
+#define META_OFFSETWINDOWORG 0x020F
+#define META_PAINTREGION 0x012B
+#define META_PATBLT 0x061D
+#define META_PIE 0x081A
+#define META_POLYGON 0x0324
+#define META_POLYLINE 0x0325
+#define META_POLYPOLYGON 0x0538
+#define META_REALIZEPALETTE 0x0035
+#define META_RECTANGLE 0x041B
+#define META_RESIZEPALETTE 0x0139
+#define META_RESTOREDC 0x0127
+#define META_ROUNDRECT 0x061C
+#define META_SAVEDC 0x001E
+#define META_SCALEVIEWPORTEXT 0x0412
+#define META_SCALEWINDOWEXT 0x0410
+#define META_SELECTCLIPREGION 0x012C
+#define META_SELECTOBJECT 0x012D
+#define META_SELECTPALETTE 0x0234
+#define META_SETBKCOLOR 0x0201
+#define META_SETBKMODE 0x0102
+#define META_SETDIBTODEV 0x0d33
+#define META_SETMAPMODE 0x0103
+#define META_SETMAPPERFLAGS 0x0231
+#define META_SETPALENTRIES 0x0037
+#define META_SETPIXEL 0x041F
+#define META_SETPOLYFILLMODE 0x0106
+#define META_SETRELABS 0x0105
+#define META_SETROP2 0x0104
+#define META_SETSTRETCHBLTMODE 0x0107
+#define META_SETTEXTALIGN 0x012E
+#define META_SETTEXTCHAREXTRA 0x0108
+#define META_SETTEXTCOLOR 0x0209
+#define META_SETTEXTJUSTIFICATION 0x020A
+#define META_SETVIEWPORTEXT 0x020E
+#define META_SETVIEWPORTORG 0x020D
+#define META_SETWINDOWEXT 0x020C
+#define META_SETWINDOWORG 0x020B
+#define META_STRETCHBLT 0x0B23
+#define META_STRETCHDIB 0x0f43
+#define META_TEXTOUT 0x0521
+/* end of metafile records */
+WINGDIAPI BOOL WINAPI DeleteMetaFile(HMETAFILE);
+WINGDIAPI BOOL WINAPI EnumMetaFile(HDC, HMETAFILE, MFENUMPROC, LPARAM);
+WINGDIAPI UINT WINAPI GetMetaFileBitsEx(HMETAFILE, UINT, LPVOID);
+WINGDIAPI HMETAFILE WINAPI SetMetaFileBitsEx(UINT, const BYTE *);
+WINGDIAPI int WINAPI EnumFontFamiliesA(HDC, LPCSTR, FONTENUMPROCA, LPARAM);
+WINGDIAPI int WINAPI EnumFontFamiliesExA(HDC, LPLOGFONTA, FONTENUMPROCA, LPARAM, DWORD);
+WINGDIAPI int WINAPI EnumFontsA(HDC, LPCSTR, FONTENUMPROCA, LPARAM);
+typedef struct tagKERNINGPAIR { WORD wFirst, wSecond; int iKernAmount; } KERNINGPAIR, *LPKERNINGPAIR;
+WINGDIAPI DWORD WINAPI GetKerningPairsA(HDC, DWORD, LPKERNINGPAIR);
+WINGDIAPI HDC WINAPI CreateDCW(LPCWSTR, LPCWSTR, LPCWSTR, const void *);
+/* ENUMLOGFONTEXDV: only its LOGFONT (first) counts */
+WINGDIAPI HFONT WINAPI CreateFontIndirectExW(const void *);
+WINGDIAPI HFONT WINAPI CreateFontIndirectExA(const void *);
+/* font files: none added (0) */
+WINGDIAPI int WINAPI AddFontResourceW(LPCWSTR);
+WINGDIAPI int WINAPI AddFontResourceA(LPCSTR);
+WINGDIAPI BOOL WINAPI RemoveFontResourceW(LPCWSTR);
+WINGDIAPI BOOL WINAPI RemoveFontResourceA(LPCSTR);
+/* enhanced metafiles: none made, none read */
+DECLARE_HANDLE(HENHMETAFILE);
+typedef struct tagENHMETAHEADER ENHMETAHEADER, *LPENHMETAHEADER;
+typedef struct tagENHMETARECORD { DWORD iType; DWORD nSize; DWORD dParm[1]; } ENHMETARECORD, *PENHMETARECORD, *LPENHMETARECORD;
+typedef int(CALLBACK *ENHMFENUMPROC)(HDC, struct tagHANDLETABLE *, const ENHMETARECORD *, int, LPARAM);
+WINGDIAPI HDC WINAPI CreateEnhMetaFileA(HDC, LPCSTR, const RECT *, LPCSTR);
+WINGDIAPI HDC WINAPI CreateEnhMetaFileW(HDC, LPCWSTR, const RECT *, LPCWSTR);
+WINGDIAPI HENHMETAFILE WINAPI CloseEnhMetaFile(HDC);
+WINGDIAPI BOOL WINAPI DeleteEnhMetaFile(HENHMETAFILE);
+WINGDIAPI BOOL WINAPI PlayEnhMetaFile(HDC, HENHMETAFILE, const RECT *);
+WINGDIAPI UINT WINAPI GetEnhMetaFileBits(HENHMETAFILE, UINT, LPBYTE);
+WINGDIAPI HENHMETAFILE WINAPI SetEnhMetaFileBits(UINT, const BYTE *);
+WINGDIAPI HENHMETAFILE WINAPI CopyEnhMetaFileA(HENHMETAFILE, LPCSTR);
+WINGDIAPI HENHMETAFILE WINAPI CopyEnhMetaFileW(HENHMETAFILE, LPCWSTR);
+WINGDIAPI UINT WINAPI GetEnhMetaFileHeader(HENHMETAFILE, UINT, LPENHMETAHEADER);
+WINGDIAPI BOOL WINAPI EnumEnhMetaFile(HDC, HENHMETAFILE, ENHMFENUMPROC, LPVOID, const RECT *);
+/* USER: older calls and A forms */
+WINUSERAPI BOOL WINAPI WinHelpW(HWND, LPCWSTR, UINT, ULONG_PTR);
+WINUSERAPI LPSTR WINAPI CharPrevA(LPCSTR, LPCSTR);
+WINUSERAPI DWORD WINAPI GetTabbedTextExtentA(HDC, LPCSTR, int, int, const INT *);
+typedef struct _devicemodeA {
+    BYTE dmDeviceName[32];
+    WORD dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
+    DWORD dmFields;
+    union {
+        struct { short dmOrientation, dmPaperSize, dmPaperLength, dmPaperWidth, dmScale, dmCopies, dmDefaultSource, dmPrintQuality; } s;
+        struct { POINTL dmPosition; DWORD dmDisplayOrientation, dmDisplayFixedOutput; } s2;
+    } u;
+    short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
+    BYTE dmFormName[32];
+    WORD dmLogPixels;
+    DWORD dmBitsPerPel, dmPelsWidth, dmPelsHeight;
+    union { DWORD dmDisplayFlags, dmNup; } u2;
+    DWORD dmDisplayFrequency, dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
+} DEVMODEA, *PDEVMODEA, *LPDEVMODEA;
+WINUSERAPI BOOL WINAPI EnumDisplaySettingsA(LPCSTR, DWORD, DEVMODEA *);
+WINUSERAPI LONG WINAPI ChangeDisplaySettingsA(DEVMODEA *, DWORD);
+WINUSERAPI LONG WINAPI ChangeDisplaySettingsExA(LPCSTR, DEVMODEA *, HWND, DWORD, LPVOID);
+WINUSERAPI BOOL WINAPI GetMenuItemRect(HWND, HMENU, UINT, LPRECT);
+WINUSERAPI BOOL WINAPI LockWorkStation(void);
+WINUSERAPI BOOL WINAPI ShutdownBlockReasonCreate(HWND, LPCWSTR);
+WINUSERAPI BOOL WINAPI ShutdownBlockReasonDestroy(HWND);
+WINGDIAPI int WINAPI GetTextFaceW(HDC, int, LPWSTR);
+WINGDIAPI int WINAPI GetTextFaceA(HDC, int, LPSTR);
+WINGDIAPI int WINAPI EnumFontFamiliesExW(HDC, LPLOGFONTW, FONTENUMPROCW, LPARAM, DWORD);
+WINGDIAPI int WINAPI EnumFontFamiliesW(HDC, LPCWSTR, FONTENUMPROCW, LPARAM);
+WINGDIAPI int WINAPI EnumFontsW(HDC, LPCWSTR, FONTENUMPROCW, LPARAM);
+WINGDIAPI int WINAPI AddFontResourceExW(LPCWSTR, DWORD, PVOID);
+WINGDIAPI BOOL WINAPI RemoveFontResourceExW(LPCWSTR, DWORD, PVOID);
+WINGDIAPI HANDLE WINAPI AddFontMemResourceEx(PVOID, DWORD, PVOID, DWORD *);
+WINGDIAPI BOOL WINAPI RemoveFontMemResourceEx(HANDLE);
+WINGDIAPI DWORD WINAPI GetGlyphOutlineW(HDC, UINT, UINT, LPGLYPHMETRICS, DWORD, LPVOID, const MAT2 *);
+WINGDIAPI UINT WINAPI GetOutlineTextMetricsW(HDC, UINT, LPVOID);
+WINGDIAPI DWORD WINAPI GetKerningPairsW(HDC, DWORD, LPVOID);
+WINGDIAPI DWORD WINAPI GetFontData(HDC, DWORD, DWORD, PVOID, DWORD);
+WINGDIAPI DWORD WINAPI GetFontUnicodeRanges(HDC, LPVOID);
+WINGDIAPI int WINAPI GetTextCharset(HDC);
+WINGDIAPI BOOL WINAPI Polygon(HDC, const POINT *, int);
+WINGDIAPI BOOL WINAPI Polyline(HDC, const POINT *, int);
+WINGDIAPI BOOL WINAPI PolylineTo(HDC, const POINT *, DWORD);
+WINGDIAPI BOOL WINAPI PolyPolygon(HDC, const POINT *, const INT *, int);
+WINGDIAPI BOOL WINAPI PolyPolyline(HDC, const POINT *, const DWORD *, DWORD);
+WINGDIAPI BOOL WINAPI PolyBezier(HDC, const POINT *, DWORD);
+WINGDIAPI BOOL WINAPI PolyBezierTo(HDC, const POINT *, DWORD);
+WINGDIAPI BOOL WINAPI Arc(HDC, int, int, int, int, int, int, int, int);
+WINGDIAPI BOOL WINAPI ArcTo(HDC, int, int, int, int, int, int, int, int);
+WINGDIAPI BOOL WINAPI Pie(HDC, int, int, int, int, int, int, int, int);
+WINGDIAPI BOOL WINAPI Chord(HDC, int, int, int, int, int, int, int, int);
+WINGDIAPI HBRUSH WINAPI CreateHatchBrush(int, COLORREF);
+WINGDIAPI HBRUSH WINAPI CreatePatternBrush(HBITMAP);
+WINGDIAPI HBRUSH WINAPI CreateDIBPatternBrushPt(const void *, UINT);
+WINGDIAPI HBRUSH WINAPI CreateBrushIndirect(const LOGBRUSH *);
+WINGDIAPI HPEN WINAPI CreatePenIndirect(const LOGPEN *);
+WINGDIAPI HPEN WINAPI ExtCreatePen(DWORD, DWORD, const LOGBRUSH *, DWORD, const DWORD *);
+WINGDIAPI BOOL WINAPI AlphaBlend(HDC, int, int, int, int, HDC, int, int, int, int, BLENDFUNCTION);
+WINGDIAPI BOOL WINAPI GdiAlphaBlend(HDC, int, int, int, int, HDC, int, int, int, int, BLENDFUNCTION);
+WINGDIAPI BOOL WINAPI TransparentBlt(HDC, int, int, int, int, HDC, int, int, int, int, UINT);
+WINGDIAPI BOOL WINAPI GdiTransparentBlt(HDC, int, int, int, int, HDC, int, int, int, int, UINT);
+WINGDIAPI BOOL WINAPI GradientFill(HDC, PTRIVERTEX, ULONG, PVOID, ULONG, ULONG);
+WINGDIAPI BOOL WINAPI GdiGradientFill(HDC, PTRIVERTEX, ULONG, PVOID, ULONG, ULONG);
+WINGDIAPI int WINAPI SetDIBits(HDC, HBITMAP, UINT, UINT, const void *, const BITMAPINFO *, UINT);
+WINGDIAPI LONG WINAPI GetBitmapBits(HBITMAP, LONG, LPVOID);
+WINGDIAPI LONG WINAPI SetBitmapBits(HBITMAP, DWORD, const void *);
+WINGDIAPI BOOL WINAPI GdiFlush(void);
+/* GDI: paths (text adds none, joins not mitred), flood fills, masks,
+   bounds and layout kept (not mirrored), placement left to right, the
+   gamma ramp kept; no ICM, no printer, metafiles fail */
+#define PT_CLOSEFIGURE 0x01
+#define PT_LINETO 0x02
+#define PT_BEZIERTO 0x04
+#define PT_MOVETO 0x06
+WINGDIAPI BOOL WINAPI BeginPath(HDC);
+WINGDIAPI BOOL WINAPI EndPath(HDC);
+WINGDIAPI BOOL WINAPI AbortPath(HDC);
+WINGDIAPI BOOL WINAPI CloseFigure(HDC);
+WINGDIAPI BOOL WINAPI FillPath(HDC);
+WINGDIAPI BOOL WINAPI StrokePath(HDC);
+WINGDIAPI BOOL WINAPI StrokeAndFillPath(HDC);
+WINGDIAPI BOOL WINAPI WidenPath(HDC);
+WINGDIAPI BOOL WINAPI FlattenPath(HDC);
+WINGDIAPI HRGN WINAPI PathToRegion(HDC);
+WINGDIAPI BOOL WINAPI SelectClipPath(HDC, int);
+WINGDIAPI int WINAPI GetPath(HDC, LPPOINT, BYTE *, int);
+WINGDIAPI BOOL WINAPI PolyDraw(HDC, const POINT *, const BYTE *, int);
+WINGDIAPI BOOL WINAPI SetMiterLimit(HDC, FLOAT, FLOAT *);
+WINGDIAPI BOOL WINAPI GetMiterLimit(HDC, FLOAT *);
+WINGDIAPI BOOL WINAPI AngleArc(HDC, int, int, DWORD, FLOAT, FLOAT);
+#define FLOODFILLBORDER 0
+#define FLOODFILLSURFACE 1
+WINGDIAPI BOOL WINAPI ExtFloodFill(HDC, int, int, COLORREF, UINT);
+WINGDIAPI BOOL WINAPI FloodFill(HDC, int, int, COLORREF);
+#define MAKEROP4(fore, back) ((DWORD)(((((DWORD)(back)) << 8) & 0xFF000000) | (fore)))
+WINGDIAPI BOOL WINAPI MaskBlt(HDC, int, int, int, int, HDC, int, int, HBITMAP, int, int, DWORD);
+WINGDIAPI BOOL WINAPI GetBrushOrgEx(HDC, LPPOINT);
+WINGDIAPI BOOL WINAPI SetPixelV(HDC, int, int, COLORREF);
+typedef VOID(CALLBACK *LINEDDAPROC)(int, int, LPARAM);
+WINGDIAPI BOOL WINAPI LineDDA(int, int, int, int, LINEDDAPROC, LPARAM);
+#define DCB_RESET 0x0001
+#define DCB_ACCUMULATE 0x0002
+#define DCB_SET (DCB_RESET | DCB_ACCUMULATE)
+#define DCB_ENABLE 0x0004
+#define DCB_DISABLE 0x0008
+WINGDIAPI UINT WINAPI GetBoundsRect(HDC, LPRECT, UINT);
+WINGDIAPI UINT WINAPI SetBoundsRect(HDC, const RECT *, UINT);
+#define LAYOUT_RTL 0x00000001
+#define LAYOUT_BITMAPORIENTATIONPRESERVED 0x00000008
+WINGDIAPI DWORD WINAPI SetLayout(HDC, DWORD);
+WINGDIAPI DWORD WINAPI GetLayout(HDC);
+WINGDIAPI DWORD WINAPI SetMapperFlags(HDC, DWORD);
+WINGDIAPI BOOL WINAPI SetTextJustification(HDC, int, int);
+WINGDIAPI int WINAPI GetTextCharsetInfo(HDC, FONTSIGNATURE *, DWORD);
+typedef struct _ABCFLOAT { FLOAT abcfA, abcfB, abcfC; } ABCFLOAT, *LPABCFLOAT;
+WINGDIAPI BOOL WINAPI GetCharABCWidthsFloatW(HDC, UINT, UINT, LPABCFLOAT);
+WINGDIAPI BOOL WINAPI GetCharABCWidthsFloatA(HDC, UINT, UINT, LPABCFLOAT);
+WINGDIAPI BOOL WINAPI GetCharABCWidthsI(HDC, UINT, UINT, LPWORD, LPABC);
+WINGDIAPI BOOL WINAPI GetTextExtentPointI(HDC, LPWORD, int, LPSIZE);
+#define GCP_MAXEXTENT 0x00100000
+#define GCPCLASS_LATIN 1
+typedef struct tagGCP_RESULTSW {
+    DWORD lStructSize;
+    LPWSTR lpOutString;
+    UINT *lpOrder;
+    int *lpDx, *lpCaretPos;
+    LPSTR lpClass;
+    LPWSTR lpGlyphs;
+    UINT nGlyphs;
+    int nMaxFit;
+} GCP_RESULTSW, *LPGCP_RESULTSW;
+typedef struct tagGCP_RESULTSA {
+    DWORD lStructSize;
+    LPSTR lpOutString;
+    UINT *lpOrder;
+    int *lpDx, *lpCaretPos;
+    LPSTR lpClass;
+    LPWSTR lpGlyphs;
+    UINT nGlyphs;
+    int nMaxFit;
+} GCP_RESULTSA, *LPGCP_RESULTSA;
+WINGDIAPI DWORD WINAPI GetCharacterPlacementW(HDC, LPCWSTR, int, int, LPGCP_RESULTSW, DWORD);
+WINGDIAPI DWORD WINAPI GetCharacterPlacementA(HDC, LPCSTR, int, int, LPGCP_RESULTSA, DWORD);
+#define SYSRGN 4
+WINGDIAPI int WINAPI GetRandomRgn(HDC, HRGN, INT);
+WINGDIAPI HRGN WINAPI CreatePolyPolygonRgn(const POINT *, const INT *, int, int);
+WINGDIAPI HBITMAP WINAPI CreateBitmapIndirect(const BITMAP *);
+WINGDIAPI BOOL WINAPI GetBitmapDimensionEx(HBITMAP, LPSIZE);
+WINGDIAPI BOOL WINAPI SetBitmapDimensionEx(HBITMAP, int, int, LPSIZE);
+typedef struct tagCOLORADJUSTMENT {
+    WORD caSize, caFlags, caIlluminantIndex, caRedGamma, caGreenGamma, caBlueGamma, caReferenceBlack, caReferenceWhite;
+    SHORT caContrast, caBrightness, caColorfulness, caRedGreenTint;
+} COLORADJUSTMENT, *LPCOLORADJUSTMENT;
+WINGDIAPI BOOL WINAPI SetColorAdjustment(HDC, const COLORADJUSTMENT *);
+WINGDIAPI BOOL WINAPI GetColorAdjustment(HDC, LPCOLORADJUSTMENT);
+WINGDIAPI DWORD WINAPI GdiSetBatchLimit(DWORD);
+WINGDIAPI BOOL WINAPI GdiComment(HDC, UINT, const BYTE *);
+WINGDIAPI BOOL WINAPI GetDeviceGammaRamp(HDC, LPVOID);
+WINGDIAPI BOOL WINAPI SetDeviceGammaRamp(HDC, LPVOID);
+#define ICM_OFF 1
+#define ICM_ON 2
+#define ICM_QUERY 3
+WINGDIAPI int WINAPI SetICMMode(HDC, int);
+WINGDIAPI BOOL WINAPI GetICMProfileW(HDC, LPDWORD, LPWSTR);
+WINGDIAPI BOOL WINAPI GetICMProfileA(HDC, LPDWORD, LPSTR);
+WINGDIAPI HDC WINAPI ResetDCW(HDC, const DEVMODEW *);
+WINGDIAPI HDC WINAPI ResetDCA(HDC, const DEVMODEA *);
+WINGDIAPI int WINAPI ExtEscape(HDC, int, int, LPCSTR, int, LPSTR);
+typedef BOOL(CALLBACK *ABORTPROC)(HDC, int);
+WINGDIAPI int WINAPI SetAbortProc(HDC, ABORTPROC);
+typedef struct tagMETAFILEPICT { LONG mm, xExt, yExt; HMETAFILE hMF; } METAFILEPICT, *LPMETAFILEPICT;
+WINGDIAPI HENHMETAFILE WINAPI SetWinMetaFileBits(UINT, const BYTE *, HDC, const METAFILEPICT *);
+WINGDIAPI UINT WINAPI GetWinMetaFileBits(HENHMETAFILE, UINT, BYTE *, INT, HDC);
+WINGDIAPI UINT WINAPI GetEnhMetaFilePaletteEntries(HENHMETAFILE, UINT, LPPALETTEENTRY);
+WINGDIAPI HENHMETAFILE WINAPI GetEnhMetaFileW(LPCWSTR);
+WINGDIAPI HENHMETAFILE WINAPI GetEnhMetaFileA(LPCSTR);
+WINGDIAPI UINT WINAPI GetEnhMetaFileDescriptionW(HENHMETAFILE, UINT, LPWSTR);
+WINGDIAPI UINT WINAPI GetEnhMetaFileDescriptionA(HENHMETAFILE, UINT, LPSTR);
+WINGDIAPI HDC WINAPI CreateMetaFileW(LPCWSTR);
+WINGDIAPI BOOL WINAPI PlayMetaFile(HDC, HMETAFILE);
+typedef struct tagHANDLETABLE { HGDIOBJ objectHandle[1]; } HANDLETABLE, *LPHANDLETABLE;
+typedef struct tagMETARECORD { DWORD rdSize; WORD rdFunction, rdParm[1]; } METARECORD, *LPMETARECORD;
+WINGDIAPI BOOL WINAPI PlayMetaFileRecord(HDC, LPHANDLETABLE, LPMETARECORD, UINT);
+WINGDIAPI HMETAFILE WINAPI CopyMetaFileW(HMETAFILE, LPCWSTR);
+WINGDIAPI HMETAFILE WINAPI CopyMetaFileA(HMETAFILE, LPCSTR);
+#ifdef UNICODE
+#define GetCharABCWidthsFloat GetCharABCWidthsFloatW
+#define GetCharacterPlacement GetCharacterPlacementW
+#define GetICMProfile GetICMProfileW
+#define ResetDC ResetDCW
+#define GetEnhMetaFile GetEnhMetaFileW
+#define GetEnhMetaFileDescription GetEnhMetaFileDescriptionW
+#define CopyMetaFile CopyMetaFileW
+#define GCP_RESULTS GCP_RESULTSW
+#else
+#define GetCharABCWidthsFloat GetCharABCWidthsFloatA
+#define GetCharacterPlacement GetCharacterPlacementA
+#define GetICMProfile GetICMProfileA
+#define ResetDC ResetDCA
+#define GetEnhMetaFile GetEnhMetaFileA
+#define GetEnhMetaFileDescription GetEnhMetaFileDescriptionA
+#define CopyMetaFile CopyMetaFileA
+#define GCP_RESULTS GCP_RESULTSA
+#endif
+
+int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int);
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int);
+
+/* Device contexts by flags, monitors listed, the clipboard
+   viewers' chain, menu items' check bitmaps, scroll bars' parts, the
+   mouse's events, hooks' records, more keys, flashing, printing to a
+   DC, accessibility states */
+#define DCX_WINDOW 0x00000001L
+#define DCX_CACHE 0x00000002L
+#define DCX_NORESETATTRS 0x00000004L
+#define DCX_CLIPCHILDREN 0x00000008L
+#define DCX_CLIPSIBLINGS 0x00000010L
+#define DCX_PARENTCLIP 0x00000020L
+#define DCX_EXCLUDERGN 0x00000040L
+#define DCX_INTERSECTRGN 0x00000080L
+#define DCX_LOCKWINDOWUPDATE 0x00000400L
+#define DCX_VALIDATE 0x00200000L
+WINUSERAPI HDC WINAPI GetDCEx(HWND, HRGN, DWORD);
+typedef BOOL(CALLBACK *MONITORENUMPROC)(HMONITOR, HDC, LPRECT, LPARAM);
+WINUSERAPI BOOL WINAPI EnumDisplayMonitors(HDC, LPCRECT, MONITORENUMPROC, LPARAM);
+#define WM_DRAWCLIPBOARD 0x0308
+#define WM_CHANGECBCHAIN 0x030D
+WINUSERAPI HWND WINAPI SetClipboardViewer(HWND);
+WINUSERAPI BOOL WINAPI ChangeClipboardChain(HWND, HWND);
+WINUSERAPI BOOL WINAPI SetMenuItemBitmaps(HMENU, UINT, UINT, HBITMAP, HBITMAP);
+typedef struct tagSCROLLBARINFO { DWORD cbSize; RECT rcScrollBar; int dxyLineButton, xyThumbTop, xyThumbBottom, reserved; DWORD rgstate[6]; } SCROLLBARINFO, *PSCROLLBARINFO, *LPSCROLLBARINFO;
+#define OBJID_HSCROLL ((LONG)0xFFFFFFFA)
+#define OBJID_VSCROLL ((LONG)0xFFFFFFFB)
+#define OBJID_CLIENT ((LONG)0xFFFFFFFC)
+WINUSERAPI BOOL WINAPI GetScrollBarInfo(HWND, LONG, PSCROLLBARINFO);
+#define STATE_SYSTEM_UNAVAILABLE 0x00000001
+#define STATE_SYSTEM_SELECTED 0x00000002
+#define STATE_SYSTEM_FOCUSED 0x00000004
+#define STATE_SYSTEM_PRESSED 0x00000008
+#define STATE_SYSTEM_CHECKED 0x00000010
+#define STATE_SYSTEM_HOTTRACKED 0x00000080
+#define STATE_SYSTEM_INVISIBLE 0x00008000
+#define STATE_SYSTEM_OFFSCREEN 0x00010000
+#define MOUSEEVENTF_MOVE 0x0001
+#define MOUSEEVENTF_LEFTDOWN 0x0002
+#define MOUSEEVENTF_LEFTUP 0x0004
+#define MOUSEEVENTF_RIGHTDOWN 0x0008
+#define MOUSEEVENTF_RIGHTUP 0x0010
+#define MOUSEEVENTF_MIDDLEDOWN 0x0020
+#define MOUSEEVENTF_MIDDLEUP 0x0040
+#define MOUSEEVENTF_WHEEL 0x0800
+#define MOUSEEVENTF_ABSOLUTE 0x8000
+typedef struct tagMSLLHOOKSTRUCT { POINT pt; DWORD mouseData, flags, time; ULONG_PTR dwExtraInfo; } MSLLHOOKSTRUCT, *LPMSLLHOOKSTRUCT, *PMSLLHOOKSTRUCT;
+typedef struct tagCWPSTRUCT { LPARAM lParam; WPARAM wParam; UINT message; HWND hwnd; } CWPSTRUCT, *PCWPSTRUCT, *LPCWPSTRUCT;
+typedef struct tagCWPRETSTRUCT { LRESULT lResult; LPARAM lParam; WPARAM wParam; UINT message; HWND hwnd; } CWPRETSTRUCT, *PCWPRETSTRUCT, *LPCWPRETSTRUCT;
+typedef struct tagPOINTS { SHORT x, y; } POINTS, *PPOINTS, *LPPOINTS;
+#define MAKEPOINTS(l) (*((POINTS *)&(l)))
+#define POINTSTOPOINT(pt, pts) { (pt).x = (LONG)(SHORT)LOWORD(*(LONG *)&(pts)); (pt).y = (LONG)(SHORT)HIWORD(*(LONG *)&(pts)); }
+#define GET_APPCOMMAND_LPARAM(l) ((short)(HIWORD(l) & ~0xF000))
+#define GET_KEYSTATE_WPARAM(w) (LOWORD(w))
+#define GET_KEYSTATE_LPARAM(l) (LOWORD(l))
+#define APPCOMMAND_BROWSER_BACKWARD 1
+#define APPCOMMAND_BROWSER_FORWARD 2
+#define APPCOMMAND_BROWSER_REFRESH 3
+#define APPCOMMAND_BROWSER_SEARCH 5
+#define APPCOMMAND_BROWSER_HOME 7
+#ifndef VK_NUMPAD1
+#define VK_NUMPAD1 0x61
+#define VK_NUMPAD2 0x62
+#define VK_NUMPAD3 0x63
+#define VK_NUMPAD4 0x64
+#define VK_NUMPAD5 0x65
+#define VK_NUMPAD6 0x66
+#define VK_NUMPAD7 0x67
+#define VK_NUMPAD8 0x68
+#define VK_NUMPAD9 0x69
+#endif
+#define VK_F13 0x7C
+#define VK_F14 0x7D
+#define VK_F15 0x7E
+#define VK_F16 0x7F
+#define VK_F17 0x80
+#define VK_F18 0x81
+#define VK_F19 0x82
+#define VK_F20 0x83
+#define VK_F21 0x84
+#define VK_F22 0x85
+#define VK_F23 0x86
+#define VK_F24 0x87
+#define VK_OEM_8 0xDF
+#define VK_OEM_102 0xE2
+typedef struct { UINT cbSize; HWND hwnd; DWORD dwFlags; UINT uCount; DWORD dwTimeout; } FLASHWINFO, *PFLASHWINFO;
+#define FLASHW_STOP 0
+#define FLASHW_CAPTION 0x00000001
+#define FLASHW_TRAY 0x00000002
+#define FLASHW_ALL (FLASHW_CAPTION | FLASHW_TRAY)
+#define FLASHW_TIMER 0x00000004
+#define FLASHW_TIMERNOFG 0x0000000C
+#define PRF_CHECKVISIBLE 0x00000001L
+#define PRF_NONCLIENT 0x00000002L
+#define PRF_CLIENT 0x00000004L
+#define PRF_ERASEBKGND 0x00000008L
+#define PRF_CHILDREN 0x00000010L
+#define PRF_OWNED 0x00000020L
+#define WM_SYNCPAINT 0x0088
+#define ODT_TAB 101
+#define ODT_LISTVIEW 102
+#define OBM_MNARROW 32739
+#define OBM_CHECK 32760
+#define OCR_NORMAL 32512
+#define OCR_IBEAM 32513
+#define OCR_WAIT 32514
+#define OCR_HAND 32649
+#ifndef BS_TYPEMASK
+#define BS_TYPEMASK 0x0000000FL
+#endif
+#define BST_HOT 0x0200
+#define LBS_COMBOBOX 0x8000L
+#ifndef LB_SELECTSTRING
+#define LB_SELECTSTRING 0x018C
+#endif
+#ifndef LB_FINDSTRINGEXACT
+#define LB_FINDSTRINGEXACT 0x01A2
+#endif
+#define EM_GETLIMITTEXT 0x00D5
+#define ENDSESSION_CRITICAL 0x40000000
+#define ENDSESSION_LOGOFF 0x80000000
+#ifndef DT_END_ELLIPSIS
+#define DT_END_ELLIPSIS 0x00008000
+#endif
+#define TPM_LAYOUTRTL 0x8000L
+typedef struct tagTPMPARAMS { UINT cbSize; RECT rcExclude; } TPMPARAMS, *LPTPMPARAMS;
+#define TME_HOVER 0x00000001
+#define SM_CYVSCROLL 20
+#define SM_CXEDGE 45
+#define SM_CYEDGE 46
+#define SM_CYSMCAPTION 51
+#define WS_EX_PALETTEWINDOW (WS_EX_WINDOWEDGE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST)
+#ifndef WS_CHILDWINDOW
+#define WS_CHILDWINDOW WS_CHILD
+#endif
+#define MSGFLT_RESET 0
+#define MSGFLT_ALLOW 1
+#define MSGFLT_DISALLOW 2
+#define MSGFLT_ADD 1
+#define MSGFLT_REMOVE 2
+typedef struct tagCHANGEFILTERSTRUCT { DWORD cbSize, ExtStatus; } CHANGEFILTERSTRUCT, *PCHANGEFILTERSTRUCT;
+WINUSERAPI BOOL WINAPI ChangeWindowMessageFilterEx(HWND, UINT, DWORD, PCHANGEFILTERSTRUCT);
+WINUSERAPI BOOL WINAPI ChangeWindowMessageFilter(UINT, DWORD);
+
+/* AnimateWindow: shown or hidden at once */
+#define AW_HOR_POSITIVE 0x00000001
+#define AW_HOR_NEGATIVE 0x00000002
+#define AW_VER_POSITIVE 0x00000004
+#define AW_VER_NEGATIVE 0x00000008
+#define AW_CENTER 0x00000010
+#define AW_HIDE 0x00010000
+#define AW_ACTIVATE 0x00020000
+#define AW_SLIDE 0x00040000
+#define AW_BLEND 0x00080000
+WINUSERAPI BOOL WINAPI AnimateWindow(HWND, DWORD, DWORD);
+WINUSERAPI BOOL WINAPI GetProcessDefaultLayout(DWORD *);
+WINUSERAPI BOOL WINAPI SetProcessDefaultLayout(DWORD);
+
+/* gestures: no touch screen, none arrive */
+#define WM_GESTURE 0x0119
+#define WM_GESTURENOTIFY 0x011A
+#define GID_BEGIN 1
+#define GID_END 2
+#define GID_ZOOM 3
+#define GID_PAN 4
+#define GID_ROTATE 5
+#define GID_TWOFINGERTAP 6
+#define GID_PRESSANDTAP 7
+#define GID_ROLLOVER GID_PRESSANDTAP
+#define GF_BEGIN 0x00000001
+#define GF_INERTIA 0x00000002
+#define GF_END 0x00000004
+#define GC_ALLGESTURES 0x00000001
+#define GC_ZOOM 0x00000001
+#define GC_PAN 0x00000001
+#define GC_PAN_WITH_SINGLE_FINGER_VERTICALLY 0x00000002
+#define GC_PAN_WITH_SINGLE_FINGER_HORIZONTALLY 0x00000004
+#define GC_PAN_WITH_GUTTER 0x00000008
+#define GC_PAN_WITH_INERTIA 0x00000010
+#define GC_ROTATE 0x00000001
+#define GC_TWOFINGERTAP 0x00000001
+#define GC_PRESSANDTAP 0x00000001
+#define GC_ROLLOVER GC_PRESSANDTAP
+#define GESTURECONFIGMAXCOUNT 256
+#define GCF_INCLUDE_ANCESTORS 0x00000001
+DECLARE_HANDLE(HGESTUREINFO);
+typedef struct tagGESTUREINFO {
+    UINT cbSize;
+    DWORD dwFlags, dwID;
+    HWND hwndTarget;
+    POINTS ptsLocation;
+    DWORD dwInstanceID, dwSequenceID;
+    ULONGLONG ullArguments;
+    UINT cbExtraArgs;
+} GESTUREINFO, *PGESTUREINFO;
+typedef struct tagGESTURENOTIFYSTRUCT {
+    UINT cbSize;
+    DWORD dwFlags;
+    HWND hwndTarget;
+    POINTS ptsLocation;
+    DWORD dwInstanceID;
+} GESTURENOTIFYSTRUCT, *PGESTURENOTIFYSTRUCT;
+typedef struct tagGESTURECONFIG { DWORD dwID, dwWant, dwBlock; } GESTURECONFIG, *PGESTURECONFIG;
+#define GID_ROTATE_ANGLE_TO_ARGUMENT(a) ((USHORT)((((a) + 2.0 * 3.14159265) / (4.0 * 3.14159265)) * 65535.0))
+#define GID_ROTATE_ANGLE_FROM_ARGUMENT(a) ((((double)(a) / 65535.0) * 4.0 * 3.14159265) - 2.0 * 3.14159265)
+WINUSERAPI BOOL WINAPI GetGestureInfo(HGESTUREINFO, PGESTUREINFO);
+WINUSERAPI BOOL WINAPI GetGestureExtraArgs(HGESTUREINFO, UINT, PBYTE);
+WINUSERAPI BOOL WINAPI CloseGestureInfoHandle(HGESTUREINFO);
+WINUSERAPI BOOL WINAPI SetGestureConfig(HWND, DWORD, UINT, PGESTURECONFIG, UINT);
+WINUSERAPI BOOL WINAPI GetGestureConfig(HWND, DWORD, DWORD, PUINT, PGESTURECONFIG, UINT);
+
+/* old metafiles from files: none read */
+HMETAFILE WINAPI GetMetaFileW(LPCWSTR);
+HMETAFILE WINAPI GetMetaFileA(LPCSTR);
+#ifdef UNICODE
+#define GetMetaFile GetMetaFileW
+#else
+#define GetMetaFile GetMetaFileA
+#endif
+
+#ifdef __cplusplus
+}
+#endif
+
+/* GUIDs (guiddef.h) and input methods (imm.h, not with NOIMM), as
+   Windows' windows.h has them */
+#include "guiddef.h"
+#ifndef NOIMM
+#include "imm.h"
+#endif
+
+/* The registry and security (ADVAPI32), as Windows' windows.h has them */
+#include "winreg.h"
+#include "winsvc.h"
+
+/* Microsoft's C runtime's formatting (_snwprintf ...), as Windows
+   programs find it through their stdio.h */
+#include "zdos_mscrt.h"
+
+/* COM and OLE Automation, the common dialogs, the shell's API and
+   network resources, as Windows' windows.h has them */
+#ifndef WIN32_LEAN_AND_MEAN
+#include "objbase.h"
+#include "commdlg.h"
+#include "shellapi.h"
+#include "winnetwk.h"
+#endif
+
+/* program files' layout (PE), as Windows' windows.h has it (winnt.h);
+   version resources (winver.h) */
+#include "winnt.h"
+#ifndef WIN32_LEAN_AND_MEAN
+#include "winver.h"
+#endif
+/* a .rc: the common controls' and dialogs' constants too (as Windows'
+   windows.h includes winresrc.h for rc) */
+#if defined(RC_INVOKED) && !defined(NOWINRES)
+#include "commctrl.h"
+#include "dlgs.h"
+#endif
+#endif

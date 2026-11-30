@@ -1,0 +1,21 @@
+# XINPUT.ZDL's export table: a section per Windows DLL it stands
+# for, in Windows 11's export order; P: for Windows' own programs
+# only (no stub).
+
+# XINPUT1_4
+X(XInputGetState)
+X(XInputSetState)
+X(XInputGetCapabilities)
+X(XInputEnable)
+X(XInputGetBatteryInformation)
+X(XInputGetKeystroke)
+X(XInputGetAudioDeviceIds)
+X(XInputGetStateEx)
+X(XInputWaitForGuideButton)
+X(XInputCancelGuideButtonWait)
+X(XInputPowerOffController)
+X(XInputGetBaseBusInformation)
+X(XInputGetCapabilitiesEx)
+
+# XINPUT1_3
+X(XInputGetDSoundAudioDeviceGuids)

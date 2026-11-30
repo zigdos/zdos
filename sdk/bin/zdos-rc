@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# zdos-rc [--arch=CPU] [-D NAME[=V]] [-I DIR] [-l LANG] IN.rc OUT.o: a
+# Win32 program's resources (menus, dialogs, strings, icons ...) as an
+# object to link in.
+# zig rc compiles the .rc (the SDK's headers seen, RC_INVOKED); the
+# object holds the .res data and hands it to KERNEL.ZDL at start-up
+# (zdos_kernel_resources), where FindResource, LoadString, LoadMenu,
+# DialogBoxParam ... find it. OUT.res: the .res only.
+# windres' forms (-i IN -o OUT, -O coff) and rc's (/d, /i) too.
+set -euo pipefail
+self=$(readlink -f "$0")
+SDK=$(cd "$(dirname "$self")/.." && pwd)
+arch=${ZDOS_ARCH:-x86_64}
+rc_args=()
+pos=()
+while [ $# -gt 0 ]; do
+    case $1 in
+        --arch=*) arch=${1#--arch=} ;;
+        -D | /d | --define) rc_args+=(/d "$2"); shift ;;
+        -D* ) rc_args+=(/d "${1#-D}") ;;
+        -I | /i | --include-dir) rc_args+=(/i "$2"); shift ;;
+        -I*) rc_args+=(/i "${1#-I}") ;;
+        -l | /l | --language) rc_args+=(/l "$2"); shift ;;
+        -i | --input) pos=("$2" "${pos[@]:1}"); shift ;;
+        -o | --output | /fo) out_opt=$2; shift ;;
+        -O | --output-format) shift ;;
+        -O*) ;;
+        -c | --codepage) rc_args+=(/c "$2"); shift ;;
+        -*) ;;
+        *) pos+=("$1") ;;
+    esac
+    shift
+done
+in=${pos[0]:-}
+out=${out_opt:-${pos[1]:-}}
+[ -n "$in" ] && [ -n "$out" ] || { echo "usage: zdos-rc [--arch=CPU] [-D NAME] [-I DIR] IN.rc OUT.o" >&2; exit 1; }
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+# the .rc's own folder first (as rc.exe), then the SDK's Win32 headers
+# (not zig rc's MinGW headers: /:auto-includes none)
+zig rc /:auto-includes none /i "$(dirname "$in")" /i "$SDK/win" /i "$SDK/src" "${rc_args[@]}" /fo "$tmp/out.res" -- "$in" >&2
+case ${out,,} in
+    *.res) cp "$tmp/out.res" "$out"; exit 0 ;;
+esac
+# A name of its own per object, so several can be linked
+tag=zdos_res_$(printf '%s' "$(readlink -f "$out")" | cksum | cut -d' ' -f1)
+cat > "$tmp/res.c" <<EOF
+/* $in's resources (zdos-rc) */
+#include <stddef.h>
+__asm__(".section .rodata.$tag,\"a\"\n"
+        ".balign 16\n"
+        ".hidden ${tag}_start\n.globl ${tag}_start\n${tag}_start:\n"
+        ".incbin \"$tmp/out.res\"\n"
+        ".hidden ${tag}_end\n.globl ${tag}_end\n${tag}_end:\n"
+        ".previous\n");
+extern const unsigned char ${tag}_start[], ${tag}_end[];
+#if defined(__x86_64__)
+#define ZDOS_WINAPI __attribute__((ms_abi))
+#elif defined(__i386__)
+#define ZDOS_WINAPI __attribute__((stdcall))
+#else
+#define ZDOS_WINAPI
+#endif
+int ZDOS_WINAPI zdos_kernel_resources(const void *, size_t);
+__attribute__((constructor)) static void ${tag}_register(void) {
+    zdos_kernel_resources(${tag}_start, (size_t)(${tag}_end - ${tag}_start));
+}
+EOF
+"$SDK/bin/zdos-cc" --arch="$arch" -c "$tmp/res.c" -o "$out"

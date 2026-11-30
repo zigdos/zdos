@@ -1,0 +1,13 @@
+# VERSION.ZDL's export table: a section per Windows DLL it stands
+# for, in Windows 11's export order; P: for Windows' own programs
+# only (no stub).
+
+# VERSION
+X(GetFileVersionInfoA)
+X(GetFileVersionInfoExW)
+X(GetFileVersionInfoSizeA)
+X(GetFileVersionInfoSizeExW)
+X(GetFileVersionInfoSizeW)
+X(GetFileVersionInfoW)
+X(VerQueryValueA)
+X(VerQueryValueW)

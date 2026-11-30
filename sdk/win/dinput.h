@@ -1,0 +1,1819 @@
+/* <dinput.h>: DirectInput 3-8 (DINPUT.ZDL): the system keyboard
+   and mouse, their state and buffered data; no game controllers,
+   no force feedback effects, no action maps. The data formats
+   (c_dfDIKeyboard ...) in -ldinput, as in dinput8.lib. */
+#pragma once
+#pragma GCC system_header
+#include "windows.h"
+#include "objbase.h"
+#ifndef DIRECTINPUT_VERSION
+#define DIRECTINPUT_VERSION 0x0800
+#endif
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* GUIDS */
+static const GUID CLSID_DirectInput __attribute__((unused)) = {0x25E609E0, 0xB259, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID CLSID_DirectInputDevice __attribute__((unused)) = {0x25E609E1, 0xB259, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID CLSID_DirectInput8 __attribute__((unused)) = {0x25E609E4, 0xB259, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID CLSID_DirectInputDevice8 __attribute__((unused)) = {0x25E609E5, 0xB259, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID IID_IDirectInputA __attribute__((unused)) = {0x89521360, 0xAA8A, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID IID_IDirectInputW __attribute__((unused)) = {0x89521361, 0xAA8A, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID IID_IDirectInput2A __attribute__((unused)) = {0x5944E662, 0xAA8A, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID IID_IDirectInput2W __attribute__((unused)) = {0x5944E663, 0xAA8A, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID IID_IDirectInput7A __attribute__((unused)) = {0x9A4CB684, 0x236D, 0x11D3, {0x8E, 0x9D, 0x00, 0xC0, 0x4F, 0x68, 0x44, 0xAE}};
+static const GUID IID_IDirectInput7W __attribute__((unused)) = {0x9A4CB685, 0x236D, 0x11D3, {0x8E, 0x9D, 0x00, 0xC0, 0x4F, 0x68, 0x44, 0xAE}};
+static const GUID IID_IDirectInput8A __attribute__((unused)) = {0xBF798030, 0x483A, 0x4DA2, {0xAA, 0x99, 0x5D, 0x64, 0xED, 0x36, 0x97, 0x00}};
+static const GUID IID_IDirectInput8W __attribute__((unused)) = {0xBF798031, 0x483A, 0x4DA2, {0xAA, 0x99, 0x5D, 0x64, 0xED, 0x36, 0x97, 0x00}};
+static const GUID IID_IDirectInputDeviceA __attribute__((unused)) = {0x5944E680, 0xC92E, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID IID_IDirectInputDeviceW __attribute__((unused)) = {0x5944E681, 0xC92E, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID IID_IDirectInputDevice2A __attribute__((unused)) = {0x5944E682, 0xC92E, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID IID_IDirectInputDevice2W __attribute__((unused)) = {0x5944E683, 0xC92E, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID IID_IDirectInputDevice7A __attribute__((unused)) = {0x57D7C6BC, 0x2356, 0x11D3, {0x8E, 0x9D, 0x00, 0xC0, 0x4F, 0x68, 0x44, 0xAE}};
+static const GUID IID_IDirectInputDevice7W __attribute__((unused)) = {0x57D7C6BD, 0x2356, 0x11D3, {0x8E, 0x9D, 0x00, 0xC0, 0x4F, 0x68, 0x44, 0xAE}};
+static const GUID IID_IDirectInputDevice8A __attribute__((unused)) = {0x54D41080, 0xDC15, 0x4833, {0xA4, 0x1B, 0x74, 0x8F, 0x73, 0xA3, 0x81, 0x79}};
+static const GUID IID_IDirectInputDevice8W __attribute__((unused)) = {0x54D41081, 0xDC15, 0x4833, {0xA4, 0x1B, 0x74, 0x8F, 0x73, 0xA3, 0x81, 0x79}};
+static const GUID IID_IDirectInputEffect __attribute__((unused)) = {0xE7E1F7C0, 0x88D2, 0x11D0, {0x9A, 0xD0, 0x00, 0xA0, 0xC9, 0xA0, 0x6E, 0x35}};
+static const GUID GUID_XAxis __attribute__((unused)) = {0xA36D02E0, 0xC9F3, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID GUID_YAxis __attribute__((unused)) = {0xA36D02E1, 0xC9F3, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID GUID_ZAxis __attribute__((unused)) = {0xA36D02E2, 0xC9F3, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID GUID_RxAxis __attribute__((unused)) = {0xA36D02F4, 0xC9F3, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID GUID_RyAxis __attribute__((unused)) = {0xA36D02F5, 0xC9F3, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID GUID_RzAxis __attribute__((unused)) = {0xA36D02E3, 0xC9F3, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID GUID_Slider __attribute__((unused)) = {0xA36D02E4, 0xC9F3, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID GUID_Button __attribute__((unused)) = {0xA36D02F0, 0xC9F3, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID GUID_Key __attribute__((unused)) = {0x55728220, 0xD33C, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID GUID_POV __attribute__((unused)) = {0xA36D02F2, 0xC9F3, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID GUID_Unknown __attribute__((unused)) = {0xA36D02F3, 0xC9F3, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID GUID_SysMouse __attribute__((unused)) = {0x6F1D2B60, 0xD5A0, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID GUID_SysKeyboard __attribute__((unused)) = {0x6F1D2B61, 0xD5A0, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID GUID_Joystick __attribute__((unused)) = {0x6F1D2B70, 0xD5A0, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID GUID_SysMouseEm __attribute__((unused)) = {0x6F1D2B80, 0xD5A0, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID GUID_SysMouseEm2 __attribute__((unused)) = {0x6F1D2B81, 0xD5A0, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID GUID_SysKeyboardEm __attribute__((unused)) = {0x6F1D2B82, 0xD5A0, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID GUID_SysKeyboardEm2 __attribute__((unused)) = {0x6F1D2B83, 0xD5A0, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID GUID_ConstantForce __attribute__((unused)) = {0x13541C20, 0x8E33, 0x11D0, {0x9A, 0xD0, 0x00, 0xA0, 0xC9, 0xA0, 0x6E, 0x35}};
+static const GUID GUID_RampForce __attribute__((unused)) = {0x13541C21, 0x8E33, 0x11D0, {0x9A, 0xD0, 0x00, 0xA0, 0xC9, 0xA0, 0x6E, 0x35}};
+static const GUID GUID_Square __attribute__((unused)) = {0x13541C22, 0x8E33, 0x11D0, {0x9A, 0xD0, 0x00, 0xA0, 0xC9, 0xA0, 0x6E, 0x35}};
+static const GUID GUID_Sine __attribute__((unused)) = {0x13541C23, 0x8E33, 0x11D0, {0x9A, 0xD0, 0x00, 0xA0, 0xC9, 0xA0, 0x6E, 0x35}};
+static const GUID GUID_Triangle __attribute__((unused)) = {0x13541C24, 0x8E33, 0x11D0, {0x9A, 0xD0, 0x00, 0xA0, 0xC9, 0xA0, 0x6E, 0x35}};
+static const GUID GUID_SawtoothUp __attribute__((unused)) = {0x13541C25, 0x8E33, 0x11D0, {0x9A, 0xD0, 0x00, 0xA0, 0xC9, 0xA0, 0x6E, 0x35}};
+static const GUID GUID_SawtoothDown __attribute__((unused)) = {0x13541C26, 0x8E33, 0x11D0, {0x9A, 0xD0, 0x00, 0xA0, 0xC9, 0xA0, 0x6E, 0x35}};
+static const GUID GUID_Spring __attribute__((unused)) = {0x13541C27, 0x8E33, 0x11D0, {0x9A, 0xD0, 0x00, 0xA0, 0xC9, 0xA0, 0x6E, 0x35}};
+static const GUID GUID_Damper __attribute__((unused)) = {0x13541C28, 0x8E33, 0x11D0, {0x9A, 0xD0, 0x00, 0xA0, 0xC9, 0xA0, 0x6E, 0x35}};
+static const GUID GUID_Inertia __attribute__((unused)) = {0x13541C29, 0x8E33, 0x11D0, {0x9A, 0xD0, 0x00, 0xA0, 0xC9, 0xA0, 0x6E, 0x35}};
+static const GUID GUID_Friction __attribute__((unused)) = {0x13541C2A, 0x8E33, 0x11D0, {0x9A, 0xD0, 0x00, 0xA0, 0xC9, 0xA0, 0x6E, 0x35}};
+static const GUID GUID_CustomForce __attribute__((unused)) = {0x13541C2B, 0x8E33, 0x11D0, {0x9A, 0xD0, 0x00, 0xA0, 0xC9, 0xA0, 0x6E, 0x35}};
+
+/* RESULTS */
+#define DI_OK S_OK
+#define DI_NOTATTACHED S_FALSE
+#define DI_BUFFEROVERFLOW S_FALSE
+#define DI_PROPNOEFFECT S_FALSE
+#define DI_NOEFFECT S_FALSE
+#define DI_POLLEDDEVICE ((HRESULT)0x00000002L)
+#define DI_DOWNLOADSKIPPED ((HRESULT)0x00000003L)
+#define DI_EFFECTRESTARTED ((HRESULT)0x00000004L)
+#define DI_TRUNCATED ((HRESULT)0x00000008L)
+#define DI_SETTINGSNOTSAVED ((HRESULT)0x0000000BL)
+#define DI_TRUNCATEDANDRESTARTED ((HRESULT)0x0000000CL)
+#define DI_WRITEPROTECT ((HRESULT)0x00000013L)
+#define DIERR_OLDDIRECTINPUTVERSION ((HRESULT)0x8007047EL)
+#define DIERR_BETADIRECTINPUTVERSION ((HRESULT)0x80070481L)
+#define DIERR_BADDRIVERVER ((HRESULT)0x80070077L)
+#define DIERR_DEVICENOTREG ((HRESULT)0x80040154L)
+#define DIERR_NOTFOUND ((HRESULT)0x80070002L)
+#define DIERR_OBJECTNOTFOUND ((HRESULT)0x80070002L)
+#define DIERR_INVALIDPARAM ((HRESULT)0x80070057L)
+#define DIERR_NOINTERFACE ((HRESULT)0x80004002L)
+#define DIERR_GENERIC ((HRESULT)0x80004005L)
+#define DIERR_OUTOFMEMORY ((HRESULT)0x8007000EL)
+#define DIERR_UNSUPPORTED ((HRESULT)0x80004001L)
+#define DIERR_NOTINITIALIZED ((HRESULT)0x80070015L)
+#define DIERR_ALREADYINITIALIZED ((HRESULT)0x800704DFL)
+#define DIERR_NOAGGREGATION ((HRESULT)0x80040110L)
+#define DIERR_OTHERAPPHASPRIO ((HRESULT)0x80070005L)
+#define DIERR_INPUTLOST ((HRESULT)0x8007001EL)
+#define DIERR_ACQUIRED ((HRESULT)0x800700AAL)
+#define DIERR_NOTACQUIRED ((HRESULT)0x8007000CL)
+#define DIERR_READONLY ((HRESULT)0x80070005L)
+#define DIERR_HANDLEEXISTS ((HRESULT)0x80070005L)
+#define DIERR_PENDING ((HRESULT)0x8000000AL)
+#define DIERR_INSUFFICIENTPRIVS ((HRESULT)0x80040200L)
+#define DIERR_DEVICEFULL ((HRESULT)0x80040201L)
+#define DIERR_MOREDATA ((HRESULT)0x80040202L)
+#define DIERR_NOTDOWNLOADED ((HRESULT)0x80040203L)
+#define DIERR_HASEFFECTS ((HRESULT)0x80040204L)
+#define DIERR_NOTEXCLUSIVEACQUIRED ((HRESULT)0x80040205L)
+#define DIERR_INCOMPLETEEFFECT ((HRESULT)0x80040206L)
+#define DIERR_NOTBUFFERED ((HRESULT)0x80040207L)
+#define DIERR_EFFECTPLAYING ((HRESULT)0x80040208L)
+#define DIERR_UNPLUGGED ((HRESULT)0x80040209L)
+#define DIERR_REPORTFULL ((HRESULT)0x8004020AL)
+#define DIERR_MAPFILEFAIL ((HRESULT)0x8004020BL)
+
+/* DEVICE TYPES: DirectInput 3-7's DIDEVTYPE_, 8's DI8DEVCLASS_ and
+   DI8DEVTYPE_ (the low byte), the subtype the next */
+#define DIDEVTYPE_DEVICE 1
+#define DIDEVTYPE_MOUSE 2
+#define DIDEVTYPE_KEYBOARD 3
+#define DIDEVTYPE_JOYSTICK 4
+#define DIDEVTYPE_HID 0x00010000
+#define DIDEVTYPEMOUSE_UNKNOWN 1
+#define DIDEVTYPEMOUSE_TRADITIONAL 2
+#define DIDEVTYPEMOUSE_FINGERSTICK 3
+#define DIDEVTYPEMOUSE_TOUCHPAD 4
+#define DIDEVTYPEMOUSE_TRACKBALL 5
+#define DIDEVTYPEKEYBOARD_UNKNOWN 0
+#define DIDEVTYPEKEYBOARD_PCXT 1
+#define DIDEVTYPEKEYBOARD_OLIVETTI 2
+#define DIDEVTYPEKEYBOARD_PCAT 3
+#define DIDEVTYPEKEYBOARD_PCENH 4
+#define DIDEVTYPEJOYSTICK_UNKNOWN 1
+#define DIDEVTYPEJOYSTICK_TRADITIONAL 2
+#define DIDEVTYPEJOYSTICK_FLIGHTSTICK 3
+#define DIDEVTYPEJOYSTICK_GAMEPAD 4
+#define DIDEVTYPEJOYSTICK_RUDDER 5
+#define DIDEVTYPEJOYSTICK_WHEEL 6
+#define DIDEVTYPEJOYSTICK_HEADTRACKER 7
+#define DI8DEVCLASS_ALL 0
+#define DI8DEVCLASS_DEVICE 1
+#define DI8DEVCLASS_POINTER 2
+#define DI8DEVCLASS_KEYBOARD 3
+#define DI8DEVCLASS_GAMECTRL 4
+#define DI8DEVTYPE_DEVICE 0x11
+#define DI8DEVTYPE_MOUSE 0x12
+#define DI8DEVTYPE_KEYBOARD 0x13
+#define DI8DEVTYPE_JOYSTICK 0x14
+#define DI8DEVTYPE_GAMEPAD 0x15
+#define DI8DEVTYPE_DRIVING 0x16
+#define DI8DEVTYPE_FLIGHT 0x17
+#define DI8DEVTYPE_1STPERSON 0x18
+#define DI8DEVTYPE_DEVICECTRL 0x19
+#define DI8DEVTYPE_SCREENPOINTER 0x1A
+#define DI8DEVTYPE_REMOTE 0x1B
+#define DI8DEVTYPE_SUPPLEMENTAL 0x1C
+#define DI8DEVTYPEMOUSE_UNKNOWN 1
+#define DI8DEVTYPEMOUSE_TRADITIONAL 2
+#define DI8DEVTYPEMOUSE_FINGERSTICK 3
+#define DI8DEVTYPEMOUSE_TOUCHPAD 4
+#define DI8DEVTYPEMOUSE_TRACKBALL 5
+#define DI8DEVTYPEMOUSE_ABSOLUTE 6
+#define DI8DEVTYPEKEYBOARD_UNKNOWN 0
+#define DI8DEVTYPEKEYBOARD_PCXT 1
+#define DI8DEVTYPEKEYBOARD_OLIVETTI 2
+#define DI8DEVTYPEKEYBOARD_PCAT 3
+#define DI8DEVTYPEKEYBOARD_PCENH 4
+#define DI8DEVTYPEJOYSTICK_LIMITED 1
+#define DI8DEVTYPEJOYSTICK_STANDARD 2
+#define DI8DEVTYPEGAMEPAD_LIMITED 1
+#define DI8DEVTYPEGAMEPAD_STANDARD 2
+#define DI8DEVTYPEGAMEPAD_TILT 3
+#define GET_DIDEVICE_TYPE(t) LOBYTE(t)
+#define GET_DIDEVICE_SUBTYPE(t) HIBYTE(t)
+
+/* EnumDevices' DIEDFL_, EnumDevicesBySemantics' DIEDBSFL_ */
+#define DIEDFL_ALLDEVICES 0x00000000
+#define DIEDFL_ATTACHEDONLY 0x00000001
+#define DIEDFL_FORCEFEEDBACK 0x00000100
+#define DIEDFL_INCLUDEALIASES 0x00010000
+#define DIEDFL_INCLUDEPHANTOMS 0x00020000
+#define DIEDFL_INCLUDEHIDDEN 0x00040000
+#define DIEDBSFL_ATTACHEDONLY 0x00000000
+#define DIEDBSFL_THISUSER 0x00000010
+#define DIEDBSFL_FORCEFEEDBACK DIEDFL_FORCEFEEDBACK
+#define DIEDBSFL_AVAILABLEDEVICES 0x00001000
+#define DIEDBSFL_MULTIMICEKEYBOARDS 0x00002000
+#define DIEDBSFL_NONGAMINGDEVICES 0x00004000
+#define DIEDBSFL_VALID 0x00007110
+#define DIEDBS_MAPPEDPRI1 0x00000001
+#define DIEDBS_MAPPEDPRI2 0x00000002
+#define DIEDBS_RECENTDEVICE 0x00000010
+#define DIEDBS_NEWDEVICE 0x00000020
+#define DIENUM_STOP 0
+#define DIENUM_CONTINUE 1
+
+/* SetCooperativeLevel's DISCL_ */
+#define DISCL_EXCLUSIVE 0x00000001
+#define DISCL_NONEXCLUSIVE 0x00000002
+#define DISCL_FOREGROUND 0x00000004
+#define DISCL_BACKGROUND 0x00000008
+#define DISCL_NOWINKEY 0x00000010
+
+/* DIDEVCAPS' DIDC_ */
+#define DIDC_ATTACHED 0x00000001
+#define DIDC_POLLEDDEVICE 0x00000002
+#define DIDC_EMULATED 0x00000004
+#define DIDC_POLLEDDATAFORMAT 0x00000008
+#define DIDC_FORCEFEEDBACK 0x00000100
+#define DIDC_FFATTACK 0x00000200
+#define DIDC_FFFADE 0x00000400
+#define DIDC_SATURATION 0x00000800
+#define DIDC_POSNEGCOEFFICIENTS 0x00001000
+#define DIDC_POSNEGSATURATION 0x00002000
+#define DIDC_DEADBAND 0x00004000
+#define DIDC_STARTDELAY 0x00008000
+#define DIDC_ALIAS 0x00010000
+#define DIDC_PHANTOM 0x00020000
+#define DIDC_HIDDEN 0x00040000
+
+/* OBJECTS: DIDFT_ types and instances, DIDOI_ flags, DIDF_ */
+#define DIDFT_ALL 0x00000000
+#define DIDFT_RELAXIS 0x00000001
+#define DIDFT_ABSAXIS 0x00000002
+#define DIDFT_AXIS 0x00000003
+#define DIDFT_PSHBUTTON 0x00000004
+#define DIDFT_TGLBUTTON 0x00000008
+#define DIDFT_BUTTON 0x0000000C
+#define DIDFT_POV 0x00000010
+#define DIDFT_COLLECTION 0x00000040
+#define DIDFT_NODATA 0x00000080
+#define DIDFT_ANYINSTANCE 0x00FFFF00
+#define DIDFT_INSTANCEMASK DIDFT_ANYINSTANCE
+#define DIDFT_MAKEINSTANCE(n) ((WORD)(n) << 8)
+#define DIDFT_GETTYPE(n) LOBYTE(n)
+#define DIDFT_GETINSTANCE(n) LOWORD((n) >> 8)
+#define DIDFT_FFACTUATOR 0x01000000
+#define DIDFT_FFEFFECTTRIGGER 0x02000000
+#define DIDFT_OUTPUT 0x10000000
+#define DIDFT_VENDORDEFINED 0x04000000
+#define DIDFT_ALIAS 0x08000000
+#define DIDFT_OPTIONAL 0x80000000
+#define DIDFT_ENUMCOLLECTION(n) ((WORD)(n) << 8)
+#define DIDFT_NOCOLLECTION 0x00FFFF00
+#define DIDOI_FFACTUATOR 0x00000001
+#define DIDOI_FFEFFECTTRIGGER 0x00000002
+#define DIDOI_POLLED 0x00008000
+#define DIDOI_ASPECTPOSITION 0x00000100
+#define DIDOI_ASPECTVELOCITY 0x00000200
+#define DIDOI_ASPECTACCEL 0x00000300
+#define DIDOI_ASPECTFORCE 0x00000400
+#define DIDOI_ASPECTMASK 0x00000F00
+#define DIDOI_GUIDISUSAGE 0x00010000
+#define DIDF_ABSAXIS 0x00000001
+#define DIDF_RELAXIS 0x00000002
+
+/* PROPERTIES: DIPROP_ (MAKEDIPROP numbers), DIPH_ */
+#ifdef __cplusplus
+#define MAKEDIPROP(prop) (*(const GUID *)(prop))
+#else
+#define MAKEDIPROP(prop) ((REFGUID)(prop))
+#endif
+#define DIPROP_BUFFERSIZE MAKEDIPROP(1)
+#define DIPROP_AXISMODE MAKEDIPROP(2)
+#define DIPROPAXISMODE_ABS 0
+#define DIPROPAXISMODE_REL 1
+#define DIPROP_GRANULARITY MAKEDIPROP(3)
+#define DIPROP_RANGE MAKEDIPROP(4)
+#define DIPROP_DEADZONE MAKEDIPROP(5)
+#define DIPROP_SATURATION MAKEDIPROP(6)
+#define DIPROP_FFGAIN MAKEDIPROP(7)
+#define DIPROP_FFLOAD MAKEDIPROP(8)
+#define DIPROP_AUTOCENTER MAKEDIPROP(9)
+#define DIPROPAUTOCENTER_OFF 0
+#define DIPROPAUTOCENTER_ON 1
+#define DIPROP_CALIBRATIONMODE MAKEDIPROP(10)
+#define DIPROPCALIBRATIONMODE_COOKED 0
+#define DIPROPCALIBRATIONMODE_RAW 1
+#define DIPROP_CALIBRATION MAKEDIPROP(11)
+#define DIPROP_GUIDANDPATH MAKEDIPROP(12)
+#define DIPROP_INSTANCENAME MAKEDIPROP(13)
+#define DIPROP_PRODUCTNAME MAKEDIPROP(14)
+#define DIPROP_JOYSTICKID MAKEDIPROP(15)
+#define DIPROP_GETPORTDISPLAYNAME MAKEDIPROP(16)
+#define DIPROP_PHYSICALRANGE MAKEDIPROP(18)
+#define DIPROP_LOGICALRANGE MAKEDIPROP(19)
+#define DIPROP_KEYNAME MAKEDIPROP(20)
+#define DIPROP_CPOINTS MAKEDIPROP(21)
+#define DIPROP_APPDATA MAKEDIPROP(22)
+#define DIPROP_SCANCODE MAKEDIPROP(23)
+#define DIPROP_VIDPID MAKEDIPROP(24)
+#define DIPROP_USERNAME MAKEDIPROP(25)
+#define DIPROP_TYPENAME MAKEDIPROP(26)
+#define DIPROPRANGE_NOMIN ((LONG)0x80000000)
+#define DIPROPRANGE_NOMAX ((LONG)0x7FFFFFFF)
+#define MAXCPOINTSNUM 8
+#define DIPH_DEVICE 0
+#define DIPH_BYOFFSET 1
+#define DIPH_BYID 2
+#define DIPH_BYUSAGE 3
+#define DIMAKEUSAGEDWORD(page, usage) (DWORD) MAKELONG(usage, page)
+
+/* DATA: GetDeviceData's DIGDD_; sequence numbers compared */
+#define DIGDD_PEEK 0x00000001
+#define DISEQUENCE_COMPARE(a, cmp, b) ((int)((a) - (b)) cmp 0)
+
+/* FORCE FEEDBACK (none here) */
+#define DI_FFNOMINALMAX 10000
+#define DI_SECONDS 1000000
+#define DI_DEGREES 100
+#define DIEFT_ALL 0x00000000
+#define DIEFT_CONSTANTFORCE 0x00000001
+#define DIEFT_RAMPFORCE 0x00000002
+#define DIEFT_PERIODIC 0x00000003
+#define DIEFT_CONDITION 0x00000004
+#define DIEFT_CUSTOMFORCE 0x00000005
+#define DIEFT_HARDWARE 0x000000FF
+#define DIEFT_FFATTACK 0x00000200
+#define DIEFT_FFFADE 0x00000400
+#define DIEFT_SATURATION 0x00000800
+#define DIEFT_POSNEGCOEFFICIENTS 0x00001000
+#define DIEFT_POSNEGSATURATION 0x00002000
+#define DIEFT_DEADBAND 0x00004000
+#define DIEFT_STARTDELAY 0x00008000
+#define DIEFT_GETTYPE(n) LOBYTE(n)
+#define DIEFF_OBJECTIDS 0x00000001
+#define DIEFF_OBJECTOFFSETS 0x00000002
+#define DIEFF_CARTESIAN 0x00000010
+#define DIEFF_POLAR 0x00000020
+#define DIEFF_SPHERICAL 0x00000040
+#define DIEP_DURATION 0x00000001
+#define DIEP_SAMPLEPERIOD 0x00000002
+#define DIEP_GAIN 0x00000004
+#define DIEP_TRIGGERBUTTON 0x00000008
+#define DIEP_TRIGGERREPEATINTERVAL 0x00000010
+#define DIEP_AXES 0x00000020
+#define DIEP_DIRECTION 0x00000040
+#define DIEP_ENVELOPE 0x00000080
+#define DIEP_TYPESPECIFICPARAMS 0x00000100
+#define DIEP_STARTDELAY 0x00000200
+#define DIEP_ALLPARAMS_DX5 0x000001FF
+#define DIEP_ALLPARAMS 0x000003FF
+#define DIEP_START 0x20000000
+#define DIEP_NORESTART 0x40000000
+#define DIEP_NODOWNLOAD 0x80000000
+#define DIEB_NOTRIGGER 0xFFFFFFFF
+#define DIES_SOLO 0x00000001
+#define DIES_NODOWNLOAD 0x80000000
+#define DIEGES_PLAYING 0x00000001
+#define DIEGES_EMULATED 0x00000002
+#define DIGFFS_EMPTY 0x00000001
+#define DIGFFS_STOPPED 0x00000002
+#define DIGFFS_PAUSED 0x00000004
+#define DIGFFS_ACTUATORSON 0x00000010
+#define DIGFFS_ACTUATORSOFF 0x00000020
+#define DIGFFS_POWERON 0x00000040
+#define DIGFFS_POWEROFF 0x00000080
+#define DIGFFS_SAFETYSWITCHON 0x00000100
+#define DIGFFS_SAFETYSWITCHOFF 0x00000200
+#define DIGFFS_USERFFSWITCHON 0x00000400
+#define DIGFFS_USERFFSWITCHOFF 0x00000800
+#define DIGFFS_DEVICELOST 0x80000000
+#define DISFFC_RESET 0x00000001
+#define DISFFC_STOPALL 0x00000002
+#define DISFFC_PAUSE 0x00000004
+#define DISFFC_CONTINUE 0x00000008
+#define DISFFC_SETACTUATORSON 0x00000010
+#define DISFFC_SETACTUATORSOFF 0x00000020
+#define DIFEF_DEFAULT 0x00000000
+#define DIFEF_INCLUDENONSTANDARD 0x00000001
+#define DIFEF_MODIFYIFNEEDED 0x00000010
+
+/* ACTION MAPS (none here) */
+#define DIDBAM_DEFAULT 0x00000000
+#define DIDBAM_PRESERVE 0x00000001
+#define DIDBAM_INITIALIZE 0x00000002
+#define DIDBAM_HWDEFAULTS 0x00000004
+#define DIDSAM_DEFAULT 0x00000000
+#define DIDSAM_NOUSER 0x00000001
+#define DIDSAM_FORCESAVE 0x00000002
+#define DICD_DEFAULT 0x00000000
+#define DICD_EDIT 0x00000001
+#define DIA_FORCEFEEDBACK 0x00000001
+#define DIA_APPMAPPED 0x00000002
+#define DIA_APPNOMAP 0x00000004
+#define DIA_NORANGE 0x00000008
+#define DIA_APPFIXED 0x00000010
+#define DIAH_UNMAPPED 0x00000000
+#define DIAH_USERCONFIG 0x00000001
+#define DIAH_APPREQUESTED 0x00000002
+#define DIAH_HWAPP 0x00000004
+#define DIAH_HWDEFAULT 0x00000008
+#define DIAH_DEFAULT 0x00000020
+#define DIAH_ERROR 0x80000000
+
+/* KEYS: DIK_ (set-1 scan codes; 0xE0's | 0x80) */
+#define DIK_ESCAPE 0x01
+#define DIK_1 0x02
+#define DIK_2 0x03
+#define DIK_3 0x04
+#define DIK_4 0x05
+#define DIK_5 0x06
+#define DIK_6 0x07
+#define DIK_7 0x08
+#define DIK_8 0x09
+#define DIK_9 0x0A
+#define DIK_0 0x0B
+#define DIK_MINUS 0x0C
+#define DIK_EQUALS 0x0D
+#define DIK_BACK 0x0E
+#define DIK_TAB 0x0F
+#define DIK_Q 0x10
+#define DIK_W 0x11
+#define DIK_E 0x12
+#define DIK_R 0x13
+#define DIK_T 0x14
+#define DIK_Y 0x15
+#define DIK_U 0x16
+#define DIK_I 0x17
+#define DIK_O 0x18
+#define DIK_P 0x19
+#define DIK_LBRACKET 0x1A
+#define DIK_RBRACKET 0x1B
+#define DIK_RETURN 0x1C
+#define DIK_LCONTROL 0x1D
+#define DIK_A 0x1E
+#define DIK_S 0x1F
+#define DIK_D 0x20
+#define DIK_F 0x21
+#define DIK_G 0x22
+#define DIK_H 0x23
+#define DIK_J 0x24
+#define DIK_K 0x25
+#define DIK_L 0x26
+#define DIK_SEMICOLON 0x27
+#define DIK_APOSTROPHE 0x28
+#define DIK_GRAVE 0x29
+#define DIK_LSHIFT 0x2A
+#define DIK_BACKSLASH 0x2B
+#define DIK_Z 0x2C
+#define DIK_X 0x2D
+#define DIK_C 0x2E
+#define DIK_V 0x2F
+#define DIK_B 0x30
+#define DIK_N 0x31
+#define DIK_M 0x32
+#define DIK_COMMA 0x33
+#define DIK_PERIOD 0x34
+#define DIK_SLASH 0x35
+#define DIK_RSHIFT 0x36
+#define DIK_MULTIPLY 0x37
+#define DIK_LMENU 0x38
+#define DIK_SPACE 0x39
+#define DIK_CAPITAL 0x3A
+#define DIK_F1 0x3B
+#define DIK_F2 0x3C
+#define DIK_F3 0x3D
+#define DIK_F4 0x3E
+#define DIK_F5 0x3F
+#define DIK_F6 0x40
+#define DIK_F7 0x41
+#define DIK_F8 0x42
+#define DIK_F9 0x43
+#define DIK_F10 0x44
+#define DIK_NUMLOCK 0x45
+#define DIK_SCROLL 0x46
+#define DIK_NUMPAD7 0x47
+#define DIK_NUMPAD8 0x48
+#define DIK_NUMPAD9 0x49
+#define DIK_SUBTRACT 0x4A
+#define DIK_NUMPAD4 0x4B
+#define DIK_NUMPAD5 0x4C
+#define DIK_NUMPAD6 0x4D
+#define DIK_ADD 0x4E
+#define DIK_NUMPAD1 0x4F
+#define DIK_NUMPAD2 0x50
+#define DIK_NUMPAD3 0x51
+#define DIK_NUMPAD0 0x52
+#define DIK_DECIMAL 0x53
+#define DIK_OEM_102 0x56
+#define DIK_F11 0x57
+#define DIK_F12 0x58
+#define DIK_F13 0x64
+#define DIK_F14 0x65
+#define DIK_F15 0x66
+#define DIK_KANA 0x70
+#define DIK_ABNT_C1 0x73
+#define DIK_CONVERT 0x79
+#define DIK_NOCONVERT 0x7B
+#define DIK_YEN 0x7D
+#define DIK_ABNT_C2 0x7E
+#define DIK_NUMPADEQUALS 0x8D
+#define DIK_PREVTRACK 0x90
+#define DIK_AT 0x91
+#define DIK_COLON 0x92
+#define DIK_UNDERLINE 0x93
+#define DIK_KANJI 0x94
+#define DIK_STOP 0x95
+#define DIK_AX 0x96
+#define DIK_UNLABELED 0x97
+#define DIK_NEXTTRACK 0x99
+#define DIK_NUMPADENTER 0x9C
+#define DIK_RCONTROL 0x9D
+#define DIK_MUTE 0xA0
+#define DIK_CALCULATOR 0xA1
+#define DIK_PLAYPAUSE 0xA2
+#define DIK_MEDIASTOP 0xA4
+#define DIK_VOLUMEDOWN 0xAE
+#define DIK_VOLUMEUP 0xB0
+#define DIK_WEBHOME 0xB2
+#define DIK_NUMPADCOMMA 0xB3
+#define DIK_DIVIDE 0xB5
+#define DIK_SYSRQ 0xB7
+#define DIK_RMENU 0xB8
+#define DIK_PAUSE 0xC5
+#define DIK_HOME 0xC7
+#define DIK_UP 0xC8
+#define DIK_PRIOR 0xC9
+#define DIK_LEFT 0xCB
+#define DIK_RIGHT 0xCD
+#define DIK_END 0xCF
+#define DIK_DOWN 0xD0
+#define DIK_NEXT 0xD1
+#define DIK_INSERT 0xD2
+#define DIK_DELETE 0xD3
+#define DIK_LWIN 0xDB
+#define DIK_RWIN 0xDC
+#define DIK_APPS 0xDD
+#define DIK_POWER 0xDE
+#define DIK_SLEEP 0xDF
+#define DIK_WAKE 0xE3
+#define DIK_WEBSEARCH 0xE5
+#define DIK_WEBFAVORITES 0xE6
+#define DIK_WEBREFRESH 0xE7
+#define DIK_WEBSTOP 0xE8
+#define DIK_WEBFORWARD 0xE9
+#define DIK_WEBBACK 0xEA
+#define DIK_MYCOMPUTER 0xEB
+#define DIK_MAIL 0xEC
+#define DIK_MEDIASELECT 0xED
+#define DIK_BACKSPACE DIK_BACK
+#define DIK_NUMPADSTAR DIK_MULTIPLY
+#define DIK_LALT DIK_LMENU
+#define DIK_CAPSLOCK DIK_CAPITAL
+#define DIK_NUMPADMINUS DIK_SUBTRACT
+#define DIK_NUMPADPLUS DIK_ADD
+#define DIK_NUMPADPERIOD DIK_DECIMAL
+#define DIK_NUMPADSLASH DIK_DIVIDE
+#define DIK_RALT DIK_RMENU
+#define DIK_UPARROW DIK_UP
+#define DIK_PGUP DIK_PRIOR
+#define DIK_LEFTARROW DIK_LEFT
+#define DIK_RIGHTARROW DIK_RIGHT
+#define DIK_DOWNARROW DIK_DOWN
+#define DIK_PGDN DIK_NEXT
+#define DIK_CIRCUMFLEX DIK_PREVTRACK
+
+/* STRUCTURES */
+typedef struct DIDEVCAPS_DX3 {
+    DWORD dwSize, dwFlags, dwDevType, dwAxes, dwButtons, dwPOVs;
+} DIDEVCAPS_DX3, *LPDIDEVCAPS_DX3;
+typedef struct DIDEVCAPS {
+    DWORD dwSize, dwFlags, dwDevType, dwAxes, dwButtons, dwPOVs;
+    DWORD dwFFSamplePeriod, dwFFMinTimeResolution, dwFirmwareRevision, dwHardwareRevision, dwFFDriverVersion;
+} DIDEVCAPS, *LPDIDEVCAPS;
+typedef const DIDEVCAPS *LPCDIDEVCAPS;
+
+typedef struct _DIOBJECTDATAFORMAT {
+    const GUID *pguid;
+    DWORD dwOfs, dwType, dwFlags;
+} DIOBJECTDATAFORMAT, *LPDIOBJECTDATAFORMAT;
+typedef const DIOBJECTDATAFORMAT *LPCDIOBJECTDATAFORMAT;
+typedef struct _DIDATAFORMAT {
+    DWORD dwSize, dwObjSize, dwFlags, dwDataSize, dwNumObjs;
+    LPDIOBJECTDATAFORMAT rgodf;
+} DIDATAFORMAT, *LPDIDATAFORMAT;
+typedef const DIDATAFORMAT *LPCDIDATAFORMAT;
+
+typedef struct DIDEVICEOBJECTDATA_DX3 {
+    DWORD dwOfs, dwData, dwTimeStamp, dwSequence;
+} DIDEVICEOBJECTDATA_DX3, *LPDIDEVICEOBJECTDATA_DX3;
+typedef const DIDEVICEOBJECTDATA_DX3 *LPCDIDEVICEOBJECTDATA_DX3;
+typedef struct DIDEVICEOBJECTDATA {
+    DWORD dwOfs, dwData, dwTimeStamp, dwSequence;
+#if DIRECTINPUT_VERSION >= 0x0800
+    UINT_PTR uAppData;
+#endif
+} DIDEVICEOBJECTDATA, *LPDIDEVICEOBJECTDATA;
+typedef const DIDEVICEOBJECTDATA *LPCDIDEVICEOBJECTDATA;
+
+typedef struct DIPROPHEADER { DWORD dwSize, dwHeaderSize, dwObj, dwHow; } DIPROPHEADER, *LPDIPROPHEADER;
+typedef const DIPROPHEADER *LPCDIPROPHEADER;
+typedef struct DIPROPDWORD { DIPROPHEADER diph; DWORD dwData; } DIPROPDWORD, *LPDIPROPDWORD;
+typedef const DIPROPDWORD *LPCDIPROPDWORD;
+typedef struct DIPROPPOINTER { DIPROPHEADER diph; UINT_PTR uData; } DIPROPPOINTER, *LPDIPROPPOINTER;
+typedef const DIPROPPOINTER *LPCDIPROPPOINTER;
+typedef struct DIPROPRANGE { DIPROPHEADER diph; LONG lMin, lMax; } DIPROPRANGE, *LPDIPROPRANGE;
+typedef const DIPROPRANGE *LPCDIPROPRANGE;
+typedef struct DIPROPCAL { DIPROPHEADER diph; LONG lMin, lCenter, lMax; } DIPROPCAL, *LPDIPROPCAL;
+typedef const DIPROPCAL *LPCDIPROPCAL;
+typedef struct DIPROPCALPOV { DIPROPHEADER diph; LONG lMin[5], lMax[5]; } DIPROPCALPOV, *LPDIPROPCALPOV;
+typedef const DIPROPCALPOV *LPCDIPROPCALPOV;
+typedef struct DIPROPGUIDANDPATH { DIPROPHEADER diph; GUID guidClass; WCHAR wszPath[MAX_PATH]; } DIPROPGUIDANDPATH, *LPDIPROPGUIDANDPATH;
+typedef const DIPROPGUIDANDPATH *LPCDIPROPGUIDANDPATH;
+typedef struct DIPROPSTRING { DIPROPHEADER diph; WCHAR wsz[MAX_PATH]; } DIPROPSTRING, *LPDIPROPSTRING;
+typedef const DIPROPSTRING *LPCDIPROPSTRING;
+typedef struct _CPOINT { LONG lP; DWORD dwLog; } CPOINT, *PCPOINT;
+typedef struct DIPROPCPOINTS { DIPROPHEADER diph; DWORD dwCPointsNum; CPOINT cp[MAXCPOINTSNUM]; } DIPROPCPOINTS, *LPDIPROPCPOINTS;
+typedef const DIPROPCPOINTS *LPCDIPROPCPOINTS;
+
+typedef struct _DIMOUSESTATE { LONG lX, lY, lZ; BYTE rgbButtons[4]; } DIMOUSESTATE, *LPDIMOUSESTATE;
+typedef struct _DIMOUSESTATE2 { LONG lX, lY, lZ; BYTE rgbButtons[8]; } DIMOUSESTATE2, *LPDIMOUSESTATE2;
+#define DIMOFS_X 0
+#define DIMOFS_Y 4
+#define DIMOFS_Z 8
+#define DIMOFS_BUTTON0 12
+#define DIMOFS_BUTTON1 13
+#define DIMOFS_BUTTON2 14
+#define DIMOFS_BUTTON3 15
+#define DIMOFS_BUTTON4 16
+#define DIMOFS_BUTTON5 17
+#define DIMOFS_BUTTON6 18
+#define DIMOFS_BUTTON7 19
+typedef struct DIJOYSTATE {
+    LONG lX, lY, lZ, lRx, lRy, lRz;
+    LONG rglSlider[2];
+    DWORD rgdwPOV[4];
+    BYTE rgbButtons[32];
+} DIJOYSTATE, *LPDIJOYSTATE;
+typedef struct DIJOYSTATE2 {
+    LONG lX, lY, lZ, lRx, lRy, lRz;
+    LONG rglSlider[2];
+    DWORD rgdwPOV[4];
+    BYTE rgbButtons[128];
+    LONG lVX, lVY, lVZ, lVRx, lVRy, lVRz;
+    LONG rglVSlider[2];
+    LONG lAX, lAY, lAZ, lARx, lARy, lARz;
+    LONG rglASlider[2];
+    LONG lFX, lFY, lFZ, lFRx, lFRy, lFRz;
+    LONG rglFSlider[2];
+} DIJOYSTATE2, *LPDIJOYSTATE2;
+#define DIJOFS_X 0
+#define DIJOFS_Y 4
+#define DIJOFS_Z 8
+#define DIJOFS_RX 12
+#define DIJOFS_RY 16
+#define DIJOFS_RZ 20
+#define DIJOFS_SLIDER(n) (24 + (n) * 4)
+#define DIJOFS_POV(n) (32 + (n) * 4)
+#define DIJOFS_BUTTON(n) (48 + (n))
+
+#define DIJOFS_BUTTON0 DIJOFS_BUTTON(0)
+#define DIJOFS_BUTTON1 DIJOFS_BUTTON(1)
+#define DIJOFS_BUTTON2 DIJOFS_BUTTON(2)
+#define DIJOFS_BUTTON3 DIJOFS_BUTTON(3)
+#define DIJOFS_BUTTON4 DIJOFS_BUTTON(4)
+#define DIJOFS_BUTTON5 DIJOFS_BUTTON(5)
+#define DIJOFS_BUTTON6 DIJOFS_BUTTON(6)
+#define DIJOFS_BUTTON7 DIJOFS_BUTTON(7)
+#define DIJOFS_BUTTON8 DIJOFS_BUTTON(8)
+#define DIJOFS_BUTTON9 DIJOFS_BUTTON(9)
+#define DIJOFS_BUTTON10 DIJOFS_BUTTON(10)
+#define DIJOFS_BUTTON11 DIJOFS_BUTTON(11)
+#define DIJOFS_BUTTON12 DIJOFS_BUTTON(12)
+#define DIJOFS_BUTTON13 DIJOFS_BUTTON(13)
+#define DIJOFS_BUTTON14 DIJOFS_BUTTON(14)
+#define DIJOFS_BUTTON15 DIJOFS_BUTTON(15)
+#define DIJOFS_BUTTON16 DIJOFS_BUTTON(16)
+#define DIJOFS_BUTTON17 DIJOFS_BUTTON(17)
+#define DIJOFS_BUTTON18 DIJOFS_BUTTON(18)
+#define DIJOFS_BUTTON19 DIJOFS_BUTTON(19)
+#define DIJOFS_BUTTON20 DIJOFS_BUTTON(20)
+#define DIJOFS_BUTTON21 DIJOFS_BUTTON(21)
+#define DIJOFS_BUTTON22 DIJOFS_BUTTON(22)
+#define DIJOFS_BUTTON23 DIJOFS_BUTTON(23)
+#define DIJOFS_BUTTON24 DIJOFS_BUTTON(24)
+#define DIJOFS_BUTTON25 DIJOFS_BUTTON(25)
+#define DIJOFS_BUTTON26 DIJOFS_BUTTON(26)
+#define DIJOFS_BUTTON27 DIJOFS_BUTTON(27)
+#define DIJOFS_BUTTON28 DIJOFS_BUTTON(28)
+#define DIJOFS_BUTTON29 DIJOFS_BUTTON(29)
+#define DIJOFS_BUTTON30 DIJOFS_BUTTON(30)
+#define DIJOFS_BUTTON31 DIJOFS_BUTTON(31)
+
+typedef struct DIENVELOPE { DWORD dwSize, dwAttackLevel, dwAttackTime, dwFadeLevel, dwFadeTime; } DIENVELOPE, *LPDIENVELOPE;
+typedef const DIENVELOPE *LPCDIENVELOPE;
+typedef struct DIEFFECT_DX5 {
+    DWORD dwSize, dwFlags, dwDuration, dwSamplePeriod, dwGain, dwTriggerButton, dwTriggerRepeatInterval, cAxes;
+    LPDWORD rgdwAxes;
+    LPLONG rglDirection;
+    LPDIENVELOPE lpEnvelope;
+    DWORD cbTypeSpecificParams;
+    LPVOID lpvTypeSpecificParams;
+} DIEFFECT_DX5, *LPDIEFFECT_DX5;
+typedef struct DIEFFECT {
+    DWORD dwSize, dwFlags, dwDuration, dwSamplePeriod, dwGain, dwTriggerButton, dwTriggerRepeatInterval, cAxes;
+    LPDWORD rgdwAxes;
+    LPLONG rglDirection;
+    LPDIENVELOPE lpEnvelope;
+    DWORD cbTypeSpecificParams;
+    LPVOID lpvTypeSpecificParams;
+    DWORD dwStartDelay;
+} DIEFFECT, *LPDIEFFECT;
+typedef const DIEFFECT *LPCDIEFFECT;
+typedef struct DICONSTANTFORCE { LONG lMagnitude; } DICONSTANTFORCE, *LPDICONSTANTFORCE;
+typedef struct DIRAMPFORCE { LONG lStart, lEnd; } DIRAMPFORCE, *LPDIRAMPFORCE;
+typedef struct DIPERIODIC { DWORD dwMagnitude; LONG lOffset; DWORD dwPhase, dwPeriod; } DIPERIODIC, *LPDIPERIODIC;
+typedef struct DICONDITION {
+    LONG lOffset, lPositiveCoefficient, lNegativeCoefficient;
+    DWORD dwPositiveSaturation, dwNegativeSaturation;
+    LONG lDeadBand;
+} DICONDITION, *LPDICONDITION;
+typedef struct DICUSTOMFORCE { DWORD cChannels, dwSamplePeriod, cSamples; LPLONG rglForceData; } DICUSTOMFORCE, *LPDICUSTOMFORCE;
+typedef struct DIEFFESCAPE {
+    DWORD dwSize, dwCommand;
+    LPVOID lpvInBuffer;
+    DWORD cbInBuffer;
+    LPVOID lpvOutBuffer;
+    DWORD cbOutBuffer;
+} DIEFFESCAPE, *LPDIEFFESCAPE;
+typedef struct DIFILEEFFECT {
+    DWORD dwSize;
+    GUID GuidEffect;
+    LPCDIEFFECT lpDiEffect;
+    CHAR szFriendlyName[MAX_PATH];
+} DIFILEEFFECT, *LPDIFILEEFFECT;
+typedef const DIFILEEFFECT *LPCDIFILEEFFECT;
+typedef DWORD D3DCOLOR;
+typedef struct _DICOLORSET {
+    DWORD dwSize;
+    D3DCOLOR cTextFore, cTextHighlight, cCalloutLine, cCalloutHighlight, cBorder, cControlFill, cHighlightFill, cAreaFill;
+} DICOLORSET, *LPDICOLORSET;
+typedef const DICOLORSET *LPCDICOLORSET;
+
+typedef struct DIDEVICEINSTANCE_DX3A {
+    DWORD dwSize;
+    GUID guidInstance, guidProduct;
+    DWORD dwDevType;
+    CHAR tszInstanceName[MAX_PATH], tszProductName[MAX_PATH];
+} DIDEVICEINSTANCE_DX3A, *LPDIDEVICEINSTANCE_DX3A;
+typedef const DIDEVICEINSTANCE_DX3A *LPCDIDEVICEINSTANCE_DX3A;
+typedef struct DIDEVICEINSTANCEA {
+    DWORD dwSize;
+    GUID guidInstance, guidProduct;
+    DWORD dwDevType;
+    CHAR tszInstanceName[MAX_PATH], tszProductName[MAX_PATH];
+    GUID guidFFDriver;
+    WORD wUsagePage, wUsage;
+} DIDEVICEINSTANCEA, *LPDIDEVICEINSTANCEA;
+typedef const DIDEVICEINSTANCEA *LPCDIDEVICEINSTANCEA;
+typedef struct DIDEVICEOBJECTINSTANCE_DX3A {
+    DWORD dwSize;
+    GUID guidType;
+    DWORD dwOfs, dwType, dwFlags;
+    CHAR tszName[MAX_PATH];
+} DIDEVICEOBJECTINSTANCE_DX3A, *LPDIDEVICEOBJECTINSTANCE_DX3A;
+typedef const DIDEVICEOBJECTINSTANCE_DX3A *LPCDIDEVICEOBJECTINSTANCE_DX3A;
+typedef struct DIDEVICEOBJECTINSTANCEA {
+    DWORD dwSize;
+    GUID guidType;
+    DWORD dwOfs, dwType, dwFlags;
+    CHAR tszName[MAX_PATH];
+    DWORD dwFFMaxForce, dwFFForceResolution;
+    WORD wCollectionNumber, wDesignatorIndex, wUsagePage, wUsage;
+    DWORD dwDimension;
+    WORD wExponent, wReportId;
+} DIDEVICEOBJECTINSTANCEA, *LPDIDEVICEOBJECTINSTANCEA;
+typedef const DIDEVICEOBJECTINSTANCEA *LPCDIDEVICEOBJECTINSTANCEA;
+typedef struct DIEFFECTINFOA {
+    DWORD dwSize;
+    GUID guid;
+    DWORD dwEffType, dwStaticParams, dwDynamicParams;
+    CHAR tszName[MAX_PATH];
+} DIEFFECTINFOA, *LPDIEFFECTINFOA;
+typedef const DIEFFECTINFOA *LPCDIEFFECTINFOA;
+typedef struct _DIACTIONA {
+    UINT_PTR uAppData;
+    DWORD dwSemantic, dwFlags;
+    union {
+        LPCSTR lptszActionName;
+        UINT uResIdString;
+    };
+    GUID guidInstance;
+    DWORD dwObjID, dwHow;
+} DIACTIONA, *LPDIACTIONA;
+typedef const DIACTIONA *LPCDIACTIONA;
+typedef struct _DIACTIONFORMATA {
+    DWORD dwSize, dwActionSize, dwDataSize, dwNumActions;
+    LPDIACTIONA rgoAction;
+    GUID guidActionMap;
+    DWORD dwGenre, dwBufferSize;
+    LONG lAxisMin, lAxisMax;
+    HINSTANCE hInstString;
+    FILETIME ftTimeStamp;
+    DWORD dwCRC;
+    CHAR tszActionMap[MAX_PATH];
+} DIACTIONFORMATA, *LPDIACTIONFORMATA;
+typedef const DIACTIONFORMATA *LPCDIACTIONFORMATA;
+typedef struct _DICONFIGUREDEVICESPARAMSA {
+    DWORD dwSize, dwcUsers;
+    LPSTR lptszUserNames;
+    DWORD dwcFormats;
+    LPDIACTIONFORMATA lprgFormats;
+    HWND hwnd;
+    DICOLORSET dics;
+    IUnknown *lpUnkDDSTarget;
+} DICONFIGUREDEVICESPARAMSA, *LPDICONFIGUREDEVICESPARAMSA;
+typedef const DICONFIGUREDEVICESPARAMSA *LPCDICONFIGUREDEVICESPARAMSA;
+typedef struct _DIDEVICEIMAGEINFOA {
+    CHAR tszImagePath[MAX_PATH];
+    DWORD dwFlags, dwViewID;
+    RECT rcOverlay;
+    DWORD dwObjID, dwcValidPts;
+    POINT rgptCalloutLine[5];
+    RECT rcCalloutRect;
+    DWORD dwTextAlign;
+} DIDEVICEIMAGEINFOA, *LPDIDEVICEIMAGEINFOA;
+typedef const DIDEVICEIMAGEINFOA *LPCDIDEVICEIMAGEINFOA;
+typedef struct _DIDEVICEIMAGEINFOHEADERA {
+    DWORD dwSize, dwSizeImageInfo, dwcViews, dwcButtons, dwcAxes, dwcPOVs, dwBufferSize, dwBufferUsed;
+    LPDIDEVICEIMAGEINFOA lprgImageInfoArray;
+} DIDEVICEIMAGEINFOHEADERA, *LPDIDEVICEIMAGEINFOHEADERA;
+typedef const DIDEVICEIMAGEINFOHEADERA *LPCDIDEVICEIMAGEINFOHEADERA;
+
+typedef struct DIDEVICEINSTANCE_DX3W {
+    DWORD dwSize;
+    GUID guidInstance, guidProduct;
+    DWORD dwDevType;
+    WCHAR tszInstanceName[MAX_PATH], tszProductName[MAX_PATH];
+} DIDEVICEINSTANCE_DX3W, *LPDIDEVICEINSTANCE_DX3W;
+typedef const DIDEVICEINSTANCE_DX3W *LPCDIDEVICEINSTANCE_DX3W;
+typedef struct DIDEVICEINSTANCEW {
+    DWORD dwSize;
+    GUID guidInstance, guidProduct;
+    DWORD dwDevType;
+    WCHAR tszInstanceName[MAX_PATH], tszProductName[MAX_PATH];
+    GUID guidFFDriver;
+    WORD wUsagePage, wUsage;
+} DIDEVICEINSTANCEW, *LPDIDEVICEINSTANCEW;
+typedef const DIDEVICEINSTANCEW *LPCDIDEVICEINSTANCEW;
+typedef struct DIDEVICEOBJECTINSTANCE_DX3W {
+    DWORD dwSize;
+    GUID guidType;
+    DWORD dwOfs, dwType, dwFlags;
+    WCHAR tszName[MAX_PATH];
+} DIDEVICEOBJECTINSTANCE_DX3W, *LPDIDEVICEOBJECTINSTANCE_DX3W;
+typedef const DIDEVICEOBJECTINSTANCE_DX3W *LPCDIDEVICEOBJECTINSTANCE_DX3W;
+typedef struct DIDEVICEOBJECTINSTANCEW {
+    DWORD dwSize;
+    GUID guidType;
+    DWORD dwOfs, dwType, dwFlags;
+    WCHAR tszName[MAX_PATH];
+    DWORD dwFFMaxForce, dwFFForceResolution;
+    WORD wCollectionNumber, wDesignatorIndex, wUsagePage, wUsage;
+    DWORD dwDimension;
+    WORD wExponent, wReportId;
+} DIDEVICEOBJECTINSTANCEW, *LPDIDEVICEOBJECTINSTANCEW;
+typedef const DIDEVICEOBJECTINSTANCEW *LPCDIDEVICEOBJECTINSTANCEW;
+typedef struct DIEFFECTINFOW {
+    DWORD dwSize;
+    GUID guid;
+    DWORD dwEffType, dwStaticParams, dwDynamicParams;
+    WCHAR tszName[MAX_PATH];
+} DIEFFECTINFOW, *LPDIEFFECTINFOW;
+typedef const DIEFFECTINFOW *LPCDIEFFECTINFOW;
+typedef struct _DIACTIONW {
+    UINT_PTR uAppData;
+    DWORD dwSemantic, dwFlags;
+    union {
+        LPCWSTR lptszActionName;
+        UINT uResIdString;
+    };
+    GUID guidInstance;
+    DWORD dwObjID, dwHow;
+} DIACTIONW, *LPDIACTIONW;
+typedef const DIACTIONW *LPCDIACTIONW;
+typedef struct _DIACTIONFORMATW {
+    DWORD dwSize, dwActionSize, dwDataSize, dwNumActions;
+    LPDIACTIONW rgoAction;
+    GUID guidActionMap;
+    DWORD dwGenre, dwBufferSize;
+    LONG lAxisMin, lAxisMax;
+    HINSTANCE hInstString;
+    FILETIME ftTimeStamp;
+    DWORD dwCRC;
+    WCHAR tszActionMap[MAX_PATH];
+} DIACTIONFORMATW, *LPDIACTIONFORMATW;
+typedef const DIACTIONFORMATW *LPCDIACTIONFORMATW;
+typedef struct _DICONFIGUREDEVICESPARAMSW {
+    DWORD dwSize, dwcUsers;
+    LPWSTR lptszUserNames;
+    DWORD dwcFormats;
+    LPDIACTIONFORMATW lprgFormats;
+    HWND hwnd;
+    DICOLORSET dics;
+    IUnknown *lpUnkDDSTarget;
+} DICONFIGUREDEVICESPARAMSW, *LPDICONFIGUREDEVICESPARAMSW;
+typedef const DICONFIGUREDEVICESPARAMSW *LPCDICONFIGUREDEVICESPARAMSW;
+typedef struct _DIDEVICEIMAGEINFOW {
+    WCHAR tszImagePath[MAX_PATH];
+    DWORD dwFlags, dwViewID;
+    RECT rcOverlay;
+    DWORD dwObjID, dwcValidPts;
+    POINT rgptCalloutLine[5];
+    RECT rcCalloutRect;
+    DWORD dwTextAlign;
+} DIDEVICEIMAGEINFOW, *LPDIDEVICEIMAGEINFOW;
+typedef const DIDEVICEIMAGEINFOW *LPCDIDEVICEIMAGEINFOW;
+typedef struct _DIDEVICEIMAGEINFOHEADERW {
+    DWORD dwSize, dwSizeImageInfo, dwcViews, dwcButtons, dwcAxes, dwcPOVs, dwBufferSize, dwBufferUsed;
+    LPDIDEVICEIMAGEINFOW lprgImageInfoArray;
+} DIDEVICEIMAGEINFOHEADERW, *LPDIDEVICEIMAGEINFOHEADERW;
+typedef const DIDEVICEIMAGEINFOHEADERW *LPCDIDEVICEIMAGEINFOHEADERW;
+
+/* THE DATA FORMATS (-ldinput's) */
+extern const DIDATAFORMAT c_dfDIMouse;
+extern const DIDATAFORMAT c_dfDIMouse2;
+extern const DIDATAFORMAT c_dfDIKeyboard;
+extern const DIDATAFORMAT c_dfDIJoystick;
+extern const DIDATAFORMAT c_dfDIJoystick2;
+
+/* INTERFACES */
+struct IDirectInputA;
+typedef struct IDirectInputA *LPDIRECTINPUTA;
+struct IDirectInputW;
+typedef struct IDirectInputW *LPDIRECTINPUTW;
+struct IDirectInput2A;
+typedef struct IDirectInput2A *LPDIRECTINPUT2A;
+struct IDirectInput2W;
+typedef struct IDirectInput2W *LPDIRECTINPUT2W;
+struct IDirectInput7A;
+typedef struct IDirectInput7A *LPDIRECTINPUT7A;
+struct IDirectInput7W;
+typedef struct IDirectInput7W *LPDIRECTINPUT7W;
+struct IDirectInput8A;
+typedef struct IDirectInput8A *LPDIRECTINPUT8A;
+struct IDirectInput8W;
+typedef struct IDirectInput8W *LPDIRECTINPUT8W;
+struct IDirectInputDeviceA;
+typedef struct IDirectInputDeviceA *LPDIRECTINPUTDEVICEA;
+struct IDirectInputDeviceW;
+typedef struct IDirectInputDeviceW *LPDIRECTINPUTDEVICEW;
+struct IDirectInputDevice2A;
+typedef struct IDirectInputDevice2A *LPDIRECTINPUTDEVICE2A;
+struct IDirectInputDevice2W;
+typedef struct IDirectInputDevice2W *LPDIRECTINPUTDEVICE2W;
+struct IDirectInputDevice7A;
+typedef struct IDirectInputDevice7A *LPDIRECTINPUTDEVICE7A;
+struct IDirectInputDevice7W;
+typedef struct IDirectInputDevice7W *LPDIRECTINPUTDEVICE7W;
+struct IDirectInputDevice8A;
+typedef struct IDirectInputDevice8A *LPDIRECTINPUTDEVICE8A;
+struct IDirectInputDevice8W;
+typedef struct IDirectInputDevice8W *LPDIRECTINPUTDEVICE8W;
+struct IDirectInputEffect;
+typedef struct IDirectInputEffect *LPDIRECTINPUTEFFECT;
+
+/* CALLBACKS */
+typedef BOOL(CALLBACK *LPDIENUMDEVICESCALLBACKA)(LPCDIDEVICEINSTANCEA, LPVOID);
+typedef BOOL(CALLBACK *LPDIENUMDEVICEOBJECTSCALLBACKA)(LPCDIDEVICEOBJECTINSTANCEA, LPVOID);
+typedef BOOL(CALLBACK *LPDIENUMEFFECTSCALLBACKA)(LPCDIEFFECTINFOA, LPVOID);
+typedef BOOL(CALLBACK *LPDIENUMDEVICESBYSEMANTICSCBA)(LPCDIDEVICEINSTANCEA, LPDIRECTINPUTDEVICE8A, DWORD, DWORD, LPVOID);
+typedef BOOL(CALLBACK *LPDIENUMDEVICESCALLBACKW)(LPCDIDEVICEINSTANCEW, LPVOID);
+typedef BOOL(CALLBACK *LPDIENUMDEVICEOBJECTSCALLBACKW)(LPCDIDEVICEOBJECTINSTANCEW, LPVOID);
+typedef BOOL(CALLBACK *LPDIENUMEFFECTSCALLBACKW)(LPCDIEFFECTINFOW, LPVOID);
+typedef BOOL(CALLBACK *LPDIENUMDEVICESBYSEMANTICSCBW)(LPCDIDEVICEINSTANCEW, LPDIRECTINPUTDEVICE8W, DWORD, DWORD, LPVOID);
+typedef BOOL(CALLBACK *LPDIENUMCREATEDEFFECTOBJECTSCALLBACK)(LPDIRECTINPUTEFFECT, LPVOID);
+typedef BOOL(CALLBACK *LPDIENUMEFFECTSINFILECALLBACK)(LPCDIFILEEFFECT, LPVOID);
+typedef BOOL(CALLBACK *LPDICONFIGUREDEVICESCALLBACK)(IUnknown *, LPVOID);
+
+#undef INTERFACE
+#define INTERFACE IDirectInputA
+DECLARE_INTERFACE_(IDirectInputA, IUnknown) {
+#ifndef __cplusplus
+    STDMETHOD(QueryInterface)(THIS_ REFIID riid, void **out) PURE;
+    STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+    STDMETHOD_(ULONG, Release)(THIS) PURE;
+#endif
+    STDMETHOD(CreateDevice)(THIS_ REFGUID rguid, LPDIRECTINPUTDEVICEA *dev, LPUNKNOWN outer) PURE;
+    STDMETHOD(EnumDevices)(THIS_ DWORD type, LPDIENUMDEVICESCALLBACKA cb, LPVOID ref, DWORD flags) PURE;
+    STDMETHOD(GetDeviceStatus)(THIS_ REFGUID rguid) PURE;
+    STDMETHOD(RunControlPanel)(THIS_ HWND owner, DWORD flags) PURE;
+    STDMETHOD(Initialize)(THIS_ HINSTANCE inst, DWORD version) PURE;
+};
+#undef INTERFACE
+
+#undef INTERFACE
+#define INTERFACE IDirectInputW
+DECLARE_INTERFACE_(IDirectInputW, IUnknown) {
+#ifndef __cplusplus
+    STDMETHOD(QueryInterface)(THIS_ REFIID riid, void **out) PURE;
+    STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+    STDMETHOD_(ULONG, Release)(THIS) PURE;
+#endif
+    STDMETHOD(CreateDevice)(THIS_ REFGUID rguid, LPDIRECTINPUTDEVICEW *dev, LPUNKNOWN outer) PURE;
+    STDMETHOD(EnumDevices)(THIS_ DWORD type, LPDIENUMDEVICESCALLBACKW cb, LPVOID ref, DWORD flags) PURE;
+    STDMETHOD(GetDeviceStatus)(THIS_ REFGUID rguid) PURE;
+    STDMETHOD(RunControlPanel)(THIS_ HWND owner, DWORD flags) PURE;
+    STDMETHOD(Initialize)(THIS_ HINSTANCE inst, DWORD version) PURE;
+};
+#undef INTERFACE
+
+#undef INTERFACE
+#define INTERFACE IDirectInput2A
+DECLARE_INTERFACE_(IDirectInput2A, IUnknown) {
+#ifndef __cplusplus
+    STDMETHOD(QueryInterface)(THIS_ REFIID riid, void **out) PURE;
+    STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+    STDMETHOD_(ULONG, Release)(THIS) PURE;
+#endif
+    STDMETHOD(CreateDevice)(THIS_ REFGUID rguid, LPDIRECTINPUTDEVICEA *dev, LPUNKNOWN outer) PURE;
+    STDMETHOD(EnumDevices)(THIS_ DWORD type, LPDIENUMDEVICESCALLBACKA cb, LPVOID ref, DWORD flags) PURE;
+    STDMETHOD(GetDeviceStatus)(THIS_ REFGUID rguid) PURE;
+    STDMETHOD(RunControlPanel)(THIS_ HWND owner, DWORD flags) PURE;
+    STDMETHOD(Initialize)(THIS_ HINSTANCE inst, DWORD version) PURE;
+    STDMETHOD(FindDevice)(THIS_ REFGUID cls, LPCSTR name, LPGUID guid) PURE;
+};
+#undef INTERFACE
+
+#undef INTERFACE
+#define INTERFACE IDirectInput2W
+DECLARE_INTERFACE_(IDirectInput2W, IUnknown) {
+#ifndef __cplusplus
+    STDMETHOD(QueryInterface)(THIS_ REFIID riid, void **out) PURE;
+    STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+    STDMETHOD_(ULONG, Release)(THIS) PURE;
+#endif
+    STDMETHOD(CreateDevice)(THIS_ REFGUID rguid, LPDIRECTINPUTDEVICEW *dev, LPUNKNOWN outer) PURE;
+    STDMETHOD(EnumDevices)(THIS_ DWORD type, LPDIENUMDEVICESCALLBACKW cb, LPVOID ref, DWORD flags) PURE;
+    STDMETHOD(GetDeviceStatus)(THIS_ REFGUID rguid) PURE;
+    STDMETHOD(RunControlPanel)(THIS_ HWND owner, DWORD flags) PURE;
+    STDMETHOD(Initialize)(THIS_ HINSTANCE inst, DWORD version) PURE;
+    STDMETHOD(FindDevice)(THIS_ REFGUID cls, LPCWSTR name, LPGUID guid) PURE;
+};
+#undef INTERFACE
+
+#undef INTERFACE
+#define INTERFACE IDirectInput7A
+DECLARE_INTERFACE_(IDirectInput7A, IUnknown) {
+#ifndef __cplusplus
+    STDMETHOD(QueryInterface)(THIS_ REFIID riid, void **out) PURE;
+    STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+    STDMETHOD_(ULONG, Release)(THIS) PURE;
+#endif
+    STDMETHOD(CreateDevice)(THIS_ REFGUID rguid, LPDIRECTINPUTDEVICEA *dev, LPUNKNOWN outer) PURE;
+    STDMETHOD(EnumDevices)(THIS_ DWORD type, LPDIENUMDEVICESCALLBACKA cb, LPVOID ref, DWORD flags) PURE;
+    STDMETHOD(GetDeviceStatus)(THIS_ REFGUID rguid) PURE;
+    STDMETHOD(RunControlPanel)(THIS_ HWND owner, DWORD flags) PURE;
+    STDMETHOD(Initialize)(THIS_ HINSTANCE inst, DWORD version) PURE;
+    STDMETHOD(FindDevice)(THIS_ REFGUID cls, LPCSTR name, LPGUID guid) PURE;
+    STDMETHOD(CreateDeviceEx)(THIS_ REFGUID rguid, REFIID riid, LPVOID *out, LPUNKNOWN outer) PURE;
+};
+#undef INTERFACE
+
+#undef INTERFACE
+#define INTERFACE IDirectInput7W
+DECLARE_INTERFACE_(IDirectInput7W, IUnknown) {
+#ifndef __cplusplus
+    STDMETHOD(QueryInterface)(THIS_ REFIID riid, void **out) PURE;
+    STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+    STDMETHOD_(ULONG, Release)(THIS) PURE;
+#endif
+    STDMETHOD(CreateDevice)(THIS_ REFGUID rguid, LPDIRECTINPUTDEVICEW *dev, LPUNKNOWN outer) PURE;
+    STDMETHOD(EnumDevices)(THIS_ DWORD type, LPDIENUMDEVICESCALLBACKW cb, LPVOID ref, DWORD flags) PURE;
+    STDMETHOD(GetDeviceStatus)(THIS_ REFGUID rguid) PURE;
+    STDMETHOD(RunControlPanel)(THIS_ HWND owner, DWORD flags) PURE;
+    STDMETHOD(Initialize)(THIS_ HINSTANCE inst, DWORD version) PURE;
+    STDMETHOD(FindDevice)(THIS_ REFGUID cls, LPCWSTR name, LPGUID guid) PURE;
+    STDMETHOD(CreateDeviceEx)(THIS_ REFGUID rguid, REFIID riid, LPVOID *out, LPUNKNOWN outer) PURE;
+};
+#undef INTERFACE
+
+#undef INTERFACE
+#define INTERFACE IDirectInput8A
+DECLARE_INTERFACE_(IDirectInput8A, IUnknown) {
+#ifndef __cplusplus
+    STDMETHOD(QueryInterface)(THIS_ REFIID riid, void **out) PURE;
+    STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+    STDMETHOD_(ULONG, Release)(THIS) PURE;
+#endif
+    STDMETHOD(CreateDevice)(THIS_ REFGUID rguid, LPDIRECTINPUTDEVICE8A *dev, LPUNKNOWN outer) PURE;
+    STDMETHOD(EnumDevices)(THIS_ DWORD type, LPDIENUMDEVICESCALLBACKA cb, LPVOID ref, DWORD flags) PURE;
+    STDMETHOD(GetDeviceStatus)(THIS_ REFGUID rguid) PURE;
+    STDMETHOD(RunControlPanel)(THIS_ HWND owner, DWORD flags) PURE;
+    STDMETHOD(Initialize)(THIS_ HINSTANCE inst, DWORD version) PURE;
+    STDMETHOD(FindDevice)(THIS_ REFGUID cls, LPCSTR name, LPGUID guid) PURE;
+    STDMETHOD(EnumDevicesBySemantics)(THIS_ LPCSTR user, LPDIACTIONFORMATA format, LPDIENUMDEVICESBYSEMANTICSCBA cb, LPVOID ref, DWORD flags) PURE;
+    STDMETHOD(ConfigureDevices)(THIS_ LPDICONFIGUREDEVICESCALLBACK cb, LPDICONFIGUREDEVICESPARAMSA params, DWORD flags, LPVOID ref) PURE;
+};
+#undef INTERFACE
+
+#undef INTERFACE
+#define INTERFACE IDirectInput8W
+DECLARE_INTERFACE_(IDirectInput8W, IUnknown) {
+#ifndef __cplusplus
+    STDMETHOD(QueryInterface)(THIS_ REFIID riid, void **out) PURE;
+    STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+    STDMETHOD_(ULONG, Release)(THIS) PURE;
+#endif
+    STDMETHOD(CreateDevice)(THIS_ REFGUID rguid, LPDIRECTINPUTDEVICE8W *dev, LPUNKNOWN outer) PURE;
+    STDMETHOD(EnumDevices)(THIS_ DWORD type, LPDIENUMDEVICESCALLBACKW cb, LPVOID ref, DWORD flags) PURE;
+    STDMETHOD(GetDeviceStatus)(THIS_ REFGUID rguid) PURE;
+    STDMETHOD(RunControlPanel)(THIS_ HWND owner, DWORD flags) PURE;
+    STDMETHOD(Initialize)(THIS_ HINSTANCE inst, DWORD version) PURE;
+    STDMETHOD(FindDevice)(THIS_ REFGUID cls, LPCWSTR name, LPGUID guid) PURE;
+    STDMETHOD(EnumDevicesBySemantics)(THIS_ LPCWSTR user, LPDIACTIONFORMATW format, LPDIENUMDEVICESBYSEMANTICSCBW cb, LPVOID ref, DWORD flags) PURE;
+    STDMETHOD(ConfigureDevices)(THIS_ LPDICONFIGUREDEVICESCALLBACK cb, LPDICONFIGUREDEVICESPARAMSW params, DWORD flags, LPVOID ref) PURE;
+};
+#undef INTERFACE
+
+#undef INTERFACE
+#define INTERFACE IDirectInputDeviceA
+DECLARE_INTERFACE_(IDirectInputDeviceA, IUnknown) {
+#ifndef __cplusplus
+    STDMETHOD(QueryInterface)(THIS_ REFIID riid, void **out) PURE;
+    STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+    STDMETHOD_(ULONG, Release)(THIS) PURE;
+#endif
+    STDMETHOD(GetCapabilities)(THIS_ LPDIDEVCAPS caps) PURE;
+    STDMETHOD(EnumObjects)(THIS_ LPDIENUMDEVICEOBJECTSCALLBACKA cb, LPVOID ref, DWORD flags) PURE;
+    STDMETHOD(GetProperty)(THIS_ REFGUID prop, LPDIPROPHEADER header) PURE;
+    STDMETHOD(SetProperty)(THIS_ REFGUID prop, LPCDIPROPHEADER header) PURE;
+    STDMETHOD(Acquire)(THIS) PURE;
+    STDMETHOD(Unacquire)(THIS) PURE;
+    STDMETHOD(GetDeviceState)(THIS_ DWORD size, LPVOID data) PURE;
+    STDMETHOD(GetDeviceData)(THIS_ DWORD size, LPDIDEVICEOBJECTDATA data, LPDWORD inout, DWORD flags) PURE;
+    STDMETHOD(SetDataFormat)(THIS_ LPCDIDATAFORMAT format) PURE;
+    STDMETHOD(SetEventNotification)(THIS_ HANDLE event) PURE;
+    STDMETHOD(SetCooperativeLevel)(THIS_ HWND hwnd, DWORD level) PURE;
+    STDMETHOD(GetObjectInfo)(THIS_ LPDIDEVICEOBJECTINSTANCEA info, DWORD obj, DWORD how) PURE;
+    STDMETHOD(GetDeviceInfo)(THIS_ LPDIDEVICEINSTANCEA info) PURE;
+    STDMETHOD(RunControlPanel)(THIS_ HWND owner, DWORD flags) PURE;
+    STDMETHOD(Initialize)(THIS_ HINSTANCE inst, DWORD version, REFGUID rguid) PURE;
+};
+#undef INTERFACE
+
+#undef INTERFACE
+#define INTERFACE IDirectInputDeviceW
+DECLARE_INTERFACE_(IDirectInputDeviceW, IUnknown) {
+#ifndef __cplusplus
+    STDMETHOD(QueryInterface)(THIS_ REFIID riid, void **out) PURE;
+    STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+    STDMETHOD_(ULONG, Release)(THIS) PURE;
+#endif
+    STDMETHOD(GetCapabilities)(THIS_ LPDIDEVCAPS caps) PURE;
+    STDMETHOD(EnumObjects)(THIS_ LPDIENUMDEVICEOBJECTSCALLBACKW cb, LPVOID ref, DWORD flags) PURE;
+    STDMETHOD(GetProperty)(THIS_ REFGUID prop, LPDIPROPHEADER header) PURE;
+    STDMETHOD(SetProperty)(THIS_ REFGUID prop, LPCDIPROPHEADER header) PURE;
+    STDMETHOD(Acquire)(THIS) PURE;
+    STDMETHOD(Unacquire)(THIS) PURE;
+    STDMETHOD(GetDeviceState)(THIS_ DWORD size, LPVOID data) PURE;
+    STDMETHOD(GetDeviceData)(THIS_ DWORD size, LPDIDEVICEOBJECTDATA data, LPDWORD inout, DWORD flags) PURE;
+    STDMETHOD(SetDataFormat)(THIS_ LPCDIDATAFORMAT format) PURE;
+    STDMETHOD(SetEventNotification)(THIS_ HANDLE event) PURE;
+    STDMETHOD(SetCooperativeLevel)(THIS_ HWND hwnd, DWORD level) PURE;
+    STDMETHOD(GetObjectInfo)(THIS_ LPDIDEVICEOBJECTINSTANCEW info, DWORD obj, DWORD how) PURE;
+    STDMETHOD(GetDeviceInfo)(THIS_ LPDIDEVICEINSTANCEW info) PURE;
+    STDMETHOD(RunControlPanel)(THIS_ HWND owner, DWORD flags) PURE;
+    STDMETHOD(Initialize)(THIS_ HINSTANCE inst, DWORD version, REFGUID rguid) PURE;
+};
+#undef INTERFACE
+
+#undef INTERFACE
+#define INTERFACE IDirectInputDevice2A
+DECLARE_INTERFACE_(IDirectInputDevice2A, IUnknown) {
+#ifndef __cplusplus
+    STDMETHOD(QueryInterface)(THIS_ REFIID riid, void **out) PURE;
+    STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+    STDMETHOD_(ULONG, Release)(THIS) PURE;
+#endif
+    STDMETHOD(GetCapabilities)(THIS_ LPDIDEVCAPS caps) PURE;
+    STDMETHOD(EnumObjects)(THIS_ LPDIENUMDEVICEOBJECTSCALLBACKA cb, LPVOID ref, DWORD flags) PURE;
+    STDMETHOD(GetProperty)(THIS_ REFGUID prop, LPDIPROPHEADER header) PURE;
+    STDMETHOD(SetProperty)(THIS_ REFGUID prop, LPCDIPROPHEADER header) PURE;
+    STDMETHOD(Acquire)(THIS) PURE;
+    STDMETHOD(Unacquire)(THIS) PURE;
+    STDMETHOD(GetDeviceState)(THIS_ DWORD size, LPVOID data) PURE;
+    STDMETHOD(GetDeviceData)(THIS_ DWORD size, LPDIDEVICEOBJECTDATA data, LPDWORD inout, DWORD flags) PURE;
+    STDMETHOD(SetDataFormat)(THIS_ LPCDIDATAFORMAT format) PURE;
+    STDMETHOD(SetEventNotification)(THIS_ HANDLE event) PURE;
+    STDMETHOD(SetCooperativeLevel)(THIS_ HWND hwnd, DWORD level) PURE;
+    STDMETHOD(GetObjectInfo)(THIS_ LPDIDEVICEOBJECTINSTANCEA info, DWORD obj, DWORD how) PURE;
+    STDMETHOD(GetDeviceInfo)(THIS_ LPDIDEVICEINSTANCEA info) PURE;
+    STDMETHOD(RunControlPanel)(THIS_ HWND owner, DWORD flags) PURE;
+    STDMETHOD(Initialize)(THIS_ HINSTANCE inst, DWORD version, REFGUID rguid) PURE;
+    STDMETHOD(CreateEffect)(THIS_ REFGUID rguid, LPCDIEFFECT effect, LPDIRECTINPUTEFFECT *out, LPUNKNOWN outer) PURE;
+    STDMETHOD(EnumEffects)(THIS_ LPDIENUMEFFECTSCALLBACKA cb, LPVOID ref, DWORD type) PURE;
+    STDMETHOD(GetEffectInfo)(THIS_ LPDIEFFECTINFOA info, REFGUID rguid) PURE;
+    STDMETHOD(GetForceFeedbackState)(THIS_ LPDWORD state) PURE;
+    STDMETHOD(SendForceFeedbackCommand)(THIS_ DWORD command) PURE;
+    STDMETHOD(EnumCreatedEffectObjects)(THIS_ LPDIENUMCREATEDEFFECTOBJECTSCALLBACK cb, LPVOID ref, DWORD flags) PURE;
+    STDMETHOD(Escape)(THIS_ LPDIEFFESCAPE escape) PURE;
+    STDMETHOD(Poll)(THIS) PURE;
+    STDMETHOD(SendDeviceData)(THIS_ DWORD size, LPCDIDEVICEOBJECTDATA data, LPDWORD inout, DWORD flags) PURE;
+};
+#undef INTERFACE
+
+#undef INTERFACE
+#define INTERFACE IDirectInputDevice2W
+DECLARE_INTERFACE_(IDirectInputDevice2W, IUnknown) {
+#ifndef __cplusplus
+    STDMETHOD(QueryInterface)(THIS_ REFIID riid, void **out) PURE;
+    STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+    STDMETHOD_(ULONG, Release)(THIS) PURE;
+#endif
+    STDMETHOD(GetCapabilities)(THIS_ LPDIDEVCAPS caps) PURE;
+    STDMETHOD(EnumObjects)(THIS_ LPDIENUMDEVICEOBJECTSCALLBACKW cb, LPVOID ref, DWORD flags) PURE;
+    STDMETHOD(GetProperty)(THIS_ REFGUID prop, LPDIPROPHEADER header) PURE;
+    STDMETHOD(SetProperty)(THIS_ REFGUID prop, LPCDIPROPHEADER header) PURE;
+    STDMETHOD(Acquire)(THIS) PURE;
+    STDMETHOD(Unacquire)(THIS) PURE;
+    STDMETHOD(GetDeviceState)(THIS_ DWORD size, LPVOID data) PURE;
+    STDMETHOD(GetDeviceData)(THIS_ DWORD size, LPDIDEVICEOBJECTDATA data, LPDWORD inout, DWORD flags) PURE;
+    STDMETHOD(SetDataFormat)(THIS_ LPCDIDATAFORMAT format) PURE;
+    STDMETHOD(SetEventNotification)(THIS_ HANDLE event) PURE;
+    STDMETHOD(SetCooperativeLevel)(THIS_ HWND hwnd, DWORD level) PURE;
+    STDMETHOD(GetObjectInfo)(THIS_ LPDIDEVICEOBJECTINSTANCEW info, DWORD obj, DWORD how) PURE;
+    STDMETHOD(GetDeviceInfo)(THIS_ LPDIDEVICEINSTANCEW info) PURE;
+    STDMETHOD(RunControlPanel)(THIS_ HWND owner, DWORD flags) PURE;
+    STDMETHOD(Initialize)(THIS_ HINSTANCE inst, DWORD version, REFGUID rguid) PURE;
+    STDMETHOD(CreateEffect)(THIS_ REFGUID rguid, LPCDIEFFECT effect, LPDIRECTINPUTEFFECT *out, LPUNKNOWN outer) PURE;
+    STDMETHOD(EnumEffects)(THIS_ LPDIENUMEFFECTSCALLBACKW cb, LPVOID ref, DWORD type) PURE;
+    STDMETHOD(GetEffectInfo)(THIS_ LPDIEFFECTINFOW info, REFGUID rguid) PURE;
+    STDMETHOD(GetForceFeedbackState)(THIS_ LPDWORD state) PURE;
+    STDMETHOD(SendForceFeedbackCommand)(THIS_ DWORD command) PURE;
+    STDMETHOD(EnumCreatedEffectObjects)(THIS_ LPDIENUMCREATEDEFFECTOBJECTSCALLBACK cb, LPVOID ref, DWORD flags) PURE;
+    STDMETHOD(Escape)(THIS_ LPDIEFFESCAPE escape) PURE;
+    STDMETHOD(Poll)(THIS) PURE;
+    STDMETHOD(SendDeviceData)(THIS_ DWORD size, LPCDIDEVICEOBJECTDATA data, LPDWORD inout, DWORD flags) PURE;
+};
+#undef INTERFACE
+
+#undef INTERFACE
+#define INTERFACE IDirectInputDevice7A
+DECLARE_INTERFACE_(IDirectInputDevice7A, IUnknown) {
+#ifndef __cplusplus
+    STDMETHOD(QueryInterface)(THIS_ REFIID riid, void **out) PURE;
+    STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+    STDMETHOD_(ULONG, Release)(THIS) PURE;
+#endif
+    STDMETHOD(GetCapabilities)(THIS_ LPDIDEVCAPS caps) PURE;
+    STDMETHOD(EnumObjects)(THIS_ LPDIENUMDEVICEOBJECTSCALLBACKA cb, LPVOID ref, DWORD flags) PURE;
+    STDMETHOD(GetProperty)(THIS_ REFGUID prop, LPDIPROPHEADER header) PURE;
+    STDMETHOD(SetProperty)(THIS_ REFGUID prop, LPCDIPROPHEADER header) PURE;
+    STDMETHOD(Acquire)(THIS) PURE;
+    STDMETHOD(Unacquire)(THIS) PURE;
+    STDMETHOD(GetDeviceState)(THIS_ DWORD size, LPVOID data) PURE;
+    STDMETHOD(GetDeviceData)(THIS_ DWORD size, LPDIDEVICEOBJECTDATA data, LPDWORD inout, DWORD flags) PURE;
+    STDMETHOD(SetDataFormat)(THIS_ LPCDIDATAFORMAT format) PURE;
+    STDMETHOD(SetEventNotification)(THIS_ HANDLE event) PURE;
+    STDMETHOD(SetCooperativeLevel)(THIS_ HWND hwnd, DWORD level) PURE;
+    STDMETHOD(GetObjectInfo)(THIS_ LPDIDEVICEOBJECTINSTANCEA info, DWORD obj, DWORD how) PURE;
+    STDMETHOD(GetDeviceInfo)(THIS_ LPDIDEVICEINSTANCEA info) PURE;
+    STDMETHOD(RunControlPanel)(THIS_ HWND owner, DWORD flags) PURE;
+    STDMETHOD(Initialize)(THIS_ HINSTANCE inst, DWORD version, REFGUID rguid) PURE;
+    STDMETHOD(CreateEffect)(THIS_ REFGUID rguid, LPCDIEFFECT effect, LPDIRECTINPUTEFFECT *out, LPUNKNOWN outer) PURE;
+    STDMETHOD(EnumEffects)(THIS_ LPDIENUMEFFECTSCALLBACKA cb, LPVOID ref, DWORD type) PURE;
+    STDMETHOD(GetEffectInfo)(THIS_ LPDIEFFECTINFOA info, REFGUID rguid) PURE;
+    STDMETHOD(GetForceFeedbackState)(THIS_ LPDWORD state) PURE;
+    STDMETHOD(SendForceFeedbackCommand)(THIS_ DWORD command) PURE;
+    STDMETHOD(EnumCreatedEffectObjects)(THIS_ LPDIENUMCREATEDEFFECTOBJECTSCALLBACK cb, LPVOID ref, DWORD flags) PURE;
+    STDMETHOD(Escape)(THIS_ LPDIEFFESCAPE escape) PURE;
+    STDMETHOD(Poll)(THIS) PURE;
+    STDMETHOD(SendDeviceData)(THIS_ DWORD size, LPCDIDEVICEOBJECTDATA data, LPDWORD inout, DWORD flags) PURE;
+    STDMETHOD(EnumEffectsInFile)(THIS_ LPCSTR file, LPDIENUMEFFECTSINFILECALLBACK cb, LPVOID ref, DWORD flags) PURE;
+    STDMETHOD(WriteEffectToFile)(THIS_ LPCSTR file, DWORD n, LPDIFILEEFFECT effects, DWORD flags) PURE;
+};
+#undef INTERFACE
+
+#undef INTERFACE
+#define INTERFACE IDirectInputDevice7W
+DECLARE_INTERFACE_(IDirectInputDevice7W, IUnknown) {
+#ifndef __cplusplus
+    STDMETHOD(QueryInterface)(THIS_ REFIID riid, void **out) PURE;
+    STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+    STDMETHOD_(ULONG, Release)(THIS) PURE;
+#endif
+    STDMETHOD(GetCapabilities)(THIS_ LPDIDEVCAPS caps) PURE;
+    STDMETHOD(EnumObjects)(THIS_ LPDIENUMDEVICEOBJECTSCALLBACKW cb, LPVOID ref, DWORD flags) PURE;
+    STDMETHOD(GetProperty)(THIS_ REFGUID prop, LPDIPROPHEADER header) PURE;
+    STDMETHOD(SetProperty)(THIS_ REFGUID prop, LPCDIPROPHEADER header) PURE;
+    STDMETHOD(Acquire)(THIS) PURE;
+    STDMETHOD(Unacquire)(THIS) PURE;
+    STDMETHOD(GetDeviceState)(THIS_ DWORD size, LPVOID data) PURE;
+    STDMETHOD(GetDeviceData)(THIS_ DWORD size, LPDIDEVICEOBJECTDATA data, LPDWORD inout, DWORD flags) PURE;
+    STDMETHOD(SetDataFormat)(THIS_ LPCDIDATAFORMAT format) PURE;
+    STDMETHOD(SetEventNotification)(THIS_ HANDLE event) PURE;
+    STDMETHOD(SetCooperativeLevel)(THIS_ HWND hwnd, DWORD level) PURE;
+    STDMETHOD(GetObjectInfo)(THIS_ LPDIDEVICEOBJECTINSTANCEW info, DWORD obj, DWORD how) PURE;
+    STDMETHOD(GetDeviceInfo)(THIS_ LPDIDEVICEINSTANCEW info) PURE;
+    STDMETHOD(RunControlPanel)(THIS_ HWND owner, DWORD flags) PURE;
+    STDMETHOD(Initialize)(THIS_ HINSTANCE inst, DWORD version, REFGUID rguid) PURE;
+    STDMETHOD(CreateEffect)(THIS_ REFGUID rguid, LPCDIEFFECT effect, LPDIRECTINPUTEFFECT *out, LPUNKNOWN outer) PURE;
+    STDMETHOD(EnumEffects)(THIS_ LPDIENUMEFFECTSCALLBACKW cb, LPVOID ref, DWORD type) PURE;
+    STDMETHOD(GetEffectInfo)(THIS_ LPDIEFFECTINFOW info, REFGUID rguid) PURE;
+    STDMETHOD(GetForceFeedbackState)(THIS_ LPDWORD state) PURE;
+    STDMETHOD(SendForceFeedbackCommand)(THIS_ DWORD command) PURE;
+    STDMETHOD(EnumCreatedEffectObjects)(THIS_ LPDIENUMCREATEDEFFECTOBJECTSCALLBACK cb, LPVOID ref, DWORD flags) PURE;
+    STDMETHOD(Escape)(THIS_ LPDIEFFESCAPE escape) PURE;
+    STDMETHOD(Poll)(THIS) PURE;
+    STDMETHOD(SendDeviceData)(THIS_ DWORD size, LPCDIDEVICEOBJECTDATA data, LPDWORD inout, DWORD flags) PURE;
+    STDMETHOD(EnumEffectsInFile)(THIS_ LPCWSTR file, LPDIENUMEFFECTSINFILECALLBACK cb, LPVOID ref, DWORD flags) PURE;
+    STDMETHOD(WriteEffectToFile)(THIS_ LPCWSTR file, DWORD n, LPDIFILEEFFECT effects, DWORD flags) PURE;
+};
+#undef INTERFACE
+
+#undef INTERFACE
+#define INTERFACE IDirectInputDevice8A
+DECLARE_INTERFACE_(IDirectInputDevice8A, IUnknown) {
+#ifndef __cplusplus
+    STDMETHOD(QueryInterface)(THIS_ REFIID riid, void **out) PURE;
+    STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+    STDMETHOD_(ULONG, Release)(THIS) PURE;
+#endif
+    STDMETHOD(GetCapabilities)(THIS_ LPDIDEVCAPS caps) PURE;
+    STDMETHOD(EnumObjects)(THIS_ LPDIENUMDEVICEOBJECTSCALLBACKA cb, LPVOID ref, DWORD flags) PURE;
+    STDMETHOD(GetProperty)(THIS_ REFGUID prop, LPDIPROPHEADER header) PURE;
+    STDMETHOD(SetProperty)(THIS_ REFGUID prop, LPCDIPROPHEADER header) PURE;
+    STDMETHOD(Acquire)(THIS) PURE;
+    STDMETHOD(Unacquire)(THIS) PURE;
+    STDMETHOD(GetDeviceState)(THIS_ DWORD size, LPVOID data) PURE;
+    STDMETHOD(GetDeviceData)(THIS_ DWORD size, LPDIDEVICEOBJECTDATA data, LPDWORD inout, DWORD flags) PURE;
+    STDMETHOD(SetDataFormat)(THIS_ LPCDIDATAFORMAT format) PURE;
+    STDMETHOD(SetEventNotification)(THIS_ HANDLE event) PURE;
+    STDMETHOD(SetCooperativeLevel)(THIS_ HWND hwnd, DWORD level) PURE;
+    STDMETHOD(GetObjectInfo)(THIS_ LPDIDEVICEOBJECTINSTANCEA info, DWORD obj, DWORD how) PURE;
+    STDMETHOD(GetDeviceInfo)(THIS_ LPDIDEVICEINSTANCEA info) PURE;
+    STDMETHOD(RunControlPanel)(THIS_ HWND owner, DWORD flags) PURE;
+    STDMETHOD(Initialize)(THIS_ HINSTANCE inst, DWORD version, REFGUID rguid) PURE;
+    STDMETHOD(CreateEffect)(THIS_ REFGUID rguid, LPCDIEFFECT effect, LPDIRECTINPUTEFFECT *out, LPUNKNOWN outer) PURE;
+    STDMETHOD(EnumEffects)(THIS_ LPDIENUMEFFECTSCALLBACKA cb, LPVOID ref, DWORD type) PURE;
+    STDMETHOD(GetEffectInfo)(THIS_ LPDIEFFECTINFOA info, REFGUID rguid) PURE;
+    STDMETHOD(GetForceFeedbackState)(THIS_ LPDWORD state) PURE;
+    STDMETHOD(SendForceFeedbackCommand)(THIS_ DWORD command) PURE;
+    STDMETHOD(EnumCreatedEffectObjects)(THIS_ LPDIENUMCREATEDEFFECTOBJECTSCALLBACK cb, LPVOID ref, DWORD flags) PURE;
+    STDMETHOD(Escape)(THIS_ LPDIEFFESCAPE escape) PURE;
+    STDMETHOD(Poll)(THIS) PURE;
+    STDMETHOD(SendDeviceData)(THIS_ DWORD size, LPCDIDEVICEOBJECTDATA data, LPDWORD inout, DWORD flags) PURE;
+    STDMETHOD(EnumEffectsInFile)(THIS_ LPCSTR file, LPDIENUMEFFECTSINFILECALLBACK cb, LPVOID ref, DWORD flags) PURE;
+    STDMETHOD(WriteEffectToFile)(THIS_ LPCSTR file, DWORD n, LPDIFILEEFFECT effects, DWORD flags) PURE;
+    STDMETHOD(BuildActionMap)(THIS_ LPDIACTIONFORMATA format, LPCSTR user, DWORD flags) PURE;
+    STDMETHOD(SetActionMap)(THIS_ LPDIACTIONFORMATA format, LPCSTR user, DWORD flags) PURE;
+    STDMETHOD(GetImageInfo)(THIS_ LPDIDEVICEIMAGEINFOHEADERA header) PURE;
+};
+#undef INTERFACE
+
+#undef INTERFACE
+#define INTERFACE IDirectInputDevice8W
+DECLARE_INTERFACE_(IDirectInputDevice8W, IUnknown) {
+#ifndef __cplusplus
+    STDMETHOD(QueryInterface)(THIS_ REFIID riid, void **out) PURE;
+    STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+    STDMETHOD_(ULONG, Release)(THIS) PURE;
+#endif
+    STDMETHOD(GetCapabilities)(THIS_ LPDIDEVCAPS caps) PURE;
+    STDMETHOD(EnumObjects)(THIS_ LPDIENUMDEVICEOBJECTSCALLBACKW cb, LPVOID ref, DWORD flags) PURE;
+    STDMETHOD(GetProperty)(THIS_ REFGUID prop, LPDIPROPHEADER header) PURE;
+    STDMETHOD(SetProperty)(THIS_ REFGUID prop, LPCDIPROPHEADER header) PURE;
+    STDMETHOD(Acquire)(THIS) PURE;
+    STDMETHOD(Unacquire)(THIS) PURE;
+    STDMETHOD(GetDeviceState)(THIS_ DWORD size, LPVOID data) PURE;
+    STDMETHOD(GetDeviceData)(THIS_ DWORD size, LPDIDEVICEOBJECTDATA data, LPDWORD inout, DWORD flags) PURE;
+    STDMETHOD(SetDataFormat)(THIS_ LPCDIDATAFORMAT format) PURE;
+    STDMETHOD(SetEventNotification)(THIS_ HANDLE event) PURE;
+    STDMETHOD(SetCooperativeLevel)(THIS_ HWND hwnd, DWORD level) PURE;
+    STDMETHOD(GetObjectInfo)(THIS_ LPDIDEVICEOBJECTINSTANCEW info, DWORD obj, DWORD how) PURE;
+    STDMETHOD(GetDeviceInfo)(THIS_ LPDIDEVICEINSTANCEW info) PURE;
+    STDMETHOD(RunControlPanel)(THIS_ HWND owner, DWORD flags) PURE;
+    STDMETHOD(Initialize)(THIS_ HINSTANCE inst, DWORD version, REFGUID rguid) PURE;
+    STDMETHOD(CreateEffect)(THIS_ REFGUID rguid, LPCDIEFFECT effect, LPDIRECTINPUTEFFECT *out, LPUNKNOWN outer) PURE;
+    STDMETHOD(EnumEffects)(THIS_ LPDIENUMEFFECTSCALLBACKW cb, LPVOID ref, DWORD type) PURE;
+    STDMETHOD(GetEffectInfo)(THIS_ LPDIEFFECTINFOW info, REFGUID rguid) PURE;
+    STDMETHOD(GetForceFeedbackState)(THIS_ LPDWORD state) PURE;
+    STDMETHOD(SendForceFeedbackCommand)(THIS_ DWORD command) PURE;
+    STDMETHOD(EnumCreatedEffectObjects)(THIS_ LPDIENUMCREATEDEFFECTOBJECTSCALLBACK cb, LPVOID ref, DWORD flags) PURE;
+    STDMETHOD(Escape)(THIS_ LPDIEFFESCAPE escape) PURE;
+    STDMETHOD(Poll)(THIS) PURE;
+    STDMETHOD(SendDeviceData)(THIS_ DWORD size, LPCDIDEVICEOBJECTDATA data, LPDWORD inout, DWORD flags) PURE;
+    STDMETHOD(EnumEffectsInFile)(THIS_ LPCWSTR file, LPDIENUMEFFECTSINFILECALLBACK cb, LPVOID ref, DWORD flags) PURE;
+    STDMETHOD(WriteEffectToFile)(THIS_ LPCWSTR file, DWORD n, LPDIFILEEFFECT effects, DWORD flags) PURE;
+    STDMETHOD(BuildActionMap)(THIS_ LPDIACTIONFORMATW format, LPCWSTR user, DWORD flags) PURE;
+    STDMETHOD(SetActionMap)(THIS_ LPDIACTIONFORMATW format, LPCWSTR user, DWORD flags) PURE;
+    STDMETHOD(GetImageInfo)(THIS_ LPDIDEVICEIMAGEINFOHEADERW header) PURE;
+};
+#undef INTERFACE
+
+#undef INTERFACE
+#define INTERFACE IDirectInputEffect
+DECLARE_INTERFACE_(IDirectInputEffect, IUnknown) {
+#ifndef __cplusplus
+    STDMETHOD(QueryInterface)(THIS_ REFIID riid, void **out) PURE;
+    STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+    STDMETHOD_(ULONG, Release)(THIS) PURE;
+#endif
+    STDMETHOD(Initialize)(THIS_ HINSTANCE inst, DWORD version, REFGUID rguid) PURE;
+    STDMETHOD(GetEffectGuid)(THIS_ LPGUID guid) PURE;
+    STDMETHOD(GetParameters)(THIS_ LPDIEFFECT effect, DWORD flags) PURE;
+    STDMETHOD(SetParameters)(THIS_ LPCDIEFFECT effect, DWORD flags) PURE;
+    STDMETHOD(Start)(THIS_ DWORD iterations, DWORD flags) PURE;
+    STDMETHOD(Stop)(THIS) PURE;
+    STDMETHOD(GetEffectStatus)(THIS_ LPDWORD status) PURE;
+    STDMETHOD(Download)(THIS) PURE;
+    STDMETHOD(Unload)(THIS) PURE;
+    STDMETHOD(Escape)(THIS_ LPDIEFFESCAPE escape) PURE;
+};
+#undef INTERFACE
+
+/* METHODS: C's lpVtbl calls, C++'s */
+#if !defined(__cplusplus) || defined(CINTERFACE)
+#define IDirectInput_QueryInterface(p, a, b) (p)->lpVtbl->QueryInterface(p, a, b)
+#define IDirectInput_AddRef(p) (p)->lpVtbl->AddRef(p)
+#define IDirectInput_Release(p) (p)->lpVtbl->Release(p)
+#define IDirectInput_CreateDevice(p, a, b, c) (p)->lpVtbl->CreateDevice(p, a, b, c)
+#define IDirectInput_EnumDevices(p, a, b, c, d) (p)->lpVtbl->EnumDevices(p, a, b, c, d)
+#define IDirectInput_GetDeviceStatus(p, a) (p)->lpVtbl->GetDeviceStatus(p, a)
+#define IDirectInput_RunControlPanel(p, a, b) (p)->lpVtbl->RunControlPanel(p, a, b)
+#define IDirectInput_Initialize(p, a, b) (p)->lpVtbl->Initialize(p, a, b)
+#define IDirectInput2_QueryInterface(p, a, b) (p)->lpVtbl->QueryInterface(p, a, b)
+#define IDirectInput2_AddRef(p) (p)->lpVtbl->AddRef(p)
+#define IDirectInput2_Release(p) (p)->lpVtbl->Release(p)
+#define IDirectInput2_CreateDevice(p, a, b, c) (p)->lpVtbl->CreateDevice(p, a, b, c)
+#define IDirectInput2_EnumDevices(p, a, b, c, d) (p)->lpVtbl->EnumDevices(p, a, b, c, d)
+#define IDirectInput2_GetDeviceStatus(p, a) (p)->lpVtbl->GetDeviceStatus(p, a)
+#define IDirectInput2_RunControlPanel(p, a, b) (p)->lpVtbl->RunControlPanel(p, a, b)
+#define IDirectInput2_Initialize(p, a, b) (p)->lpVtbl->Initialize(p, a, b)
+#define IDirectInput2_FindDevice(p, a, b, c) (p)->lpVtbl->FindDevice(p, a, b, c)
+#define IDirectInput7_QueryInterface(p, a, b) (p)->lpVtbl->QueryInterface(p, a, b)
+#define IDirectInput7_AddRef(p) (p)->lpVtbl->AddRef(p)
+#define IDirectInput7_Release(p) (p)->lpVtbl->Release(p)
+#define IDirectInput7_CreateDevice(p, a, b, c) (p)->lpVtbl->CreateDevice(p, a, b, c)
+#define IDirectInput7_EnumDevices(p, a, b, c, d) (p)->lpVtbl->EnumDevices(p, a, b, c, d)
+#define IDirectInput7_GetDeviceStatus(p, a) (p)->lpVtbl->GetDeviceStatus(p, a)
+#define IDirectInput7_RunControlPanel(p, a, b) (p)->lpVtbl->RunControlPanel(p, a, b)
+#define IDirectInput7_Initialize(p, a, b) (p)->lpVtbl->Initialize(p, a, b)
+#define IDirectInput7_FindDevice(p, a, b, c) (p)->lpVtbl->FindDevice(p, a, b, c)
+#define IDirectInput7_CreateDeviceEx(p, a, b, c, d) (p)->lpVtbl->CreateDeviceEx(p, a, b, c, d)
+#define IDirectInput8_QueryInterface(p, a, b) (p)->lpVtbl->QueryInterface(p, a, b)
+#define IDirectInput8_AddRef(p) (p)->lpVtbl->AddRef(p)
+#define IDirectInput8_Release(p) (p)->lpVtbl->Release(p)
+#define IDirectInput8_CreateDevice(p, a, b, c) (p)->lpVtbl->CreateDevice(p, a, b, c)
+#define IDirectInput8_EnumDevices(p, a, b, c, d) (p)->lpVtbl->EnumDevices(p, a, b, c, d)
+#define IDirectInput8_GetDeviceStatus(p, a) (p)->lpVtbl->GetDeviceStatus(p, a)
+#define IDirectInput8_RunControlPanel(p, a, b) (p)->lpVtbl->RunControlPanel(p, a, b)
+#define IDirectInput8_Initialize(p, a, b) (p)->lpVtbl->Initialize(p, a, b)
+#define IDirectInput8_FindDevice(p, a, b, c) (p)->lpVtbl->FindDevice(p, a, b, c)
+#define IDirectInput8_EnumDevicesBySemantics(p, a, b, c, d, e) (p)->lpVtbl->EnumDevicesBySemantics(p, a, b, c, d, e)
+#define IDirectInput8_ConfigureDevices(p, a, b, c, d) (p)->lpVtbl->ConfigureDevices(p, a, b, c, d)
+#define IDirectInputDevice_QueryInterface(p, a, b) (p)->lpVtbl->QueryInterface(p, a, b)
+#define IDirectInputDevice_AddRef(p) (p)->lpVtbl->AddRef(p)
+#define IDirectInputDevice_Release(p) (p)->lpVtbl->Release(p)
+#define IDirectInputDevice_GetCapabilities(p, a) (p)->lpVtbl->GetCapabilities(p, a)
+#define IDirectInputDevice_EnumObjects(p, a, b, c) (p)->lpVtbl->EnumObjects(p, a, b, c)
+#define IDirectInputDevice_GetProperty(p, a, b) (p)->lpVtbl->GetProperty(p, a, b)
+#define IDirectInputDevice_SetProperty(p, a, b) (p)->lpVtbl->SetProperty(p, a, b)
+#define IDirectInputDevice_Acquire(p) (p)->lpVtbl->Acquire(p)
+#define IDirectInputDevice_Unacquire(p) (p)->lpVtbl->Unacquire(p)
+#define IDirectInputDevice_GetDeviceState(p, a, b) (p)->lpVtbl->GetDeviceState(p, a, b)
+#define IDirectInputDevice_GetDeviceData(p, a, b, c, d) (p)->lpVtbl->GetDeviceData(p, a, b, c, d)
+#define IDirectInputDevice_SetDataFormat(p, a) (p)->lpVtbl->SetDataFormat(p, a)
+#define IDirectInputDevice_SetEventNotification(p, a) (p)->lpVtbl->SetEventNotification(p, a)
+#define IDirectInputDevice_SetCooperativeLevel(p, a, b) (p)->lpVtbl->SetCooperativeLevel(p, a, b)
+#define IDirectInputDevice_GetObjectInfo(p, a, b, c) (p)->lpVtbl->GetObjectInfo(p, a, b, c)
+#define IDirectInputDevice_GetDeviceInfo(p, a) (p)->lpVtbl->GetDeviceInfo(p, a)
+#define IDirectInputDevice_RunControlPanel(p, a, b) (p)->lpVtbl->RunControlPanel(p, a, b)
+#define IDirectInputDevice_Initialize(p, a, b, c) (p)->lpVtbl->Initialize(p, a, b, c)
+#define IDirectInputDevice2_QueryInterface(p, a, b) (p)->lpVtbl->QueryInterface(p, a, b)
+#define IDirectInputDevice2_AddRef(p) (p)->lpVtbl->AddRef(p)
+#define IDirectInputDevice2_Release(p) (p)->lpVtbl->Release(p)
+#define IDirectInputDevice2_GetCapabilities(p, a) (p)->lpVtbl->GetCapabilities(p, a)
+#define IDirectInputDevice2_EnumObjects(p, a, b, c) (p)->lpVtbl->EnumObjects(p, a, b, c)
+#define IDirectInputDevice2_GetProperty(p, a, b) (p)->lpVtbl->GetProperty(p, a, b)
+#define IDirectInputDevice2_SetProperty(p, a, b) (p)->lpVtbl->SetProperty(p, a, b)
+#define IDirectInputDevice2_Acquire(p) (p)->lpVtbl->Acquire(p)
+#define IDirectInputDevice2_Unacquire(p) (p)->lpVtbl->Unacquire(p)
+#define IDirectInputDevice2_GetDeviceState(p, a, b) (p)->lpVtbl->GetDeviceState(p, a, b)
+#define IDirectInputDevice2_GetDeviceData(p, a, b, c, d) (p)->lpVtbl->GetDeviceData(p, a, b, c, d)
+#define IDirectInputDevice2_SetDataFormat(p, a) (p)->lpVtbl->SetDataFormat(p, a)
+#define IDirectInputDevice2_SetEventNotification(p, a) (p)->lpVtbl->SetEventNotification(p, a)
+#define IDirectInputDevice2_SetCooperativeLevel(p, a, b) (p)->lpVtbl->SetCooperativeLevel(p, a, b)
+#define IDirectInputDevice2_GetObjectInfo(p, a, b, c) (p)->lpVtbl->GetObjectInfo(p, a, b, c)
+#define IDirectInputDevice2_GetDeviceInfo(p, a) (p)->lpVtbl->GetDeviceInfo(p, a)
+#define IDirectInputDevice2_RunControlPanel(p, a, b) (p)->lpVtbl->RunControlPanel(p, a, b)
+#define IDirectInputDevice2_Initialize(p, a, b, c) (p)->lpVtbl->Initialize(p, a, b, c)
+#define IDirectInputDevice2_CreateEffect(p, a, b, c, d) (p)->lpVtbl->CreateEffect(p, a, b, c, d)
+#define IDirectInputDevice2_EnumEffects(p, a, b, c) (p)->lpVtbl->EnumEffects(p, a, b, c)
+#define IDirectInputDevice2_GetEffectInfo(p, a, b) (p)->lpVtbl->GetEffectInfo(p, a, b)
+#define IDirectInputDevice2_GetForceFeedbackState(p, a) (p)->lpVtbl->GetForceFeedbackState(p, a)
+#define IDirectInputDevice2_SendForceFeedbackCommand(p, a) (p)->lpVtbl->SendForceFeedbackCommand(p, a)
+#define IDirectInputDevice2_EnumCreatedEffectObjects(p, a, b, c) (p)->lpVtbl->EnumCreatedEffectObjects(p, a, b, c)
+#define IDirectInputDevice2_Escape(p, a) (p)->lpVtbl->Escape(p, a)
+#define IDirectInputDevice2_Poll(p) (p)->lpVtbl->Poll(p)
+#define IDirectInputDevice2_SendDeviceData(p, a, b, c, d) (p)->lpVtbl->SendDeviceData(p, a, b, c, d)
+#define IDirectInputDevice7_QueryInterface(p, a, b) (p)->lpVtbl->QueryInterface(p, a, b)
+#define IDirectInputDevice7_AddRef(p) (p)->lpVtbl->AddRef(p)
+#define IDirectInputDevice7_Release(p) (p)->lpVtbl->Release(p)
+#define IDirectInputDevice7_GetCapabilities(p, a) (p)->lpVtbl->GetCapabilities(p, a)
+#define IDirectInputDevice7_EnumObjects(p, a, b, c) (p)->lpVtbl->EnumObjects(p, a, b, c)
+#define IDirectInputDevice7_GetProperty(p, a, b) (p)->lpVtbl->GetProperty(p, a, b)
+#define IDirectInputDevice7_SetProperty(p, a, b) (p)->lpVtbl->SetProperty(p, a, b)
+#define IDirectInputDevice7_Acquire(p) (p)->lpVtbl->Acquire(p)
+#define IDirectInputDevice7_Unacquire(p) (p)->lpVtbl->Unacquire(p)
+#define IDirectInputDevice7_GetDeviceState(p, a, b) (p)->lpVtbl->GetDeviceState(p, a, b)
+#define IDirectInputDevice7_GetDeviceData(p, a, b, c, d) (p)->lpVtbl->GetDeviceData(p, a, b, c, d)
+#define IDirectInputDevice7_SetDataFormat(p, a) (p)->lpVtbl->SetDataFormat(p, a)
+#define IDirectInputDevice7_SetEventNotification(p, a) (p)->lpVtbl->SetEventNotification(p, a)
+#define IDirectInputDevice7_SetCooperativeLevel(p, a, b) (p)->lpVtbl->SetCooperativeLevel(p, a, b)
+#define IDirectInputDevice7_GetObjectInfo(p, a, b, c) (p)->lpVtbl->GetObjectInfo(p, a, b, c)
+#define IDirectInputDevice7_GetDeviceInfo(p, a) (p)->lpVtbl->GetDeviceInfo(p, a)
+#define IDirectInputDevice7_RunControlPanel(p, a, b) (p)->lpVtbl->RunControlPanel(p, a, b)
+#define IDirectInputDevice7_Initialize(p, a, b, c) (p)->lpVtbl->Initialize(p, a, b, c)
+#define IDirectInputDevice7_CreateEffect(p, a, b, c, d) (p)->lpVtbl->CreateEffect(p, a, b, c, d)
+#define IDirectInputDevice7_EnumEffects(p, a, b, c) (p)->lpVtbl->EnumEffects(p, a, b, c)
+#define IDirectInputDevice7_GetEffectInfo(p, a, b) (p)->lpVtbl->GetEffectInfo(p, a, b)
+#define IDirectInputDevice7_GetForceFeedbackState(p, a) (p)->lpVtbl->GetForceFeedbackState(p, a)
+#define IDirectInputDevice7_SendForceFeedbackCommand(p, a) (p)->lpVtbl->SendForceFeedbackCommand(p, a)
+#define IDirectInputDevice7_EnumCreatedEffectObjects(p, a, b, c) (p)->lpVtbl->EnumCreatedEffectObjects(p, a, b, c)
+#define IDirectInputDevice7_Escape(p, a) (p)->lpVtbl->Escape(p, a)
+#define IDirectInputDevice7_Poll(p) (p)->lpVtbl->Poll(p)
+#define IDirectInputDevice7_SendDeviceData(p, a, b, c, d) (p)->lpVtbl->SendDeviceData(p, a, b, c, d)
+#define IDirectInputDevice7_EnumEffectsInFile(p, a, b, c, d) (p)->lpVtbl->EnumEffectsInFile(p, a, b, c, d)
+#define IDirectInputDevice7_WriteEffectToFile(p, a, b, c, d) (p)->lpVtbl->WriteEffectToFile(p, a, b, c, d)
+#define IDirectInputDevice8_QueryInterface(p, a, b) (p)->lpVtbl->QueryInterface(p, a, b)
+#define IDirectInputDevice8_AddRef(p) (p)->lpVtbl->AddRef(p)
+#define IDirectInputDevice8_Release(p) (p)->lpVtbl->Release(p)
+#define IDirectInputDevice8_GetCapabilities(p, a) (p)->lpVtbl->GetCapabilities(p, a)
+#define IDirectInputDevice8_EnumObjects(p, a, b, c) (p)->lpVtbl->EnumObjects(p, a, b, c)
+#define IDirectInputDevice8_GetProperty(p, a, b) (p)->lpVtbl->GetProperty(p, a, b)
+#define IDirectInputDevice8_SetProperty(p, a, b) (p)->lpVtbl->SetProperty(p, a, b)
+#define IDirectInputDevice8_Acquire(p) (p)->lpVtbl->Acquire(p)
+#define IDirectInputDevice8_Unacquire(p) (p)->lpVtbl->Unacquire(p)
+#define IDirectInputDevice8_GetDeviceState(p, a, b) (p)->lpVtbl->GetDeviceState(p, a, b)
+#define IDirectInputDevice8_GetDeviceData(p, a, b, c, d) (p)->lpVtbl->GetDeviceData(p, a, b, c, d)
+#define IDirectInputDevice8_SetDataFormat(p, a) (p)->lpVtbl->SetDataFormat(p, a)
+#define IDirectInputDevice8_SetEventNotification(p, a) (p)->lpVtbl->SetEventNotification(p, a)
+#define IDirectInputDevice8_SetCooperativeLevel(p, a, b) (p)->lpVtbl->SetCooperativeLevel(p, a, b)
+#define IDirectInputDevice8_GetObjectInfo(p, a, b, c) (p)->lpVtbl->GetObjectInfo(p, a, b, c)
+#define IDirectInputDevice8_GetDeviceInfo(p, a) (p)->lpVtbl->GetDeviceInfo(p, a)
+#define IDirectInputDevice8_RunControlPanel(p, a, b) (p)->lpVtbl->RunControlPanel(p, a, b)
+#define IDirectInputDevice8_Initialize(p, a, b, c) (p)->lpVtbl->Initialize(p, a, b, c)
+#define IDirectInputDevice8_CreateEffect(p, a, b, c, d) (p)->lpVtbl->CreateEffect(p, a, b, c, d)
+#define IDirectInputDevice8_EnumEffects(p, a, b, c) (p)->lpVtbl->EnumEffects(p, a, b, c)
+#define IDirectInputDevice8_GetEffectInfo(p, a, b) (p)->lpVtbl->GetEffectInfo(p, a, b)
+#define IDirectInputDevice8_GetForceFeedbackState(p, a) (p)->lpVtbl->GetForceFeedbackState(p, a)
+#define IDirectInputDevice8_SendForceFeedbackCommand(p, a) (p)->lpVtbl->SendForceFeedbackCommand(p, a)
+#define IDirectInputDevice8_EnumCreatedEffectObjects(p, a, b, c) (p)->lpVtbl->EnumCreatedEffectObjects(p, a, b, c)
+#define IDirectInputDevice8_Escape(p, a) (p)->lpVtbl->Escape(p, a)
+#define IDirectInputDevice8_Poll(p) (p)->lpVtbl->Poll(p)
+#define IDirectInputDevice8_SendDeviceData(p, a, b, c, d) (p)->lpVtbl->SendDeviceData(p, a, b, c, d)
+#define IDirectInputDevice8_EnumEffectsInFile(p, a, b, c, d) (p)->lpVtbl->EnumEffectsInFile(p, a, b, c, d)
+#define IDirectInputDevice8_WriteEffectToFile(p, a, b, c, d) (p)->lpVtbl->WriteEffectToFile(p, a, b, c, d)
+#define IDirectInputDevice8_BuildActionMap(p, a, b, c) (p)->lpVtbl->BuildActionMap(p, a, b, c)
+#define IDirectInputDevice8_SetActionMap(p, a, b, c) (p)->lpVtbl->SetActionMap(p, a, b, c)
+#define IDirectInputDevice8_GetImageInfo(p, a) (p)->lpVtbl->GetImageInfo(p, a)
+#define IDirectInputEffect_QueryInterface(p, a, b) (p)->lpVtbl->QueryInterface(p, a, b)
+#define IDirectInputEffect_AddRef(p) (p)->lpVtbl->AddRef(p)
+#define IDirectInputEffect_Release(p) (p)->lpVtbl->Release(p)
+#define IDirectInputEffect_Initialize(p, a, b, c) (p)->lpVtbl->Initialize(p, a, b, c)
+#define IDirectInputEffect_GetEffectGuid(p, a) (p)->lpVtbl->GetEffectGuid(p, a)
+#define IDirectInputEffect_GetParameters(p, a, b) (p)->lpVtbl->GetParameters(p, a, b)
+#define IDirectInputEffect_SetParameters(p, a, b) (p)->lpVtbl->SetParameters(p, a, b)
+#define IDirectInputEffect_Start(p, a, b) (p)->lpVtbl->Start(p, a, b)
+#define IDirectInputEffect_Stop(p) (p)->lpVtbl->Stop(p)
+#define IDirectInputEffect_GetEffectStatus(p, a) (p)->lpVtbl->GetEffectStatus(p, a)
+#define IDirectInputEffect_Download(p) (p)->lpVtbl->Download(p)
+#define IDirectInputEffect_Unload(p) (p)->lpVtbl->Unload(p)
+#define IDirectInputEffect_Escape(p, a) (p)->lpVtbl->Escape(p, a)
+#else
+#define IDirectInput_QueryInterface(p, a, b) (p)->QueryInterface(a, b)
+#define IDirectInput_AddRef(p) (p)->AddRef()
+#define IDirectInput_Release(p) (p)->Release()
+#define IDirectInput_CreateDevice(p, a, b, c) (p)->CreateDevice(a, b, c)
+#define IDirectInput_EnumDevices(p, a, b, c, d) (p)->EnumDevices(a, b, c, d)
+#define IDirectInput_GetDeviceStatus(p, a) (p)->GetDeviceStatus(a)
+#define IDirectInput_RunControlPanel(p, a, b) (p)->RunControlPanel(a, b)
+#define IDirectInput_Initialize(p, a, b) (p)->Initialize(a, b)
+#define IDirectInput2_QueryInterface(p, a, b) (p)->QueryInterface(a, b)
+#define IDirectInput2_AddRef(p) (p)->AddRef()
+#define IDirectInput2_Release(p) (p)->Release()
+#define IDirectInput2_CreateDevice(p, a, b, c) (p)->CreateDevice(a, b, c)
+#define IDirectInput2_EnumDevices(p, a, b, c, d) (p)->EnumDevices(a, b, c, d)
+#define IDirectInput2_GetDeviceStatus(p, a) (p)->GetDeviceStatus(a)
+#define IDirectInput2_RunControlPanel(p, a, b) (p)->RunControlPanel(a, b)
+#define IDirectInput2_Initialize(p, a, b) (p)->Initialize(a, b)
+#define IDirectInput2_FindDevice(p, a, b, c) (p)->FindDevice(a, b, c)
+#define IDirectInput7_QueryInterface(p, a, b) (p)->QueryInterface(a, b)
+#define IDirectInput7_AddRef(p) (p)->AddRef()
+#define IDirectInput7_Release(p) (p)->Release()
+#define IDirectInput7_CreateDevice(p, a, b, c) (p)->CreateDevice(a, b, c)
+#define IDirectInput7_EnumDevices(p, a, b, c, d) (p)->EnumDevices(a, b, c, d)
+#define IDirectInput7_GetDeviceStatus(p, a) (p)->GetDeviceStatus(a)
+#define IDirectInput7_RunControlPanel(p, a, b) (p)->RunControlPanel(a, b)
+#define IDirectInput7_Initialize(p, a, b) (p)->Initialize(a, b)
+#define IDirectInput7_FindDevice(p, a, b, c) (p)->FindDevice(a, b, c)
+#define IDirectInput7_CreateDeviceEx(p, a, b, c, d) (p)->CreateDeviceEx(a, b, c, d)
+#define IDirectInput8_QueryInterface(p, a, b) (p)->QueryInterface(a, b)
+#define IDirectInput8_AddRef(p) (p)->AddRef()
+#define IDirectInput8_Release(p) (p)->Release()
+#define IDirectInput8_CreateDevice(p, a, b, c) (p)->CreateDevice(a, b, c)
+#define IDirectInput8_EnumDevices(p, a, b, c, d) (p)->EnumDevices(a, b, c, d)
+#define IDirectInput8_GetDeviceStatus(p, a) (p)->GetDeviceStatus(a)
+#define IDirectInput8_RunControlPanel(p, a, b) (p)->RunControlPanel(a, b)
+#define IDirectInput8_Initialize(p, a, b) (p)->Initialize(a, b)
+#define IDirectInput8_FindDevice(p, a, b, c) (p)->FindDevice(a, b, c)
+#define IDirectInput8_EnumDevicesBySemantics(p, a, b, c, d, e) (p)->EnumDevicesBySemantics(a, b, c, d, e)
+#define IDirectInput8_ConfigureDevices(p, a, b, c, d) (p)->ConfigureDevices(a, b, c, d)
+#define IDirectInputDevice_QueryInterface(p, a, b) (p)->QueryInterface(a, b)
+#define IDirectInputDevice_AddRef(p) (p)->AddRef()
+#define IDirectInputDevice_Release(p) (p)->Release()
+#define IDirectInputDevice_GetCapabilities(p, a) (p)->GetCapabilities(a)
+#define IDirectInputDevice_EnumObjects(p, a, b, c) (p)->EnumObjects(a, b, c)
+#define IDirectInputDevice_GetProperty(p, a, b) (p)->GetProperty(a, b)
+#define IDirectInputDevice_SetProperty(p, a, b) (p)->SetProperty(a, b)
+#define IDirectInputDevice_Acquire(p) (p)->Acquire()
+#define IDirectInputDevice_Unacquire(p) (p)->Unacquire()
+#define IDirectInputDevice_GetDeviceState(p, a, b) (p)->GetDeviceState(a, b)
+#define IDirectInputDevice_GetDeviceData(p, a, b, c, d) (p)->GetDeviceData(a, b, c, d)
+#define IDirectInputDevice_SetDataFormat(p, a) (p)->SetDataFormat(a)
+#define IDirectInputDevice_SetEventNotification(p, a) (p)->SetEventNotification(a)
+#define IDirectInputDevice_SetCooperativeLevel(p, a, b) (p)->SetCooperativeLevel(a, b)
+#define IDirectInputDevice_GetObjectInfo(p, a, b, c) (p)->GetObjectInfo(a, b, c)
+#define IDirectInputDevice_GetDeviceInfo(p, a) (p)->GetDeviceInfo(a)
+#define IDirectInputDevice_RunControlPanel(p, a, b) (p)->RunControlPanel(a, b)
+#define IDirectInputDevice_Initialize(p, a, b, c) (p)->Initialize(a, b, c)
+#define IDirectInputDevice2_QueryInterface(p, a, b) (p)->QueryInterface(a, b)
+#define IDirectInputDevice2_AddRef(p) (p)->AddRef()
+#define IDirectInputDevice2_Release(p) (p)->Release()
+#define IDirectInputDevice2_GetCapabilities(p, a) (p)->GetCapabilities(a)
+#define IDirectInputDevice2_EnumObjects(p, a, b, c) (p)->EnumObjects(a, b, c)
+#define IDirectInputDevice2_GetProperty(p, a, b) (p)->GetProperty(a, b)
+#define IDirectInputDevice2_SetProperty(p, a, b) (p)->SetProperty(a, b)
+#define IDirectInputDevice2_Acquire(p) (p)->Acquire()
+#define IDirectInputDevice2_Unacquire(p) (p)->Unacquire()
+#define IDirectInputDevice2_GetDeviceState(p, a, b) (p)->GetDeviceState(a, b)
+#define IDirectInputDevice2_GetDeviceData(p, a, b, c, d) (p)->GetDeviceData(a, b, c, d)
+#define IDirectInputDevice2_SetDataFormat(p, a) (p)->SetDataFormat(a)
+#define IDirectInputDevice2_SetEventNotification(p, a) (p)->SetEventNotification(a)
+#define IDirectInputDevice2_SetCooperativeLevel(p, a, b) (p)->SetCooperativeLevel(a, b)
+#define IDirectInputDevice2_GetObjectInfo(p, a, b, c) (p)->GetObjectInfo(a, b, c)
+#define IDirectInputDevice2_GetDeviceInfo(p, a) (p)->GetDeviceInfo(a)
+#define IDirectInputDevice2_RunControlPanel(p, a, b) (p)->RunControlPanel(a, b)
+#define IDirectInputDevice2_Initialize(p, a, b, c) (p)->Initialize(a, b, c)
+#define IDirectInputDevice2_CreateEffect(p, a, b, c, d) (p)->CreateEffect(a, b, c, d)
+#define IDirectInputDevice2_EnumEffects(p, a, b, c) (p)->EnumEffects(a, b, c)
+#define IDirectInputDevice2_GetEffectInfo(p, a, b) (p)->GetEffectInfo(a, b)
+#define IDirectInputDevice2_GetForceFeedbackState(p, a) (p)->GetForceFeedbackState(a)
+#define IDirectInputDevice2_SendForceFeedbackCommand(p, a) (p)->SendForceFeedbackCommand(a)
+#define IDirectInputDevice2_EnumCreatedEffectObjects(p, a, b, c) (p)->EnumCreatedEffectObjects(a, b, c)
+#define IDirectInputDevice2_Escape(p, a) (p)->Escape(a)
+#define IDirectInputDevice2_Poll(p) (p)->Poll()
+#define IDirectInputDevice2_SendDeviceData(p, a, b, c, d) (p)->SendDeviceData(a, b, c, d)
+#define IDirectInputDevice7_QueryInterface(p, a, b) (p)->QueryInterface(a, b)
+#define IDirectInputDevice7_AddRef(p) (p)->AddRef()
+#define IDirectInputDevice7_Release(p) (p)->Release()
+#define IDirectInputDevice7_GetCapabilities(p, a) (p)->GetCapabilities(a)
+#define IDirectInputDevice7_EnumObjects(p, a, b, c) (p)->EnumObjects(a, b, c)
+#define IDirectInputDevice7_GetProperty(p, a, b) (p)->GetProperty(a, b)
+#define IDirectInputDevice7_SetProperty(p, a, b) (p)->SetProperty(a, b)
+#define IDirectInputDevice7_Acquire(p) (p)->Acquire()
+#define IDirectInputDevice7_Unacquire(p) (p)->Unacquire()
+#define IDirectInputDevice7_GetDeviceState(p, a, b) (p)->GetDeviceState(a, b)
+#define IDirectInputDevice7_GetDeviceData(p, a, b, c, d) (p)->GetDeviceData(a, b, c, d)
+#define IDirectInputDevice7_SetDataFormat(p, a) (p)->SetDataFormat(a)
+#define IDirectInputDevice7_SetEventNotification(p, a) (p)->SetEventNotification(a)
+#define IDirectInputDevice7_SetCooperativeLevel(p, a, b) (p)->SetCooperativeLevel(a, b)
+#define IDirectInputDevice7_GetObjectInfo(p, a, b, c) (p)->GetObjectInfo(a, b, c)
+#define IDirectInputDevice7_GetDeviceInfo(p, a) (p)->GetDeviceInfo(a)
+#define IDirectInputDevice7_RunControlPanel(p, a, b) (p)->RunControlPanel(a, b)
+#define IDirectInputDevice7_Initialize(p, a, b, c) (p)->Initialize(a, b, c)
+#define IDirectInputDevice7_CreateEffect(p, a, b, c, d) (p)->CreateEffect(a, b, c, d)
+#define IDirectInputDevice7_EnumEffects(p, a, b, c) (p)->EnumEffects(a, b, c)
+#define IDirectInputDevice7_GetEffectInfo(p, a, b) (p)->GetEffectInfo(a, b)
+#define IDirectInputDevice7_GetForceFeedbackState(p, a) (p)->GetForceFeedbackState(a)
+#define IDirectInputDevice7_SendForceFeedbackCommand(p, a) (p)->SendForceFeedbackCommand(a)
+#define IDirectInputDevice7_EnumCreatedEffectObjects(p, a, b, c) (p)->EnumCreatedEffectObjects(a, b, c)
+#define IDirectInputDevice7_Escape(p, a) (p)->Escape(a)
+#define IDirectInputDevice7_Poll(p) (p)->Poll()
+#define IDirectInputDevice7_SendDeviceData(p, a, b, c, d) (p)->SendDeviceData(a, b, c, d)
+#define IDirectInputDevice7_EnumEffectsInFile(p, a, b, c, d) (p)->EnumEffectsInFile(a, b, c, d)
+#define IDirectInputDevice7_WriteEffectToFile(p, a, b, c, d) (p)->WriteEffectToFile(a, b, c, d)
+#define IDirectInputDevice8_QueryInterface(p, a, b) (p)->QueryInterface(a, b)
+#define IDirectInputDevice8_AddRef(p) (p)->AddRef()
+#define IDirectInputDevice8_Release(p) (p)->Release()
+#define IDirectInputDevice8_GetCapabilities(p, a) (p)->GetCapabilities(a)
+#define IDirectInputDevice8_EnumObjects(p, a, b, c) (p)->EnumObjects(a, b, c)
+#define IDirectInputDevice8_GetProperty(p, a, b) (p)->GetProperty(a, b)
+#define IDirectInputDevice8_SetProperty(p, a, b) (p)->SetProperty(a, b)
+#define IDirectInputDevice8_Acquire(p) (p)->Acquire()
+#define IDirectInputDevice8_Unacquire(p) (p)->Unacquire()
+#define IDirectInputDevice8_GetDeviceState(p, a, b) (p)->GetDeviceState(a, b)
+#define IDirectInputDevice8_GetDeviceData(p, a, b, c, d) (p)->GetDeviceData(a, b, c, d)
+#define IDirectInputDevice8_SetDataFormat(p, a) (p)->SetDataFormat(a)
+#define IDirectInputDevice8_SetEventNotification(p, a) (p)->SetEventNotification(a)
+#define IDirectInputDevice8_SetCooperativeLevel(p, a, b) (p)->SetCooperativeLevel(a, b)
+#define IDirectInputDevice8_GetObjectInfo(p, a, b, c) (p)->GetObjectInfo(a, b, c)
+#define IDirectInputDevice8_GetDeviceInfo(p, a) (p)->GetDeviceInfo(a)
+#define IDirectInputDevice8_RunControlPanel(p, a, b) (p)->RunControlPanel(a, b)
+#define IDirectInputDevice8_Initialize(p, a, b, c) (p)->Initialize(a, b, c)
+#define IDirectInputDevice8_CreateEffect(p, a, b, c, d) (p)->CreateEffect(a, b, c, d)
+#define IDirectInputDevice8_EnumEffects(p, a, b, c) (p)->EnumEffects(a, b, c)
+#define IDirectInputDevice8_GetEffectInfo(p, a, b) (p)->GetEffectInfo(a, b)
+#define IDirectInputDevice8_GetForceFeedbackState(p, a) (p)->GetForceFeedbackState(a)
+#define IDirectInputDevice8_SendForceFeedbackCommand(p, a) (p)->SendForceFeedbackCommand(a)
+#define IDirectInputDevice8_EnumCreatedEffectObjects(p, a, b, c) (p)->EnumCreatedEffectObjects(a, b, c)
+#define IDirectInputDevice8_Escape(p, a) (p)->Escape(a)
+#define IDirectInputDevice8_Poll(p) (p)->Poll()
+#define IDirectInputDevice8_SendDeviceData(p, a, b, c, d) (p)->SendDeviceData(a, b, c, d)
+#define IDirectInputDevice8_EnumEffectsInFile(p, a, b, c, d) (p)->EnumEffectsInFile(a, b, c, d)
+#define IDirectInputDevice8_WriteEffectToFile(p, a, b, c, d) (p)->WriteEffectToFile(a, b, c, d)
+#define IDirectInputDevice8_BuildActionMap(p, a, b, c) (p)->BuildActionMap(a, b, c)
+#define IDirectInputDevice8_SetActionMap(p, a, b, c) (p)->SetActionMap(a, b, c)
+#define IDirectInputDevice8_GetImageInfo(p, a) (p)->GetImageInfo(a)
+#define IDirectInputEffect_QueryInterface(p, a, b) (p)->QueryInterface(a, b)
+#define IDirectInputEffect_AddRef(p) (p)->AddRef()
+#define IDirectInputEffect_Release(p) (p)->Release()
+#define IDirectInputEffect_Initialize(p, a, b, c) (p)->Initialize(a, b, c)
+#define IDirectInputEffect_GetEffectGuid(p, a) (p)->GetEffectGuid(a)
+#define IDirectInputEffect_GetParameters(p, a, b) (p)->GetParameters(a, b)
+#define IDirectInputEffect_SetParameters(p, a, b) (p)->SetParameters(a, b)
+#define IDirectInputEffect_Start(p, a, b) (p)->Start(a, b)
+#define IDirectInputEffect_Stop(p) (p)->Stop()
+#define IDirectInputEffect_GetEffectStatus(p, a) (p)->GetEffectStatus(a)
+#define IDirectInputEffect_Download(p) (p)->Download()
+#define IDirectInputEffect_Unload(p) (p)->Unload()
+#define IDirectInputEffect_Escape(p, a) (p)->Escape(a)
+#endif
+
+/* FUNCTIONS: DINPUT8's, DINPUT's */
+HRESULT WINAPI DirectInput8Create(HINSTANCE inst, DWORD version, REFIID riid, LPVOID *out, LPUNKNOWN outer);
+HRESULT WINAPI DirectInputCreateA(HINSTANCE inst, DWORD version, LPDIRECTINPUTA *out, LPUNKNOWN outer);
+HRESULT WINAPI DirectInputCreateW(HINSTANCE inst, DWORD version, LPDIRECTINPUTW *out, LPUNKNOWN outer);
+HRESULT WINAPI DirectInputCreateEx(HINSTANCE inst, DWORD version, REFIID riid, LPVOID *out, LPUNKNOWN outer);
+LPCDIDATAFORMAT WINAPI GetdfDIJoystick(void);
+
+/* UNICODE: the W forms */
+#ifdef UNICODE
+#define ZDOS_DI_AW(x) x##W
+#else
+#define ZDOS_DI_AW(x) x##A
+#endif
+#define DIDEVICEINSTANCE_DX3 ZDOS_DI_AW(DIDEVICEINSTANCE_DX3)
+#define LPDIDEVICEINSTANCE_DX3 ZDOS_DI_AW(LPDIDEVICEINSTANCE_DX3)
+#define LPCDIDEVICEINSTANCE_DX3 ZDOS_DI_AW(LPCDIDEVICEINSTANCE_DX3)
+#define DIDEVICEINSTANCE ZDOS_DI_AW(DIDEVICEINSTANCE)
+#define LPDIDEVICEINSTANCE ZDOS_DI_AW(LPDIDEVICEINSTANCE)
+#define LPCDIDEVICEINSTANCE ZDOS_DI_AW(LPCDIDEVICEINSTANCE)
+#define DIDEVICEOBJECTINSTANCE_DX3 ZDOS_DI_AW(DIDEVICEOBJECTINSTANCE_DX3)
+#define LPDIDEVICEOBJECTINSTANCE_DX3 ZDOS_DI_AW(LPDIDEVICEOBJECTINSTANCE_DX3)
+#define LPCDIDEVICEOBJECTINSTANCE_DX3 ZDOS_DI_AW(LPCDIDEVICEOBJECTINSTANCE_DX3)
+#define DIDEVICEOBJECTINSTANCE ZDOS_DI_AW(DIDEVICEOBJECTINSTANCE)
+#define LPDIDEVICEOBJECTINSTANCE ZDOS_DI_AW(LPDIDEVICEOBJECTINSTANCE)
+#define LPCDIDEVICEOBJECTINSTANCE ZDOS_DI_AW(LPCDIDEVICEOBJECTINSTANCE)
+#define DIEFFECTINFO ZDOS_DI_AW(DIEFFECTINFO)
+#define LPDIEFFECTINFO ZDOS_DI_AW(LPDIEFFECTINFO)
+#define LPCDIEFFECTINFO ZDOS_DI_AW(LPCDIEFFECTINFO)
+#define DIACTION ZDOS_DI_AW(DIACTION)
+#define LPDIACTION ZDOS_DI_AW(LPDIACTION)
+#define LPCDIACTION ZDOS_DI_AW(LPCDIACTION)
+#define DIACTIONFORMAT ZDOS_DI_AW(DIACTIONFORMAT)
+#define LPDIACTIONFORMAT ZDOS_DI_AW(LPDIACTIONFORMAT)
+#define LPCDIACTIONFORMAT ZDOS_DI_AW(LPCDIACTIONFORMAT)
+#define DICONFIGUREDEVICESPARAMS ZDOS_DI_AW(DICONFIGUREDEVICESPARAMS)
+#define LPDICONFIGUREDEVICESPARAMS ZDOS_DI_AW(LPDICONFIGUREDEVICESPARAMS)
+#define LPCDICONFIGUREDEVICESPARAMS ZDOS_DI_AW(LPCDICONFIGUREDEVICESPARAMS)
+#define DIDEVICEIMAGEINFO ZDOS_DI_AW(DIDEVICEIMAGEINFO)
+#define LPDIDEVICEIMAGEINFO ZDOS_DI_AW(LPDIDEVICEIMAGEINFO)
+#define LPCDIDEVICEIMAGEINFO ZDOS_DI_AW(LPCDIDEVICEIMAGEINFO)
+#define DIDEVICEIMAGEINFOHEADER ZDOS_DI_AW(DIDEVICEIMAGEINFOHEADER)
+#define LPDIDEVICEIMAGEINFOHEADER ZDOS_DI_AW(LPDIDEVICEIMAGEINFOHEADER)
+#define LPCDIDEVICEIMAGEINFOHEADER ZDOS_DI_AW(LPCDIDEVICEIMAGEINFOHEADER)
+#define LPDIENUMDEVICESCALLBACK ZDOS_DI_AW(LPDIENUMDEVICESCALLBACK)
+#define LPDIENUMDEVICEOBJECTSCALLBACK ZDOS_DI_AW(LPDIENUMDEVICEOBJECTSCALLBACK)
+#define LPDIENUMEFFECTSCALLBACK ZDOS_DI_AW(LPDIENUMEFFECTSCALLBACK)
+#define LPDIENUMDEVICESBYSEMANTICSCB ZDOS_DI_AW(LPDIENUMDEVICESBYSEMANTICSCB)
+#define IDirectInput ZDOS_DI_AW(IDirectInput)
+#define LPDIRECTINPUT ZDOS_DI_AW(LPDIRECTINPUT)
+#define IID_IDirectInput ZDOS_DI_AW(IID_IDirectInput)
+#define IDirectInput2 ZDOS_DI_AW(IDirectInput2)
+#define LPDIRECTINPUT2 ZDOS_DI_AW(LPDIRECTINPUT2)
+#define IID_IDirectInput2 ZDOS_DI_AW(IID_IDirectInput2)
+#define IDirectInput7 ZDOS_DI_AW(IDirectInput7)
+#define LPDIRECTINPUT7 ZDOS_DI_AW(LPDIRECTINPUT7)
+#define IID_IDirectInput7 ZDOS_DI_AW(IID_IDirectInput7)
+#define IDirectInput8 ZDOS_DI_AW(IDirectInput8)
+#define LPDIRECTINPUT8 ZDOS_DI_AW(LPDIRECTINPUT8)
+#define IID_IDirectInput8 ZDOS_DI_AW(IID_IDirectInput8)
+#define IDirectInputDevice ZDOS_DI_AW(IDirectInputDevice)
+#define LPDIRECTINPUTDEVICE ZDOS_DI_AW(LPDIRECTINPUTDEVICE)
+#define IID_IDirectInputDevice ZDOS_DI_AW(IID_IDirectInputDevice)
+#define IDirectInputDevice2 ZDOS_DI_AW(IDirectInputDevice2)
+#define LPDIRECTINPUTDEVICE2 ZDOS_DI_AW(LPDIRECTINPUTDEVICE2)
+#define IID_IDirectInputDevice2 ZDOS_DI_AW(IID_IDirectInputDevice2)
+#define IDirectInputDevice7 ZDOS_DI_AW(IDirectInputDevice7)
+#define LPDIRECTINPUTDEVICE7 ZDOS_DI_AW(LPDIRECTINPUTDEVICE7)
+#define IID_IDirectInputDevice7 ZDOS_DI_AW(IID_IDirectInputDevice7)
+#define IDirectInputDevice8 ZDOS_DI_AW(IDirectInputDevice8)
+#define LPDIRECTINPUTDEVICE8 ZDOS_DI_AW(LPDIRECTINPUTDEVICE8)
+#define IID_IDirectInputDevice8 ZDOS_DI_AW(IID_IDirectInputDevice8)
+#define DirectInputCreate ZDOS_DI_AW(DirectInputCreate)
+
+#ifdef __cplusplus
+}
+ZDOS_IID(IDirectInputA, IID_IDirectInputA)
+ZDOS_IID(IDirectInputW, IID_IDirectInputW)
+ZDOS_IID(IDirectInput2A, IID_IDirectInput2A)
+ZDOS_IID(IDirectInput2W, IID_IDirectInput2W)
+ZDOS_IID(IDirectInput7A, IID_IDirectInput7A)
+ZDOS_IID(IDirectInput7W, IID_IDirectInput7W)
+ZDOS_IID(IDirectInput8A, IID_IDirectInput8A)
+ZDOS_IID(IDirectInput8W, IID_IDirectInput8W)
+ZDOS_IID(IDirectInputDeviceA, IID_IDirectInputDeviceA)
+ZDOS_IID(IDirectInputDeviceW, IID_IDirectInputDeviceW)
+ZDOS_IID(IDirectInputDevice2A, IID_IDirectInputDevice2A)
+ZDOS_IID(IDirectInputDevice2W, IID_IDirectInputDevice2W)
+ZDOS_IID(IDirectInputDevice7A, IID_IDirectInputDevice7A)
+ZDOS_IID(IDirectInputDevice7W, IID_IDirectInputDevice7W)
+ZDOS_IID(IDirectInputDevice8A, IID_IDirectInputDevice8A)
+ZDOS_IID(IDirectInputDevice8W, IID_IDirectInputDevice8W)
+ZDOS_IID(IDirectInputEffect, IID_IDirectInputEffect)
+#endif

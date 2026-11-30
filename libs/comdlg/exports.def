@@ -1,0 +1,24 @@
+# COMDLG.ZDL's export table: a section per Windows DLL it stands
+# for, in Windows 11's export order; P: for Windows' own programs
+# only (no stub).
+
+# COMDLG32
+X(ChooseColorA)
+X(ChooseColorW)
+X(ChooseFontA)
+X(ChooseFontW)
+X(CommDlgExtendedError)
+X(FindTextA)
+X(FindTextW)
+X(GetFileTitleA)
+X(GetFileTitleW)
+X(GetOpenFileNameA)
+X(GetOpenFileNameW)
+X(GetSaveFileNameA)
+X(GetSaveFileNameW)
+X(PageSetupDlgW)
+X(PrintDlgA)
+X(PrintDlgExW)
+X(PrintDlgW)
+X(ReplaceTextA)
+X(ReplaceTextW)

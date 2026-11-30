@@ -87,7 +87,7 @@ An `.APP` file is a flat binary: a 64-byte header, then the program's machine co
 | 48     | 8    | code_end     | end of the code                              |
 | 56     | 8    | ro_end       | start of `.data`, `.bss`                     |
 
-Libraries (`.ZDL`) and drivers (`.SYS`) have the same first 64 bytes, then fields of their own. `file_version` is at byte 8 in all of them: a program sets it with `pub const zdos_file_version = [4]u8{ 1, 2, 0, 0 };` in its root file (Zig, programs, libraries and drivers), `ZDOS_FILE_VERSION(1, 2, 0, 0);` at file level (C, C++) or `zdos::file_version!(1, 2, 0, 0);` (Rust); without it the field is 0. `VER FILE` shows it. `version` at byte 4 is set the same way: `pub const zdos_api_version: u32 = 2;` (Zig), `ZDOS_API_VERSION(2);` (C, C++) or `zdos::api_version!(2);` (Rust); without it 1. A version the SDK doesn't have yet stops the build.
+Libraries (`.ZDL`) and drivers (`.SYS`) have the same first 64 bytes, then fields of their own. `file_version` is at byte 8 in all of them: a program sets it with `pub const zdos_file_version = [4]u8{ 1, 2, 0, 0 };` in its root file (Zig, programs, libraries and drivers), `ZDOS_FILE_VERSION(1, 2, 0, 0);` at file level (C, C++) or `zdos::file_version!(1, 2, 0, 0);` (Rust); without it the field is 0. `VER FILE` shows it. `version` at byte 4 is set the same way: `pub const zdos_api_version: u32 = 2;` (Zig), `ZDOS_API_VERSION(2);` (C, C++) or `zdos::api_version!(2);` (Rust); without it 1. A version the SDK doesn't have yet stops the build. ZDOS loads files up to its own version and refuses newer ones ("made for a newer ZDOS"): 1 is ZDOS 0.2's API, 2 is 0.3's (1 and what came since: the group `services`, slots filled, ZWIN and the Win32 libraries). Version 1 programs keep running: groups only grow, and what an older ZDOS lacks fails with `NotSupported`. A program declares 2 only if it can't do without 0.3: ZWIN, LOGON, EXPLORER, SETTINGS and CONSOLE do, and every Win32 program by default (`zdos_winmain.c`'s weak default, as its GUI flag).
 
 The linker scripts in `sdk/linkers/` write this header and put code, read-only data (with the relocation table) and writable data on separate pages: 4 KiB on x86, 16 KiB on ARM64. A later ZDOS with memory protection can map them read-execute, read-only and read-write without programs being rebuilt; ZDOS doesn't use `code_end` and `ro_end` yet. The `app-*-compac.ld` scripts leave out the padding, up to two pages smaller; their header is the first 48 bytes, which is all today's ZDOS reads.
 
@@ -301,13 +301,13 @@ Ported games are built by their own scripts into the same folders ([ports](../po
 
 ## Project layout
 
-- `src/`: the kernel: `kernel/` (program API, file systems, tasks, startup), `platform/` (the `uefi`, `metal` and `bios` backends), `drivers/`, `arch/`, `net/` (lwIP and its glue), `boot/bios/`.
+- `src/`: the kernel: `kernel/` (program API, file systems, tasks, startup), `platform/` (the `uefi`, `metal` and `bios` backends), `drivers/`, `arch/`, `net/` (lwIP in Zig and its glue), `boot/bios/`.
 - `apps/`: ZDOS's programs, the command interpreter (`command/`), Ash (`ash/`), the Zig library (`zdos/`), C programs on the SDK (`posix/`), third-party code (`vendor/`).
 - `games/`: the games.
 - `libs/`: libraries (`.ZDL`).
 - `sys/`: drivers (`.SYS`).
 - `sdk/`: the C and C++ SDK ([sdk/README.md](../sdk/README.md)).
 - `ports/`: programs and libraries from elsewhere ([ports/README.md](../ports/README.md)).
-- `tools/`: the build's tools (`build/`, `disk/`); `tests/`: the tests in QEMU.
+- `tools/`: the build's tools (`build/`, `disk/`); `tests/`: the tests in QEMU (`tests/win32/`: a suite per Win32 library; `tests/sdk/`: the C library at run time; `run-all.py` runs both with the rest); `zig build test`: the libraries' pure parts on the host (`libs/*/tests.zig`).
 - `conf/`, `scripts/`, `fonts/`, `keyb/`, `icons/`, `data/`: what goes onto drive C:.
 - `build.zig`, `build.sh`, `dist.sh`, `install.sh`, `run-*.sh`: building, releases, installing, running in QEMU.
