@@ -1,0 +1,123 @@
+diff -ru a/src/DarkMode/DarkMode.cpp b/src/DarkMode/DarkMode.cpp
+--- a/src/DarkMode/DarkMode.cpp	2026-11-23 02:09:06.401105812 -0300
++++ b/src/DarkMode/DarkMode.cpp	2026-11-23 02:39:59.474878710 -0300
+@@ -309,13 +309,16 @@
+ 
+ static void FixDarkScrollBar(bool bDarkMode)
+ {
++    // ZDOS: no PE image to patch (comctl32 is COMCTL.ZDL); its scroll bars follow the theme
++    (void)bDarkMode;
++    return;
+     HMODULE hComctl = LoadLibraryExW(L"comctl32.dll", nullptr, kSystemLibraryLoadFlags);
+     if (hComctl) {
+         auto addr = FindDelayLoadThunkInModule(hComctl, "uxtheme.dll", 49); // OpenNcThemeData
+         if (addr) {
+             DWORD oldProtect;
+             if (VirtualProtect(addr, sizeof(IMAGE_THUNK_DATA), PAGE_READWRITE, &oldProtect)) {
+-                auto MyOpenThemeData = [](HWND hWnd, LPCWSTR classList) -> HTHEME {
++                auto MyOpenThemeData = [](HWND hWnd, LPCWSTR classList) CALLBACK -> HTHEME {
+                     if (wcscmp(classList, L"ScrollBar") == 0)
+                     {
+                         hWnd = nullptr;
+diff -ru a/src/DarkMode/ListViewUtil.hpp b/src/DarkMode/ListViewUtil.hpp
+--- a/src/DarkMode/ListViewUtil.hpp	2026-11-23 02:09:06.398246252 -0300
++++ b/src/DarkMode/ListViewUtil.hpp	2026-11-23 02:09:06.403833823 -0300
+@@ -13,7 +13,7 @@
+     HWND hHeader = ListView_GetHeader(hListView);
+ 
+     if (IsDarkModeSupported()) {
+-        SetWindowSubclass(hListView, [](HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam, UINT_PTR /*uIdSubclass*/, DWORD_PTR dwRefData) -> LRESULT {
++        SetWindowSubclass(hListView, [](HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam, UINT_PTR /*uIdSubclass*/, DWORD_PTR dwRefData) CALLBACK -> LRESULT {
+             switch (uMsg)
+             {
+             case WM_NOTIFY: {
+@@ -88,7 +88,7 @@
+ extern "C" void InitTreeView(HWND hTreeView)
+ {
+     if (IsDarkModeSupported()) {
+-        SetWindowSubclass(hTreeView, [](HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam, UINT_PTR /*uIdSubclass*/, DWORD_PTR dwRefData) -> LRESULT {
++        SetWindowSubclass(hTreeView, [](HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam, UINT_PTR /*uIdSubclass*/, DWORD_PTR dwRefData) CALLBACK -> LRESULT {
+             switch (uMsg)
+             {
+             case WM_NOTIFY: {
+diff -ru a/src/DynStrg.c b/src/DynStrg.c
+--- a/src/DynStrg.c	2026-11-23 02:05:40.651856090 -0300
++++ b/src/DynStrg.c	2026-11-23 02:05:40.654964261 -0300
+@@ -266,7 +266,8 @@
+ 
+ static void FormatW(STRINGW* pstr, LPCWSTR fmt, va_list args)
+ {
+-    va_list orig_list = args;
++    va_list orig_list; /* va_copy: an array here, not a pointer */
++    va_copy(orig_list, args);
+ 
+     size_t max_len = 0;
+     LPCWSTR  p;
+diff -ru a/src/DynStrg.h b/src/DynStrg.h
+--- a/src/DynStrg.h	2026-11-23 01:59:37.057373655 -0300
++++ b/src/DynStrg.h	2026-11-23 02:00:10.730075431 -0300
+@@ -19,7 +19,7 @@
+ 
+ #include "TypeDefs.h"
+ 
+-#define STRAPI __stdcall
++#define STRAPI /* not __stdcall: StrgFormat takes "..." */
+ 
+ // ----------------------------------------------------------------------------
+ 
+diff -ru a/src/PathLib.h b/src/PathLib.h
+--- a/src/PathLib.h	2026-11-23 01:59:37.059688413 -0300
++++ b/src/PathLib.h	2026-11-23 02:00:10.731829005 -0300
+@@ -22,7 +22,7 @@
+ #include "TypeDefs.h"
+ #include "DynStrg.h"
+ 
+-#define PTHAPI __stdcall
++#define PTHAPI
+ 
+ // PATHCCH_MAX_CCH: (0x7FFF + 1 for NULL terminator)
+ #define PATHLONG_MAX_CCH 0x8000 
+diff -ru a/src/Version.h b/src/Version.h
+--- a/src/Version.h	2026-11-23 01:59:37.061974466 -0300
++++ b/src/Version.h	2026-11-23 02:01:46.074752444 -0300
+@@ -17,7 +17,7 @@
+ #define NOTEPAD3_VERSION_H
+ 
+ #define __CC(p,s) p ## s
+-#define _V(s)  __CC(v,s)
++#define _V(s)  s /* "v" ## 10.47: no token (MSVC takes it) */
+ #define _W(s)  __CC(L,s)
+ 
+ #define _STRINGIFY(s) #s
+@@ -40,9 +40,9 @@
+ 
+ 
+ #if (defined(_DEBUG) || defined(DEBUG)) && !defined(NDEBUG)
+-#pragma message("Debug Build: " _STRG(VERSION_FILEVERSION_LONG))
++// #pragma message("Debug Build: " _STRG(VERSION_FILEVERSION_LONG)): zig rc takes no "..." _STRG(...) there
+ #else
+-#pragma message("Release Build: " _STRG(VERSION_FILEVERSION_LONG))
++// #pragma message("Release Build: " _STRG(VERSION_FILEVERSION_LONG)): zig rc takes no "..." _STRG(...) there
+ #endif
+ 
+ #define VERSION_LEGALCOPYRIGHT         "Copyright © 2008-2026 Rizonesoft"
+@@ -580,7 +580,7 @@
+     #define VER_CPL (Unknown Compiler)
+ #endif
+ 
+-#pragma message("Compiler " _STRG(VER_CPL) "  (v" _STRG(_MSC_FULL_VER) ")")
++// #pragma message("Compiler " _STRG(VER_CPL) "  (v" _STRG(_MSC_FULL_VER) ")"): zig rc takes no "..." _STRG(...) there
+ 
+ #define VERSION_COMPILER  L"Compiler: " _W(_STRG(VER_CPL)) L" (VC v" _W(_STRG(_MSC_VER)) L")"
+ 
+--- a/src/Config/Config.cpp
++++ b/src/Config/Config.cpp
+@@ -1497,7 +1497,7 @@
+ 
+     Settings2.WrapAroundTooltipTimeout = clampi(IniSectionGetInt(IniSecSettings2, L"WrapAroundTooltipTimeout", 2000), 0, 10000);
+ 
+-    Settings2.LargeIconScalePrecent = clampi(IniSectionGetInt(IniSecSettings2, L"LargeIconScalePrecent", 150), 100, 1000);
++    Settings2.LargeIconScalePrecent = clampi(IniSectionGetInt(IniSecSettings2, L"LargeIconScalePrecent", 1000), 100, 1000); // ZDOS: the small icons scale already
+ 
+     IniSectionGetStringNoQuotes(IniSecSettings2, L"HyperlinkShellExURLWithApp", L"", pPathBuffer, PATHLONG_MAX_CCH);
+     StrgReset(Settings2.HyperlinkShellExURLWithApp, pPathBuffer);

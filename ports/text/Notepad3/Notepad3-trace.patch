@@ -1,0 +1,217 @@
+diff -ruN a/scintilla/win32/ScintillaWin.cxx b/scintilla/win32/ScintillaWin.cxx
+--- a/scintilla/win32/ScintillaWin.cxx	2026-11-23 04:55:52.446861888 -0300
++++ b/scintilla/win32/ScintillaWin.cxx	2026-11-23 04:55:52.474859878 -0300
+@@ -107,6 +107,7 @@
+ #endif
+ #include "HanjaDic.h"
+ #include "ScintillaWin.h"
++#include "../../src/zdos_trace.h"
+ 
+ // __uuidof is a Microsoft extension but makes COM code neater, so disable warning
+ #if defined(__clang__)
+@@ -2353,7 +2354,10 @@
+ 			Command(LOWORD(wParam));
+ 			break;
+ 
+-		case WM_PAINT:
++		case WM_PAINT: {
++				static int n = 0;
++				if (n < 3) NP3_TRACE("Scintilla: paint %d of %p", ++n, (void *)MainHWND());
++			}
+ 			return WndPaint();
+ 
+ 		case WM_PRINTCLIENT: {
+@@ -2419,6 +2423,10 @@
+ 		case WM_KEYDOWN:
+ 		case WM_KEYUP:
+ 		case WM_CHAR:
++			{
++				static int n = 0;
++				if (n < 5) NP3_TRACE("Scintilla: char %d: %x", ++n, (unsigned)wParam);
++			}
+ 		case WM_UNICHAR:
+ 			return KeyMessage(msg, wParam, lParam);
+ 
+@@ -2557,10 +2565,16 @@
+ 			return ScintillaBase::WndProc(iMessage, wParam, lParam);
+ 		}
+ 	} catch (std::bad_alloc &) {
++		NP3_TRACE("Scintilla: out of memory in message %x", (unsigned)iMessage);
+ 		errorStatus = Status::BadAlloc;
+ 	} catch (Failure &failure) {
++		NP3_TRACE("Scintilla: failure %d in message %x", (int)failure.status, (unsigned)iMessage);
+ 		errorStatus = failure.status;
++	} catch (const std::exception &e) {
++		NP3_TRACE("Scintilla: exception in message %x: %s", (unsigned)iMessage, e.what());
++		errorStatus = Status::Failure;
+ 	} catch (...) {
++		NP3_TRACE("Scintilla: exception in message %x", (unsigned)iMessage);
+ 		errorStatus = Status::Failure;
+ 	}
+ 	return 0;
+@@ -4168,14 +4182,22 @@
+ 	if (sci == nullptr) {
+ 		try {
+ 			if (iMessage == WM_CREATE) {
++				NP3_TRACE("Scintilla: WM_CREATE for %p", (void *)hWnd);
+ 				static std::once_flag once;
+ 				std::call_once(once, Prepare);
++				NP3_TRACE("Scintilla: prepared");
+ 				// Create C++ object associated with window
+ 				sci = new ScintillaWin(hWnd);
++				NP3_TRACE("Scintilla: object %p", (void *)sci);
+ 				SetWindowPointer(hWnd, sci);
+-				return sci->WndProc(static_cast<Message>(iMessage), wParam, lParam);
++				const LRESULT r = sci->WndProc(static_cast<Message>(iMessage), wParam, lParam);
++				NP3_TRACE("Scintilla: WM_CREATE done (%ld), pointer kept %p", (long)r, PointerFromWindow(hWnd));
++				return r;
+ 			}
++		} catch (const std::exception &e) {
++			NP3_TRACE("Scintilla: exception making the window: %s", e.what());
+ 		} catch (...) {
++			NP3_TRACE("Scintilla: exception making the window (not std::exception)");
+ 		}
+ 		return ::DefWindowProc(hWnd, iMessage, wParam, lParam);
+ 	}
+diff -ruN a/src/Dialogs.c b/src/Dialogs.c
+--- a/src/Dialogs.c	2026-11-23 04:55:52.445412081 -0300
++++ b/src/Dialogs.c	2026-11-23 04:55:52.473851057 -0300
+@@ -42,6 +42,7 @@
+ #include "Resample.h"
+ 
+ #include "Dialogs.h"
++#include "zdos_trace.h"
+ 
+ //=============================================================================
+ 
+@@ -7289,6 +7290,7 @@
+     HRESULT hr = CoCreateInstance(
+         &CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER,
+         &IID_IFileOpenDialog, (void **)&pfd);
++    NP3_TRACE("open dialog: CoCreateInstance %08lx, object %p", (unsigned long)hr, (void *)pfd);
+     if (FAILED(hr)) {
+         return false;
+     }
+@@ -7324,13 +7326,16 @@
+     }
+ 
+     hr = pfd->lpVtbl->Show(pfd, hwndOwner);
++    NP3_TRACE("file dialog: Show %08lx", (unsigned long)hr);
+ 
+     if (SUCCEEDED(hr)) {
+         IShellItem *psiResult = NULL;
+         hr = pfd->lpVtbl->GetResult(pfd, &psiResult);
++        NP3_TRACE("file dialog: GetResult %08lx, item %p", (unsigned long)hr, (void *)psiResult);
+         if (SUCCEEDED(hr)) {
+             LPWSTR pszPath = NULL;
+             hr = psiResult->lpVtbl->GetDisplayName(psiResult, SIGDN_FILESYSPATH, &pszPath);
++            NP3_TRACE("file dialog: GetDisplayName %08lx, '%ls'", (unsigned long)hr, pszPath ? pszPath : L"(none)");
+             if (SUCCEEDED(hr) && pszPath) {
+                 Path_Reset(hfile_pth_io, pszPath);
+                 CoTaskMemFree(pszPath);
+@@ -7401,13 +7406,16 @@
+     }
+ 
+     hr = pfd->lpVtbl->Show(pfd, hwndOwner);
++    NP3_TRACE("file dialog: Show %08lx", (unsigned long)hr);
+ 
+     if (SUCCEEDED(hr)) {
+         IShellItem *psiResult = NULL;
+         hr = pfd->lpVtbl->GetResult(pfd, &psiResult);
++        NP3_TRACE("file dialog: GetResult %08lx, item %p", (unsigned long)hr, (void *)psiResult);
+         if (SUCCEEDED(hr)) {
+             LPWSTR pszPath = NULL;
+             hr = psiResult->lpVtbl->GetDisplayName(psiResult, SIGDN_FILESYSPATH, &pszPath);
++            NP3_TRACE("file dialog: GetDisplayName %08lx, '%ls'", (unsigned long)hr, pszPath ? pszPath : L"(none)");
+             if (SUCCEEDED(hr) && pszPath) {
+                 Path_Reset(hfile_pth_io, pszPath);
+                 CoTaskMemFree(pszPath);
+diff -ruN a/src/Notepad3.c b/src/Notepad3.c
+--- a/src/Notepad3.c	2026-11-23 04:55:52.444861438 -0300
++++ b/src/Notepad3.c	2026-11-23 04:55:52.471273904 -0300
+@@ -44,6 +44,7 @@
+ #include "VersionEx.h"
+ #include "MuiLanguage.h"
+ #include "Notepad3.h"
++#include "zdos_trace.h"
+ #include "Config/Config.h"
+ #include "DarkMode/DarkMode.h"
+ #include "Notepad3Util.h"
+@@ -1257,6 +1258,13 @@
+ int WINAPI wWinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstance, _In_ LPWSTR lpCmdLine, _In_ int nShowCmd)
+ {
+     UNREFERENCED_PARAMETER(lpCmdLine);
++    {
++        static const wchar_t *mods[] = { L"kernel32.dll", L"user32.dll", L"gdi32.dll", L"comctl32.dll", L"shell32.dll", L"ole32.dll",
++            L"uxtheme.dll", L"shlwapi.dll", L"comdlg32.dll", L"advapi32.dll", L"version.dll", L"winmm.dll" };
++        NP3_TRACE("start: program %p (wWinMain %p)", (void *)hInstance, (void *)&wWinMain);
++        for (size_t i = 0; i < sizeof mods / sizeof mods[0]; ++i)
++            NP3_TRACE("module %ls: table %p", mods[i], (void *)GetModuleHandleW(mods[i]));
++    }
+ 
+     _invalid_parameter_handler const hNewInvalidParamHandler = InvalidParameterHandler;
+     _hOldInvalidParamHandler= _set_invalid_parameter_handler(hNewInvalidParamHandler);
+@@ -3104,6 +3112,7 @@
+                            NULL);
+ 
+     InitScintillaHandle(Globals.hwndEdit);
++    NP3_TRACE("Scintilla window %p, direct pointer %p", (void *)Globals.hwndEdit, (void *)g_hndlScintilla);
+ 
+     _InitializeSciEditCtrl(Globals.hwndEdit);
+ 
+@@ -3120,6 +3129,7 @@
+         NULL);
+ 
+     _InitEditWndFrame();
++    NP3_TRACE("frame window %p, themed %d, frame insets %d %d", (void *)s_hwndEditFrame, (int)s_bIsAppThemed, s_cxEditFrame, s_cyEditFrame);
+ 
+     // Create Toolbar and Statusbar
+     CreateBars(hwnd, hInstance);
+@@ -3763,6 +3773,14 @@
+                    SWP_NOZORDER | SWP_NOACTIVATE);
+ 
+     EndDeferWindowPos(hdwp);
++    {
++        RECT re = { 0 }, rf = { 0 };
++        GetWindowRect(g_hwndEditWindow, &re);
++        GetWindowRect(s_hwndEditFrame, &rf);
++        NP3_TRACE("size: edit (%d,%d)-(%d,%d) shown %d; frame (%d,%d)-(%d,%d) shown %d; above the edit: %p; focus %p",
++                  (int)re.left, (int)re.top, (int)re.right, (int)re.bottom, IsWindowVisible(g_hwndEditWindow), (int)rf.left, (int)rf.top, (int)rf.right, (int)rf.bottom,
++                  IsWindowVisible(s_hwndEditFrame), (void *)GetWindow(g_hwndEditWindow, GW_HWNDPREV), (void *)GetFocus());
++    }
+ 
+     s_WinCurrentWidth = cx;
+ 
+@@ -12076,6 +12094,7 @@
+ 
+ bool FileLoad(const HPATHL hfile_pth, const FileLoadFlags fLoadFlags, const DocPos curPos, const DocLn visLn)
+ {
++    NP3_TRACE("FileLoad '%ls' flags %x", Path_Get(hfile_pth), (unsigned)fLoadFlags);
+     bool fSuccess = false;
+     bool const bReloadFile = (fLoadFlags & FLF_Reload);
+ 
+diff -ruN a/src/zdos_trace.h b/src/zdos_trace.h
+--- a/src/zdos_trace.h	1969-12-31 21:00:00.000000000 -0300
++++ b/src/zdos_trace.h	2026-11-23 04:55:52.458577783 -0300
+@@ -0,0 +1,21 @@
++/* ZDOS trace build (NOTEPAD3_TRACE=1): lines to OutputDebugString,
++   KERNEL's console and serial port */
++#pragma once
++#include <windows.h>
++#include <stdio.h>
++#include <stdarg.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++static inline void np3_trace(const char *fmt, ...) {
++    char b[600];
++    va_list ap;
++    va_start(ap, fmt);
++    vsnprintf(b, sizeof b, fmt, ap);
++    va_end(ap);
++    OutputDebugStringA(b);
++}
++#ifdef __cplusplus
++}
++#endif
++#define NP3_TRACE(...) np3_trace("np3: " __VA_ARGS__)
