@@ -76,11 +76,20 @@ pub fn build(b: *std.Build) void {
     }
 }
 
+// Programs of apps/ that go to C:\SYSTEM, not on the PATH:
+fn isSystemApp(stem: []const u8) bool {
+    for ([_][]const u8{ "zwin", "logon" }) |name| {
+        if (std.mem.eql(u8, stem, name)) return true;
+    }
+    return false;
+}
+
 fn compile(b: *std.Build, e: Edition, binutils: []const u8) *std.Build.Step {
     const dir = b.fmt("build/{s}", .{e.folder});
     const out = b.addUpdateSourceFiles();
     // A program removed from apps/ goes from APPS/ too:
     out.step.dependOn(&b.addRemoveDirTree(b.path(b.fmt("{s}/APPS", .{dir}))).step);
+    out.step.dependOn(&b.addRemoveDirTree(b.path(b.fmt("{s}/SYSTEM", .{dir}))).step);
 
     // KERNEL
     var query: std.Target.Query = .{ .cpu_arch = e.arch, .os_tag = .freestanding };
@@ -165,7 +174,8 @@ fn compile(b: *std.Build, e: Edition, binutils: []const u8) *std.Build.Step {
             exe.setLinkerScript(b.path(e.linker_script));
             const app = b.addObjCopy(exe.getEmittedBin(), .{ .format = .bin });
             const name = std.ascii.allocUpperString(b.allocator, stem) catch @panic("OOM");
-            out.addCopyFileToSource(app.getOutput(), b.fmt("{s}/{s}/{s}.APP", .{ dir, folder[1], name }));
+            const to = if (isSystemApp(stem)) "SYSTEM" else folder[1];
+            out.addCopyFileToSource(app.getOutput(), b.fmt("{s}/{s}/{s}.APP", .{ dir, to, name }));
         }
     }
 
@@ -251,7 +261,7 @@ fn x87Replaced(file: []const u8) bool {
 
 // Programs that use Argon2: std is built single-threaded for them
 fn usesArgon2(stem: []const u8) bool {
-    for ([_][]const u8{ "login", "passwd", "adduser", "su", "sudo", "sshd", "sshtest" }) |name| {
+    for ([_][]const u8{ "login", "logon", "passwd", "adduser", "su", "sudo", "sshd", "sshtest" }) |name| {
         if (std.mem.eql(u8, stem, name)) return true;
     }
     return false;

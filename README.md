@@ -1,6 +1,6 @@
 # ZIG-DOS (ZDOS)
 
-A real-time operating system in the spirit of DOS for 64-bit PCs and 64-bit ARM machines with UEFI firmware, written in Zig. It implements partial POSIX support. It also has an edition for old 32-bit BIOS PCs.
+A real-time operating system in the spirit of DOS with GUI. For 64-bit PCs and 64-bit ARM machines with UEFI firmware; written in Zig. It implements partial POSIX support and partial Win32 API. It also has an edition for old 32-bit BIOS PCs.
 
 ```
 ZDOS version 0.2 METAL
@@ -38,7 +38,7 @@ The commands and batch files are described in [docs/COMMAND.md](docs/COMMAND.md)
 
 ## About
 
-ZIG-DOS or ZDOS is a command-line operating system in the spirit of MS-DOS: drive letters, a current directory per drive, the familiar commands (`DIR`, `CD`, `COPY` ..., with Unix-style aliases `LS`, `CP` ...), batch files, and its own `.APP` programs written in Zig, C, C++, Rust. The shell is a program too, `COMMAND.APP`, like DOS's `COMMAND.COM`. Beyond DOS it has [users](docs/USERS.md) with Unix-style file permissions, a [network](docs/NETWORK.md), hardware drivers, libraries, and various apps and servers: supplied with the OS and ported. Programs can run at the same time, as tasks.
+ZIG-DOS or ZDOS is an operating system with graphical and command-line interfaces in the spirit of Windows or DOS: drive letters, a current directory per drive, the familiar commands (`DIR`, `CD`, `COPY` ..., plus Unix-style aliases `LS`, `CP` ...), batch files, and its own `.APP` programs written in Zig, C, C++, Rust. The shell is a program too, `COMMAND.APP`, like DOS's `COMMAND.COM`. Beyond that it has [users](docs/USERS.md) with Unix-style file permissions, a [network](docs/NETWORK.md), hardware drivers, libraries, and various apps and servers: supplied with the OS and ported. Programs can run at the same time, as tasks.
 
 The editions share the kernel, the shell and the program API:
 
@@ -252,6 +252,11 @@ Typing inserts at the cursor. Going down past the newest command brings back the
 
 **Tab** completion simply takes the alphabetically first match without alternatives. See more on how it works in the [command reference](docs/COMMAND.md#tab-completion).
 
+### Graphical User Interface
+
+The operating system has a windows-like grapical interface that consists of a window server; libraies: drawing, messaging, controls; and an explorer-like shell with a set of desktop applications. The GUI is based on double buffering with changed rectangles.
+See the [GUI](docs/GUI.md) doc for more details.
+
 ### Text and encodings
 
 ZDOS works in UTF-8: the shell, the programs and the file names. File contents are never converted: a file holds the bytes its program wrote.
@@ -324,6 +329,7 @@ BIOS and UEFI reach some devices through the firmware rather than their own driv
 - [docs/ASH.md](docs/ASH.md): the optional Unix-style shell.
 - [docs/CONFIG.md](docs/CONFIG.md): the settings in `SYSTEM.CFG`.
 - [docs/DRIVERS.md](docs/DRIVERS.md): the hardware ZDOS drives: disks, USB, PS/2, network cards, sound.
+- [docs/GUI](docs/GUI.md): the graphical user interface (`ZWIN`).
 - [docs/USERS.md](docs/USERS.md): users, groups and permissions.
 - [docs/NETWORK.md](docs/NETWORK.md), [docs/SSH.md](docs/SSH.md), [docs/HTTPZ.md](docs/HTTPZ.md): the network, routing and NAT, the DHCP and DNS servers; SSH; the web server.
 - [sdk/README.md](sdk/README.md): the C and C++ SDK, its C library, Rust.

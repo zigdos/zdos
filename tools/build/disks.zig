@@ -54,9 +54,15 @@ fn fillSystem(drive: []const u8, e: []const u8, floppy: bool) void {
         put(drive, "/APPS", inFolder(fmt("build/{s}/APPS", .{e}), ""));
         put(drive, "/APPS", inFolder(fmt("build/{s}/APPS_3RD", .{e}), ""));
         put(drive, "/GAMES", inFolder(fmt("build/{s}/GAMES", .{e}), ""));
+        // Win32 programs, each in its folder:
+        put(drive, "/PROGRAMS", inFolder(fmt("build/{s}/PROGRAMS", .{e}), ""));
         put(drive, "/LIBS", inFolder(fmt("build/{s}/LIBS", .{e}), ""));
         put(drive, "/LIBS", inFolder(fmt("build/{s}/LIBS_3RD", .{e}), ""));
         put(drive, "/SYSTEM/DRIVERS", inFolder(fmt("build/{s}/DRIVERS", .{e}), ""));
+        put(drive, "/SYSTEM", inFolder(fmt("build/{s}/SYSTEM", .{e}), ""));
+        // every user's Programs, Startup; the ports' shortcuts:
+        put(drive, "/SYSTEM/Menu", inFolder("menu", ""));
+        put(drive, "/SYSTEM/Menu", inFolder(fmt("build/{s}/MENU_3RD", .{e}), ""));
         put(drive, "/DATA", inFolder("build/DATA", ""));
         put(drive, "/DATA", inFolder("data", ""));
         put(drive, "/SYSTEM/FONTS", inFolder("fonts/terminal", ".zfn"));
@@ -65,15 +71,39 @@ fn fillSystem(drive: []const u8, e: []const u8, floppy: bool) void {
         put(drive, "/SYSTEM/KEYB", inFolder("keyb", ".ZKB"));
         put(drive, "/SCRIPTS", inFolder("scripts", ""));
         put(drive, "/CONF", inFolder("conf", ""));
+        // the ports' configuration; their SERVICES.CFG lines merged:
+        put(drive, "/CONF", conf3rd(e));
         put(drive, "/DOCS", &.{"README.md"});
         put(drive, "/DOCS", inFolder("docs", ""));
     }
     put(drive, "/TEMP", &.{}); // TEMP= in SYSTEM.CFG
 }
 
+// CONF_3RD: the ports' files and folders for \CONF, and SERVICES.CFG
+// as conf/'s with their SERVICES.CFG's lines after it
+fn conf3rd(e: []const u8) []const []const u8 {
+    const dir = fmt("build/{s}/CONF_3RD", .{e});
+    var out = std.ArrayList([]const u8).init(std.heap.page_allocator);
+    for (inFolder(dir, "")) |f| {
+        if (!std.ascii.eqlIgnoreCase(std.fs.path.basename(f), "SERVICES.CFG")) {
+            out.append(f) catch files.fail("out of memory", .{});
+            continue;
+        }
+        const merged_dir = fmt("build/{s}/CONF_MERGED", .{e});
+        files.makeDir(merged_dir);
+        const base = files.read("conf/SERVICES.CFG");
+        const more = files.read(f);
+        const sep: []const u8 = if (base.len > 0 and base[base.len - 1] != '\n') "\n" else "";
+        const merged = fmt("{s}/SERVICES.CFG", .{merged_dir});
+        files.write(merged, fmt("{s}{s}{s}", .{ base, sep, more }));
+        out.append(merged) catch files.fail("out of memory", .{});
+    }
+    return out.items;
+}
+
 // TrueType and OpenType fonts for \SYSTEM\TTF: fonts/TTF's and those
 // in $ZDOS_PORTS_SRC/TTF (unset: ../TTF), at any depth there; variable
-// fonts ("Variable" in the name) left out.
+// fonts ("Variable" in the name) left out except for some renamed ones.
 fn ttfFonts() []const []const u8 {
     var out = std.ArrayList([]const u8).init(files.gpa);
     const src = std.process.getEnvVarOwned(files.gpa, "ZDOS_PORTS_SRC") catch "..";
