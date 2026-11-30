@@ -1,0 +1,5 @@
+// WISH.APP's resources: its icon, Tk's cursors, icon and dialog
+#include <windows.h>
+
+app ICON DISCARDABLE "wish.ico"
+#include "tk_base.rc"

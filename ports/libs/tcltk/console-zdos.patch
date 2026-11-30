@@ -1,0 +1,41 @@
+--- a/console.tcl
++++ b/console.tcl
+@@ -158,19 +158,32 @@
+ 
+     ConsoleBind $con
+ 
++    # ZDOS: lighter colours on a dark background (the dark theme's)
++    lassign [winfo rgb $con [$con cget -background]] r g b
++    set dark [expr {$r + $g + $b < 3 * 32768}]
+     if {[tk windowingsystem] eq "aqua"} {
+ 	$con tag configure stdin -foreground systemLinkColor
++    } elseif {$dark} {
++	$con tag configure stdin -foreground \#7FB4FF
+     } else {
+ 	$con tag configure stdin -foreground blue
+     }
+ 
+-    $con tag configure stderr	-foreground red
+-    $con tag configure prompt	-foreground \#8F4433
+-    $con tag configure proc	-foreground \#008800
+-    $con tag configure var	-background \#FFC0D0
++    if {$dark} {
++	$con tag configure stderr	-foreground \#FF7070
++	$con tag configure prompt	-foreground \#E8A07A
++	$con tag configure proc	-foreground \#6FD86F
++	$con tag configure var	-background \#5C2838
++    } else {
++	$con tag configure stderr	-foreground red
++	$con tag configure prompt	-foreground \#8F4433
++	$con tag configure proc	-foreground \#008800
++	$con tag configure var	-background \#FFC0D0
++    }
+     $con tag raise sel
+-    $con tag configure blink	-background \#FFFF00
+-    $con tag configure find	-background \#FFFF00
++    set mark [expr {$dark ? "\#6A6400" : "\#FFFF00"}]
++    $con tag configure blink	-background $mark
++    $con tag configure find	-background $mark
+ 
+     focus $con
+ 
