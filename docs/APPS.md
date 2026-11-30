@@ -23,6 +23,7 @@ The applications that come with ZDOS, in `C:\APPS`, and the scripts in `C:\SCRIP
 [NETTEST](#nettest)  
 [NSLOOKUP](NETWORK.md#tools)  
 [NUMZ](#numz)  
+[PAINTZ](#paintz)  
 [PICTVIEW](#pictview)  
 [PING](NETWORK.md#tools)  
 [PLAY](#play)  
@@ -111,6 +112,18 @@ Saving rewrites only the paragraphs that changed; everything else in the file st
 - Formulas: recalculated after each change; a cycle shows `#REF!`. A function NUMZ lacks keeps the value saved in the file, shown in yellow.
 - Saving: only the sheets that changed are rewritten. CSV keeps its delimiter (`,` `;` or tab) and saves the values of the current sheet.
 - Inserting or deleting rows and columns: refused on sheets with tables or pivot tables; defined names, charts and conditional formats are not moved.
+
+## PAINTZ
+
+`PAINTZ [FILE]`: a paint program for the desktop, with layers.
+
+- Tools: pencil, brush, airbrush, eraser, smudge, fill, two-color gradient (linear or radial), color picker, line, rectangle, ellipse, text, move, rectangle and ellipse selections. The right button paints in the second color.
+- Layers: opacity, blend modes, hiding, merge down, flatten; text layers keep their words until made pixels; effects (drop shadow, bevel, stroke) for raised or pressed text and shapes.
+- Filters: blur, pixelate, sharpen, brightness and contrast, hue and saturation, invert, grayscale, with a live preview.
+- Image and layer: resize, crop to the selection, rotate, flip, scale.
+- Zoom: 1/8 to 32 times; Ctrl+wheel at the pointer, Ctrl+= and Ctrl+-, Ctrl+0 fits, Ctrl+1 is actual size. Space or the middle button pans.
+- Files: PSD with its layers (8-bit RGB); PNG, JPEG, BMP and GIF (its first frame) opened as one layer, and exported (File, Export: the format by the name's ending). Pictures dropped on the canvas become new layers there. Files Edit on a picture opens it in PAINTZ.
+- Undo: no limit; the history is kept in `%TEMP%\PAINTZ` and written to disk only when the picture is left alone a moment, at saving and at the end. After a crash the next start offers to recover the picture.
 
 ## PICTVIEW
 
