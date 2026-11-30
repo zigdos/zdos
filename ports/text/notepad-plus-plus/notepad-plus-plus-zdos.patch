@@ -1,0 +1,634 @@
+--- a/PowerEditor/src/MISC/Common/Common.cpp
++++ b/PowerEditor/src/MISC/Common/Common.cpp
+@@ -1332,134 +1332,10 @@
+ 	return hwndTip;
+ }
+ 
+-bool isCertificateValidated(const wstring & fullFilePath, const wstring & subjectName2check)
++// ZDOS: no Authenticode certificates (CryptoAPI's) to check
++bool isCertificateValidated([[maybe_unused]] const wstring & fullFilePath, [[maybe_unused]] const wstring & subjectName2check)
+ {
+-	bool isOK = false;
+-	HCERTSTORE hStore = NULL;
+-	HCRYPTMSG hMsg = NULL;
+-	PCCERT_CONTEXT pCertContext = NULL;
+-	BOOL result = FALSE;
+-	DWORD dwEncoding = 0;
+-	DWORD dwContentType = 0;
+-	DWORD dwFormatType = 0;
+-	PCMSG_SIGNER_INFO pSignerInfo = NULL;
+-	DWORD dwSignerInfo = 0;
+-	CERT_INFO CertInfo{};
+-	LPWSTR szName = NULL;
+-
+-	try {
+-		// Get message handle and store handle from the signed file.
+-		result = CryptQueryObject(CERT_QUERY_OBJECT_FILE,
+-			fullFilePath.c_str(),
+-			CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED_EMBED,
+-			CERT_QUERY_FORMAT_FLAG_BINARY,
+-			0,
+-			&dwEncoding,
+-			&dwContentType,
+-			&dwFormatType,
+-			&hStore,
+-			&hMsg,
+-			NULL);
+-
+-		if (!result)
+-		{
+-			wstring errorMessage = L"Check certificate of " + fullFilePath + L" : ";
+-			errorMessage += GetLastErrorAsString(GetLastError());
+-			throw errorMessage;
+-		}
+-
+-		// Get signer information size.
+-		result = CryptMsgGetParam(hMsg, CMSG_SIGNER_INFO_PARAM, 0, NULL, &dwSignerInfo);
+-		if (!result)
+-		{
+-			wstring errorMessage = L"CryptMsgGetParam first call: ";
+-			errorMessage += GetLastErrorAsString(GetLastError());
+-			throw errorMessage;
+-		}
+-
+-		// Allocate memory for signer information.
+-		pSignerInfo = static_cast<PCMSG_SIGNER_INFO>(::LocalAlloc(LPTR, dwSignerInfo));
+-		if (!pSignerInfo)
+-		{
+-			wstring errorMessage = L"CryptMsgGetParam memory allocation problem: ";
+-			errorMessage += GetLastErrorAsString(GetLastError());
+-			throw errorMessage;
+-		}
+-
+-		// Get Signer Information.
+-		result = ::CryptMsgGetParam(hMsg, CMSG_SIGNER_INFO_PARAM, 0, pSignerInfo, &dwSignerInfo);
+-		if (!result)
+-		{
+-			wstring errorMessage = L"CryptMsgGetParam: ";
+-			errorMessage += GetLastErrorAsString(GetLastError());
+-			throw errorMessage;
+-		}
+-
+-		// Search for the signer certificate in the temporary 
+-		// certificate store.
+-		CertInfo.Issuer = pSignerInfo->Issuer;
+-		CertInfo.SerialNumber = pSignerInfo->SerialNumber;
+-
+-		pCertContext = ::CertFindCertificateInStore(hStore, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0, CERT_FIND_SUBJECT_CERT, &CertInfo, nullptr);
+-		if (!pCertContext)
+-		{
+-			wstring errorMessage = L"Certificate context: ";
+-			errorMessage += GetLastErrorAsString(GetLastError());
+-			throw errorMessage;
+-		}
+-
+-		DWORD dwData;
+-
+-		// Get Subject name size.
+-		dwData = CertGetNameString(pCertContext, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, NULL, NULL, 0);
+-		if (dwData <= 1)
+-		{
+-			throw wstring(L"Certificate checking error: getting data size problem.");
+-		}
+-
+-		// Allocate memory for subject name.
+-		szName = static_cast<LPWSTR>(::LocalAlloc(LPTR, dwData * sizeof(wchar_t)));
+-		if (!szName)
+-		{
+-			throw wstring(L"Certificate checking error: memory allocation problem.");
+-		}
+-
+-		// Get subject name.
+-		if (CertGetNameString(pCertContext, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, NULL, szName, dwData) <= 1)
+-		{
+-			throw wstring(L"Cannot get certificate info.");
+-		}
+-
+-		// check Subject name.
+-		wstring subjectName = szName;
+-		if (subjectName != subjectName2check)
+-		{
+-			throw wstring(L"Certificate checking error: the certificate is not matched.");
+-		}
+-
+-		isOK = true;
+-	}
+-	catch (const wstring& s)
+-	{
+-		// display error message
+-		MessageBox(NULL, s.c_str(), L"Certificate checking", MB_OK);
+-	}
+-	catch (...)
+-	{
+-		// Unknown error
+-		wstring errorMessage = L"Unknown exception occurred. ";
+-		errorMessage += GetLastErrorAsString(GetLastError());
+-		MessageBox(NULL, errorMessage.c_str(), L"Certificate checking", MB_OK);
+-	}
+-
+-	// Clean up.
+-	if (pSignerInfo != NULL) LocalFree(pSignerInfo);
+-	if (pCertContext != NULL) CertFreeCertificateContext(pCertContext);
+-	if (hStore != NULL) CertCloseStore(hStore, 0);
+-	if (hMsg != NULL) CryptMsgClose(hMsg);
+-	if (szName != NULL) LocalFree(szName);
+-
+-	return isOK;
++	return false;
+ }
+ 
+ bool isAssoCommandExisting(LPCWSTR FullPathName)
+@@ -2613,7 +2489,7 @@
+ 	}
+ 
+ 	// test the desired access rights
+-	HANDLE hFile = ::CreateFileW(testFile.c_str(), bWriteAccess ? GENERIC_WRITE : GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
++	HANDLE hFile = ::CreateFileW(testFile.wstring().c_str(), bWriteAccess ? GENERIC_WRITE : GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+ 		nullptr, fileExists ? OPEN_EXISTING : CREATE_NEW, fileExists ? FILE_ATTRIBUTE_NORMAL : FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+ 	if (hFile != INVALID_HANDLE_VALUE)
+ 	{
+--- a/PowerEditor/src/MISC/Common/verifySignedfile.cpp
++++ b/PowerEditor/src/MISC/Common/verifySignedfile.cpp
+@@ -23,10 +23,6 @@
+ 
+ #include <windows.h>
+ 
+-#include <wintrust.h>
+-#include <softpub.h>
+-#include <wincrypt.h>
+-#include <sensapi.h>
+ 
+ #include <cstdint>
+ #include <iomanip>
+@@ -127,272 +123,10 @@
+ 	writeLog(expandedLogFileName.c_str(), log2write);
+ }
+ 
+-bool SecurityGuard::verifySignedBinary(const std::wstring& filepath) const
++// ZDOS: no Authenticode signatures to check (WinTrust, CryptoAPI's
++// certificates): a binary is never trusted as signed (the updater and
++// plugins, Windows DLLs, don't run here anyway)
++bool SecurityGuard::verifySignedBinary([[maybe_unused]] const std::wstring& filepath) const
+ {
+-	wstring display_name;
+-	wstring key_id_hex;
+-	wstring subject;
+-
+-	if (doLogCertifError)
+-	{	
+-		wstring dmsg(L"VerifyComponent: ");
+-		dmsg += filepath;
+-		writeCertVerifLog(errorLogPath.c_str(), dmsg.c_str());
+-	}	
+-
+-	//
+-	// Signature verification
+-	//
+-
+-	// Initialize the WINTRUST_FILE_INFO structure.
+-	LPCWSTR pwszfilepath = filepath.c_str();
+-	WINTRUST_FILE_INFO file_data = {};
+-	file_data.cbStruct = sizeof(WINTRUST_FILE_INFO);
+-	file_data.pcwszFilePath = pwszfilepath;
+-
+-	// Initialise WinTrust data	
+-	WINTRUST_DATA winTEXTrust_data = {};
+-	winTEXTrust_data.cbStruct = sizeof(winTEXTrust_data);
+-	winTEXTrust_data.dwUIChoice = WTD_UI_NONE;	         // do not display optional dialog boxes
+-	winTEXTrust_data.dwUnionChoice = WTD_CHOICE_FILE;        // we are not checking catalog signed files
+-	winTEXTrust_data.dwStateAction = WTD_STATEACTION_VERIFY; // only checking
+-	winTEXTrust_data.fdwRevocationChecks = WTD_REVOKE_WHOLECHAIN;  // verify the whole certificate chain
+-	winTEXTrust_data.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL; // look only in the cached CRL when verifying embedded signature
+-	winTEXTrust_data.pFile = &file_data;
+-
+-	if (!_doCheckRevocation)
+-	{
+-		winTEXTrust_data.fdwRevocationChecks = WTD_REVOKE_NONE;
+-
+-		if (doLogCertifError)
+-			writeCertVerifLog(errorLogPath.c_str(), L"VerifyComponent: certificate revocation checking is disabled");
+-	}
+-	else
+-	{
+-		// if offline, revocation is not checked
+-		// depending on windows version, this may introduce a latency on offline systems
+-		DWORD netstatus;
+-		QOCINFO oci{};
+-		oci.dwSize = sizeof(oci);
+-		CONST wchar_t* msftTEXTest_site = L"http://www.msftncsi.com/ncsi.txt";
+-		bool online = false;
+-		online = (0 != IsNetworkAlive(&netstatus));
+-		online = online && (GetLastError() == 0);
+-		online = online && (IsDestinationReachable(msftTEXTest_site, &oci) == 0);
+-		if (!online)
+-		{
+-			winTEXTrust_data.fdwRevocationChecks = WTD_REVOKE_NONE;
+-
+-			if (doLogCertifError)
+-				writeCertVerifLog(errorLogPath.c_str(), L"VerifyComponent: system is offline - certificate revocation won't be checked");
+-		}
+-	}
+-
+-	if (_doCheckChainOfTrust)
+-	{
+-		// Verify signature and cert-chain validity
+-		GUID policy = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+-		LONG hasError = ::WinVerifyTrust(NULL, &policy, &winTEXTrust_data);
+-
+-		// Post check cleanup
+-		winTEXTrust_data.dwStateAction = WTD_STATEACTION_CLOSE;
+-		LONG t2 = ::WinVerifyTrust(NULL, &policy, &winTEXTrust_data);
+-
+-		if (hasError)
+-		{
+-			writeCertVerifLog(errorLogPath.c_str(), L"VerifyComponent: trust verification failed");
+-			return false;
+-		}
+-
+-		if (t2)
+-		{
+-			if (doLogCertifError)
+-				writeCertVerifLog(errorLogPath.c_str(), L"VerifyComponent: error encountered while cleaning up after WinVerifyTrust");
+-
+-			return false;
+-		}
+-	}
+-
+-	//
+-	// Certificate verification
+-	//
+-	HCERTSTORE        hStore = nullptr;
+-	HCRYPTMSG         hMsg = nullptr;
+-	PCMSG_SIGNER_INFO pSignerInfo = nullptr;
+-	DWORD dwEncoding, dwContentType, dwFormatType;
+-	DWORD dwSignerInfo = 0L;
+-	bool status = true;
+-
+-	try {
+-		BOOL result = ::CryptQueryObject(CERT_QUERY_OBJECT_FILE, filepath.c_str(),
+-			CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED_EMBED, CERT_QUERY_FORMAT_FLAG_BINARY, 0,
+-			&dwEncoding, &dwContentType, &dwFormatType,
+-			&hStore, &hMsg, NULL);
+-
+-		if (!result)
+-		{
+-			throw string("Checking certificate of ") + wstring2string(filepath, CP_UTF8) + " : " + wstring2string(GetLastErrorAsString(GetLastError()), CP_UTF8);
+-		}
+-
+-		// Get signer information size.
+-		result = ::CryptMsgGetParam(hMsg, CMSG_SIGNER_INFO_PARAM, 0, NULL, &dwSignerInfo);
+-		if (!result)
+-		{
+-			throw string("CryptMsgGetParam first call: ") + wstring2string(GetLastErrorAsString(GetLastError()), CP_UTF8);
+-		}
+-
+-		// Get Signer Information.
+-		pSignerInfo = (PCMSG_SIGNER_INFO)LocalAlloc(LPTR, dwSignerInfo);
+-		if (NULL == pSignerInfo)
+-		{
+-			throw string("Failed to allocate memory for signature processing");
+-		}
+-
+-		result = ::CryptMsgGetParam(hMsg, CMSG_SIGNER_INFO_PARAM, 0, (PVOID)pSignerInfo, &dwSignerInfo);
+-		if (!result)
+-		{
+-			throw string("CryptMsgGetParam: ") + wstring2string(GetLastErrorAsString(GetLastError()), CP_UTF8);
+-		}
+-
+-		// Get the signer certificate from temporary certificate store.	
+-		CERT_INFO cert_info = {};
+-		cert_info.Issuer = pSignerInfo->Issuer;
+-		cert_info.SerialNumber = pSignerInfo->SerialNumber;
+-		PCCERT_CONTEXT context = ::CertFindCertificateInStore(hStore, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0, CERT_FIND_SUBJECT_CERT, (PVOID)&cert_info, NULL);
+-		if (!context)
+-		{
+-			throw string("Certificate context: ") + wstring2string(GetLastErrorAsString(GetLastError()), CP_UTF8);
+-		}
+-
+-		// Getting the full subject
+-		auto subject_sze = ::CertNameToStr(X509_ASN_ENCODING, &context->pCertInfo->Subject, CERT_X500_NAME_STR, NULL, 0);
+-		if (subject_sze <= 1)
+-		{
+-			throw string("Getting x509 field size problem.");
+-		}
+-
+-		std::unique_ptr<wchar_t[]> subject_buffer(new wchar_t[subject_sze]);
+-		if (::CertNameToStr(X509_ASN_ENCODING, &context->pCertInfo->Subject, CERT_X500_NAME_STR, subject_buffer.get(), subject_sze) <= 1)
+-		{
+-			throw string("Failed to get x509 field infos from certificate.");
+-		}
+-		subject = subject_buffer.get();
+-
+-		// Getting key_id 
+-		DWORD key_id_sze = 0;
+-		if (!::CertGetCertificateContextProperty(context, CERT_KEY_IDENTIFIER_PROP_ID, NULL, &key_id_sze))
+-		{
+-			throw string("x509 property not found") + wstring2string(GetLastErrorAsString(GetLastError()), CP_UTF8);
+-		}
+-
+-		std::unique_ptr<BYTE[]> key_id_buff(new BYTE[key_id_sze]);
+-		if (!::CertGetCertificateContextProperty(context, CERT_KEY_IDENTIFIER_PROP_ID, key_id_buff.get(), &key_id_sze))
+-		{
+-			throw string("Getting certificate property problem.") + wstring2string(GetLastErrorAsString(GetLastError()), CP_UTF8);
+-		}
+-
+-		wstringstream ss;
+-		for (unsigned i = 0; i < key_id_sze; i++)
+-		{
+-			ss << std::uppercase << std::setfill(wchar_t('0')) << std::setw(2) << std::hex
+-				<< key_id_buff[i];
+-		}
+-		key_id_hex = ss.str();
+-
+-		if (doLogCertifError)
+-			writeCertVerifLog(errorLogPath.c_str(), key_id_hex.c_str());
+-
+-		// Getting the display name			
+-		auto sze = ::CertGetNameString(context, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, NULL, NULL, 0);
+-		if (sze <= 1)
+-		{
+-			throw string("Getting data size problem.") + wstring2string(GetLastErrorAsString(GetLastError()), CP_UTF8);
+-		}
+-
+-		// Get display name.
+-		std::unique_ptr<wchar_t[]> display_name_buffer(new wchar_t[sze]);
+-		if (::CertGetNameString(context, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, NULL, display_name_buffer.get(), sze) <= 1)
+-		{
+-			throw string("Cannot get certificate info." + wstring2string(GetLastErrorAsString(GetLastError()), CP_UTF8));
+-		}
+-		display_name = display_name_buffer.get();
+-
+-	}
+-	catch (const string& s)
+-	{
+-		if (doLogCertifError)
+-		{
+-			wstring msg = string2wstring(s, CP_UTF8);
+-			msg += L" - VerifyComponent: error while getting certificate information";
+-			writeCertVerifLog(errorLogPath.c_str(), msg.c_str());
+-		}
+-		status = false;
+-	}
+-	catch (...)
+-	{
+-		// Unknown error
+-		if (doLogCertifError)
+-			writeCertVerifLog(errorLogPath.c_str(), L"VerifyComponent: error while getting certificate information");
+-
+-		status = false;
+-	}
+-
+-	//
+-	// fields verifications - if status is true, and string to compare (from the parameter) is not empty, then do compare
+-	//
+-	if (status &&  (_signer_display_name != display_name))
+-	{
+-		status = false;
+-
+-		if (doLogCertifError)
+-		{
+-			wstring msg = L"VerifyComponent - ";
+-			msg += L"Invalid certificate display name: ";
+-			msg += _signer_display_name;
+-			msg += L" vs ";
+-			msg += display_name;
+-
+-			writeCertVerifLog(errorLogPath.c_str(), msg.c_str());
+-		}
+-	}
+-
+-	if (status && (_signer_subject != subject))
+-	{
+-		status = false;
+-
+-		if (doLogCertifError)
+-		{
+-			wstring msg = L"VerifyComponent - ";
+-			msg += L"Invalid certificate subject: ";
+-			msg += _signer_subject;
+-			msg += L" vs ";
+-			msg += subject;
+-
+-			writeCertVerifLog(errorLogPath.c_str(), msg.c_str());
+-		}
+-	}
+-
+-	if (status && (_signer_key_id != key_id_hex))
+-	{
+-		status = false;
+-
+-		if (doLogCertifError)
+-		{
+-			wstring msg = L"VerifyComponent - ";
+-			msg += L"Invalid certificate key id: ";
+-			msg += _signer_key_id;
+-			msg += L" vs ";
+-			msg += key_id_hex;
+-
+-			writeCertVerifLog(errorLogPath.c_str(), msg.c_str());
+-		}
+-	}
+-
+-	// Clean up.
+-
+-	if (hStore != NULL)       CertCloseStore(hStore, 0);
+-	if (hMsg != NULL)       CryptMsgClose(hMsg);
+-	if (pSignerInfo != NULL)  LocalFree(pSignerInfo);
+-
+-	return status;
++	return false;
+ }
+--- a/PowerEditor/src/MISC/PluginsManager/PluginsManager.cpp
++++ b/PowerEditor/src/MISC/PluginsManager/PluginsManager.cpp
+@@ -234,11 +234,11 @@
+ 
+ 			fs::path xmlPath = nppParams.getNppPath() / pluginPath;
+ 
+-			if (!doesFileExist(xmlPath.c_str()))
++			if (!doesFileExist(xmlPath.wstring().c_str()))
+ 			{
+ 				xmlPath = nppParams.getAppDataNppDir() / pluginPath;
+ 
+-				if (!doesFileExist(xmlPath.c_str()))
++				if (!doesFileExist(xmlPath.wstring().c_str()))
+ 				{
+ 					throw std::wstring(xmlPath.wstring() + L" is missing.");
+ 				}
+@@ -246,7 +246,7 @@
+ 
+ 			NppXml::Document pXmlDoc = new NppXml::NewDocument();
+ 
+-			if (!NppXml::loadFile(pXmlDoc, xmlPath.c_str()))
++			if (!NppXml::loadFile(pXmlDoc, xmlPath.wstring().c_str()))
+ 			{
+ 				delete pXmlDoc;
+ 				pXmlDoc = nullptr;
+--- a/PowerEditor/src/MISC/Process/Processus.cpp
++++ b/PowerEditor/src/MISC/Process/Processus.cpp
+@@ -47,7 +47,7 @@
+ 
+ 	WaitForSingleObject(ShExecInfo.hProcess, INFINITE);
+ 
+-	unsigned long exitCode;
++	DWORD exitCode;
+ 	if (::GetExitCodeProcess(ShExecInfo.hProcess, &exitCode) == FALSE)
+ 	{
+ 		// throw exception
+--- a/PowerEditor/src/NppCommands.cpp
++++ b/PowerEditor/src/NppCommands.cpp
+@@ -233,7 +233,7 @@
+ 			{
+ 				// fallback (but without selecting the current file)
+ 				::ShellExecuteW(_pPublicInterface->getHSelf(), L"explore",
+-					std::filesystem::path(fullPath).parent_path().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
++					std::filesystem::path(fullPath).parent_path().wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+ 			}
+ 			break;
+ 		}
+@@ -814,11 +814,11 @@
+ 				std::filesystem::path canonicalPath(fullTargetPath.c_str());
+ 				canonicalPath = canonicalPath.lexically_normal();
+ 
+-				HRESULT hr = openInExplorerAndSelect(canonicalPath.c_str());
++				HRESULT hr = openInExplorerAndSelect(canonicalPath.wstring().c_str());
+ 				if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND))
+ 				{
+ 					// Fallback: open parent folder
+-					::ShellExecuteW(hwnd, L"explore", canonicalPath.parent_path().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
++					::ShellExecuteW(hwnd, L"explore", canonicalPath.parent_path().wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+ 				}
+ 			}
+ 			else // IDM_EDIT_OPENSELECTEDFILETOEDIT
+--- a/PowerEditor/src/pugixml/pugiconfig.hpp
++++ b/PowerEditor/src/pugixml/pugiconfig.hpp
+@@ -16,7 +16,8 @@
+ // #define PUGIXML_WCHAR_MODE
+ 
+ // Uncomment this to enable from_chars/to_chars for number conversion
+-#define PUGIXML_CHARCONV_FLOAT
++// ZDOS: libc++ 19 has no floating-point from_chars (strtod instead)
++// #define PUGIXML_CHARCONV_FLOAT
+ 
+ // Uncomment this to enable compact mode
+ // #define PUGIXML_COMPACT
+--- a/PowerEditor/src/WinControls/FileBrowser/fileBrowser.cpp
++++ b/PowerEditor/src/WinControls/FileBrowser/fileBrowser.cpp
+@@ -861,7 +861,7 @@
+ 					if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND))
+ 					{
+ 						// Fallback: open parent folder
+-						::ShellExecuteW(getHSelf(), L"explore", fs::path(selPath).parent_path().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
++						::ShellExecuteW(getHSelf(), L"explore", fs::path(selPath).parent_path().wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+ 					}
+ 				}
+ 			}
+--- a/PowerEditor/src/WinControls/PluginsAdmin/pluginsAdmin.cpp
++++ b/PowerEditor/src/WinControls/PluginsAdmin/pluginsAdmin.cpp
+@@ -181,10 +181,10 @@
+ 	getMappedChildRect(IDC_PLUGINADM_SEARCH_EDIT, rcSearch);
+ 
+ 	RECT listRect{
+-		rcDesc.left - margeX,
+-		rcSearch.bottom + margeY,
+-		rcDesc.right + _dpiManager.getSystemMetricsForDpi(SM_CXVSCROLL) + margeX,
+-		rcDesc.top - margeY
++		static_cast<LONG>(rcDesc.left - margeX),
++		static_cast<LONG>(rcSearch.bottom + margeY),
++		static_cast<LONG>(rcDesc.right + _dpiManager.getSystemMetricsForDpi(SM_CXVSCROLL) + margeX),
++		static_cast<LONG>(rcDesc.top - margeY)
+ 	};
+ 
+ 	NppParameters& nppParam = NppParameters::getInstance();
+--- a/PowerEditor/src/WinControls/ToolBar/ToolBar.cpp
++++ b/PowerEditor/src/WinControls/ToolBar/ToolBar.cpp
+@@ -189,9 +189,9 @@
+ 			const char* folderName = NppXml::attribute(_toolIcons, "icoFolderName");
+ 			iconFolderDir /= (folderName ? string2wstring(folderName, CP_UTF8) : L"default");
+ 
+-			if (isUncPath(iconFolderDir))
++			if (isUncPath(iconFolderDir.wstring()))
+ 			{
+-				const std::string iconFolderDirUTF8 = wstring2string(iconFolderDir, CP_UTF8);
++				const std::string iconFolderDirUTF8 = wstring2string(iconFolderDir.wstring(), CP_UTF8);
+ 				if (!nppParams.isServerAllowed(iconFolderDirUTF8.c_str())) // is in the serverWhiteList.xml ?
+ 				{
+ 					if (nppParams.networkPathAlwaysAction() == NppParameters::networkPathAlwaysAsk)
+@@ -199,7 +199,7 @@
+ 						const NativeLangSpeaker* pNativeLangSpeaker = nppParams.getNativeLangSpeaker();
+ 
+ 						NetworkPathWarningBox networkPathWarningBox;
+-						networkPathWarningBox.init(_hInst, _hParent, iconFolderDir, "title3");
++						networkPathWarningBox.init(_hInst, _hParent, iconFolderDir.wstring(), "title3");
+ 						networkPathWarningBox.doDialog(pNativeLangSpeaker ? pNativeLangSpeaker->isRTL() : false);
+ 						int buttonID = networkPathWarningBox.getClickedButtonId();
+ 						networkPathWarningBox.destroy();
+@@ -228,12 +228,12 @@
+ 				fs::path locator = iconFolderDir;
+ 				locator /= icoUnit._id;
+ 				locator.replace_extension(ext);
+-				if (doesFileExist(locator.c_str()))
++				if (doesFileExist(locator.wstring().c_str()))
+ 				{
+-					_customIconVect.push_back(iconLocator(HLIST_DEFAULT, i, locator));
+-					_customIconVect.push_back(iconLocator(HLIST_DEFAULT2, i, locator));
+-					_customIconVect.push_back(iconLocator(HLIST_DEFAULT_DM, i, locator));
+-					_customIconVect.push_back(iconLocator(HLIST_DEFAULT_DM2, i, locator));
++					_customIconVect.push_back(iconLocator(HLIST_DEFAULT, i, locator.wstring()));
++					_customIconVect.push_back(iconLocator(HLIST_DEFAULT2, i, locator.wstring()));
++					_customIconVect.push_back(iconLocator(HLIST_DEFAULT_DM, i, locator.wstring()));
++					_customIconVect.push_back(iconLocator(HLIST_DEFAULT_DM2, i, locator.wstring()));
+ 				}
+ 
+ 				if (icoUnit._hasDisabledIcon)
+@@ -242,12 +242,12 @@
+ 					locator_dis /= icoUnit._id;
+ 					locator_dis += disabled_suffix;
+ 					locator_dis.replace_extension(ext);
+-					if (doesFileExist(locator_dis.c_str()))
++					if (doesFileExist(locator_dis.wstring().c_str()))
+ 					{
+-						_customIconVect.push_back(iconLocator(HLIST_DISABLE, i, locator_dis));
+-						_customIconVect.push_back(iconLocator(HLIST_DISABLE2, i, locator_dis));
+-						_customIconVect.push_back(iconLocator(HLIST_DISABLE_DM, i, locator_dis));
+-						_customIconVect.push_back(iconLocator(HLIST_DISABLE_DM2, i, locator_dis));
++						_customIconVect.push_back(iconLocator(HLIST_DISABLE, i, locator_dis.wstring()));
++						_customIconVect.push_back(iconLocator(HLIST_DISABLE2, i, locator_dis.wstring()));
++						_customIconVect.push_back(iconLocator(HLIST_DISABLE_DM, i, locator_dis.wstring()));
++						_customIconVect.push_back(iconLocator(HLIST_DISABLE_DM2, i, locator_dis.wstring()));
+ 					}
+ 				}
+ 				++i;
+--- a/PowerEditor/src/Parameters.cpp
++++ b/PowerEditor/src/Parameters.cpp
+@@ -7074,7 +7074,7 @@
+ 			using enum FluentColor;
+ 
+ 			auto& windowsMode = _nppGUI._darkmode._advOptions._enableWindowsMode;
+-			windowsMode = getBoolAttribute(childNode, "enableWindowsMode");
++			windowsMode = getBoolAttribute(childNode, "enableWindowsMode", true);
+ 
+ 			auto& darkDefaults = _nppGUI._darkmode._advOptions._darkDefaults;
+ 			auto& darkThemeName = darkDefaults._xmlFileName;
+--- a/PowerEditor/src/Parameters.h
++++ b/PowerEditor/src/Parameters.h
+@@ -687,7 +687,7 @@
+ 	AdvOptDefaults _darkDefaults{ L"DarkModeDefault.xml", { toolBarStatusType::TB_SMALL, FluentColor::defaultColor, 0, false }, 2, false };
+ 	AdvOptDefaults _lightDefaults{ L"", { toolBarStatusType::TB_STANDARD, FluentColor::defaultColor, 0, false }, 0, true };
+ 
+-	bool _enableWindowsMode = false;
++	bool _enableWindowsMode = true;
+ };
+ 
+ struct DarkModeConf final
+--- a/PowerEditor/src/NppDarkMode.cpp
++++ b/PowerEditor/src/NppDarkMode.cpp
+@@ -3102,7 +3102,8 @@
+ 				}
+ 			}
+ 
+-			if (p._subclass)
++			// ZDOS draws combo boxes in the window's dark mode itself:
++			if (p._subclass && false)
+ 			{
+ 				HWND hParent = ::GetParent(hWnd);
+ 				if ((hParent == nullptr || getWndClassName(hParent) != WC_COMBOBOXEX))
