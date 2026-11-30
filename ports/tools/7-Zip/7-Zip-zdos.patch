@@ -1,0 +1,26 @@
+--- a/CPP/7zip/UI/FileManager/RootFolder.cpp
++++ b/CPP/7zip/UI/FileManager/RootFolder.cpp
+@@ -23,7 +23,10 @@
+ #endif
+ 
+ static const unsigned kNumRootFolderItems =
+-  #ifdef USE_WIN_PATHS
++  #if defined(USE_WIN_PATHS) && defined(__zdos__)
++  // ZDOS: no volumes folder (\\.\C: is a raw volume, not opened here)
++  3
++  #elif defined(USE_WIN_PATHS)
+   4
+   #else
+   1
+@@ -95,9 +98,11 @@
+   #ifdef USE_WIN_PATHS
+   _names[ROOT_INDEX_DOCUMENTS] = RootFolder_GetName_Documents(_iconIndices[ROOT_INDEX_DOCUMENTS]);
+   _names[ROOT_INDEX_NETWORK] = RootFolder_GetName_Network(_iconIndices[ROOT_INDEX_NETWORK]);
++  #ifndef __zdos__
+   _names[ROOT_INDEX_VOLUMES] = kVolPrefix;
+   _iconIndices[ROOT_INDEX_VOLUMES] = Shell_GetFileInfo_SysIconIndex_for_CSIDL(CSIDL_DRIVES);
+   #endif
++  #endif
+ }
+ 
+ Z7_COM7F_IMF(CRootFolder::LoadItems())
