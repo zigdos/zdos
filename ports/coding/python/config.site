@@ -1,0 +1,24 @@
+# Answers configure can't find out when cross-compiling for ZDOS.
+# No terminals to open:
+ac_cv_file__dev_ptmx=no
+ac_cv_file__dev_ptc=no
+# fork is vfork in ZDOS's C library and Python can't run as its child:
+ac_cv_func_fork=no
+ac_cv_func_fork1=no
+ac_cv_func_vfork=no
+ac_cv_func_forkpty=no
+ac_cv_lib_util_forkpty=no
+# Programs start with posix_spawn (subprocess.py), never fork_exec:
+py_cv_module__posixsubprocess=n/a
+# Linux ABI shims for Rust's std, not in the headers:
+ac_cv_func_sigaltstack=no
+# dl_iterate_phdr has no <link.h> (ctypes.util.dllist):
+ac_cv_func_dl_iterate_phdr=no
+ac_cv_func_sendfile=no
+ac_cv_func_splice=no
+# selectors takes epoll; kqueue has no more than reading and writing:
+ac_cv_func_kqueue=no
+# No AF_UNIX sockets: socket.socketpair is then socket.py's own, over
+# TCP on 127.0.0.1 (asyncio's wake-up channel):
+ac_cv_header_sys_un_h=no
+ac_cv_func_socketpair=no
