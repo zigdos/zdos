@@ -208,7 +208,7 @@ Other keys are ignored. In a batch file, test the highest number first: `IF ERRO
 
 ## COMMAND
 
-`COMMAND [-c line]` *(program)*
+`COMMAND [-c line | -k line]` *(program)*
 
 The command interpreter, `C:\APPS\COMMAND.APP`. ZDOS starts it after booting; it shows the drives, runs `AUTOEXEC.CMD` (see [Batch files](#batch-files)) and shows the prompt. It can be started again:
 
@@ -218,6 +218,7 @@ C:\>command -c dir *.txt    runs one command line, then ends with its ERRORLEVEL
 ```
 
 - `-c line`: run the line and end; the exit code is the `ERRORLEVEL` afterwards. Programs run commands this way (`run_command`, `system()` in C).
+- `-k line`: run the line, then show the prompt (Windows' `cmd /k`).
 - `-p`: permanent, the first one, started by ZDOS. `EXIT` doesn't end it; it shows the drives and runs `AUTOEXEC.CMD`.
 - `-l`: a login shell, started by `LOGIN.APP` (see [Users](USERS.md)): runs `AUTOEXEC.CMD` (not with `-d`), then `%HOME%\LOGIN.CMD` if there is one; `EXIT` logs out.
 - `-a`: runs `AUTOEXEC.CMD` and ends (`LOGIN.APP` runs it so at startup, as root).

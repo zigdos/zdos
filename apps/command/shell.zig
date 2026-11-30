@@ -892,7 +892,7 @@ fn runExternal(line: []const u8) bool {
     const code = zdos.exec(f.path.slice(), args) catch |err| {
         switch (err) {
             error.NotFound => return false,
-            error.NotSupported => con.print("Not a ZDOS program\n"),
+            error.NotSupported => con.print("Not a ZDOS program, or one for a newer ZDOS\n"),
             error.InvalidArgument => con.print("Invalid program file\n"),
             error.OutOfMemory => con.print("Not enough memory (or too many programs started by programs)\n"),
             else => con.printf("Cannot load {s}: {s}\n", .{ name, fs.message(err) }),

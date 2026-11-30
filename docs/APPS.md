@@ -167,6 +167,8 @@ Saving rewrites only the paragraphs that changed; everything else in the file st
 
 With wildcards (`TAR C -gz DOCS\*.MD`) the matching files go into one `ARCHIVE.TAR` or `ARCHIVE.TGZ` in their folder. Absolute names in an archive (`/home/...`) are unpacked under the current folder.
 
+`TAR C [-gz] -o ARCHIVE PATH ...` puts several files and folders ("quoted" names with blanks) into one archive, its kind from its ending unless `-gz`; `TAR X -d FOLDER ARCHIVE` unpacks into that folder (made where missing). `-y` / `-n` overwrite / keep existing files without asking. `-P` writes the progress as lines instead (for EXPLORER): `T BYTES FILES` the total first, `F NAME` each file, `B BYTES` done (every 64 KiB and at each file's end), `E TEXT` an error; unpacking counts the archive's bytes read, its files' number unknown (0).
+
 ## TERM
 
 `TERM [font]`: another console in a tab of its own, running the command interpreter (`COMSPEC`) as a VT terminal; Alt+Tab or Win+Tab switches tabs. `font` is one of ZDOS's fonts (`spleen-8x16`, `terminus-12x24` ...). On BIOS the screen's VESA mode in true color (without VESA 640 x 480 in 16 colors). See [API](API.md#graphics-game-keys-and-mouse-gfxzig).
@@ -194,6 +196,8 @@ With wildcards (`TAR C -gz DOCS\*.MD`) the matching files go into one `ARCHIVE.T
 `ZIP C path`, `ZIP X archive.zip`: `C` makes `path.zip` from a file or a folder, `X` unpacks it into the current folder.
 
 With wildcards (`ZIP C *.TXT`) the matching files go into one `ARCHIVE.ZIP` in their folder. Absolute names in an archive (`/home/...`) are unpacked under the current folder.
+
+`ZIP C -o ARCHIVE PATH ...` puts several files and folders ("quoted" names with blanks) into one archive; `ZIP X -d FOLDER ARCHIVE` unpacks into that folder (made where missing). `-y`, `-n` and `-P` as [TAR](#tar)'s; unpacking's total is the files' unpacked size.
 
 ## ZMATRIX
 

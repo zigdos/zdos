@@ -10,7 +10,7 @@ comptime {
     _ = zdos;
 }
 
-pub const zdos_file_version = [4]u8{ 0, 6, 0, 0 };
+pub const zdos_file_version = [4]u8{ 0, 6, 1, 0 };
 
 const Format = struct {
     tag: u16 = 0, // 1 PCM, 3 float
@@ -26,11 +26,24 @@ var out_buf: [128 * 1024]u8 = undefined; // 8-bit, 3+ channels doubles
 pub fn main(args: []const u8) u8 {
     system.catchCtrlC(true); // send() looks for it
     defer system.catchCtrlC(false);
-    var words = std.mem.tokenizeScalar(u8, args, ' ');
-    const name = words.next() orelse {
+    // the file, quoted when its name has blanks (EXPLORER's "%1"):
+    const all = std.mem.trim(u8, args, " ");
+    var name: []const u8 = undefined;
+    var rest: []const u8 = undefined;
+    if (all.len > 1 and all[0] == '"') {
+        const end = std.mem.indexOfScalarPos(u8, all, 1, '"') orelse all.len;
+        name = all[1..end];
+        rest = if (end < all.len) all[end + 1 ..] else "";
+    } else {
+        const sp = std.mem.indexOfScalar(u8, all, ' ') orelse all.len;
+        name = all[0..sp];
+        rest = all[sp..];
+    }
+    if (name.len == 0) {
         zdos.print("Usage: PLAY file.wav|file.mid [volume 0-100]\n");
         return 1;
-    };
+    }
+    var words = std.mem.tokenizeScalar(u8, rest, ' ');
     if (words.next()) |v| {
         const percent = std.fmt.parseInt(u32, v, 10) catch {
             zdos.print("PLAY: the volume is a number, 0-100\n");

@@ -15,6 +15,8 @@ comptime {
     _ = zdos;
 }
 
+pub const zdos_file_version = [4]u8{ 0, 6, 1, 0 };
+
 // THE GROUPS: the menu's items and the command line's words
 const Group = struct {
     name: []const u8,
@@ -1186,8 +1188,7 @@ fn testKeyb() void {
     const now = sys.keybActive();
     const back = sys.keybSetActive(active);
     const restored = sys.keybSetLoaded(was);
-    check(worked(added) and worked(set) and now == other and worked(back) and worked(restored) and sys.keybActive() == active,
-          "keybSetLoaded with {s}, keybSetActive to it and back", .{other_name});
+    check(worked(added) and worked(set) and now == other and worked(back) and worked(restored) and sys.keybActive() == active, "keybSetLoaded with {s}, keybSetActive to it and back", .{other_name});
 }
 
 // Three at once; priority inheritance; the CPU's time (tasks: metal)
@@ -1218,6 +1219,45 @@ fn testTasks() void {
     check(tenths < 80, "priority inheritance: the high task waited {d} ms (not the middle one's 1000)", .{@as(u32, tenths) * 10});
     const t = sys.cpuTimes();
     check(t.total_ms > 0 and t.idle_ms <= t.total_ms, "cpuTimes: {d} ms in all, {d} idle", .{ t.total_ms, t.idle_ms });
+    testCpuTimes();
+}
+
+// This task's milliseconds of CPU (TaskInfo.cpu_ms)
+fn ownCpuMs() u64 {
+    const me = sys.taskId();
+    var i: u32 = 0;
+    while (sys.taskInfo(i)) |info| : (i += 1) {
+        if (info.id == me) return info.cpu_ms;
+    }
+    return 0;
+}
+
+// CPU TIME WITHOUT A PERIODIC TICK: an idle core's time still counts
+// as idle (no timer on it), a task running on and on still gets its
+// time (a running core's 10 ms accounting), and the two agree
+fn testCpuTimes() void {
+    const cores: u64 = sys.coreCount();
+    // asleep for a second: (nearly) all of every core's time idle:
+    const a0 = sys.cpuTimes();
+    zdos.sleep(1000);
+    const a1 = sys.cpuTimes();
+    const total = a1.total_ms - a0.total_ms;
+    const idle = a1.idle_ms - a0.idle_ms;
+    check(total >= 900 * cores and idle * 10 >= total * 8, "idle while asleep: {d} of {d} ms on {d} cores", .{ idle, total, cores });
+    // busy for half a second without a switch: this task's time
+    // grows by about that, the idle time by at most the rest:
+    const per_ms = loopsPerMs();
+    const b0 = sys.cpuTimes();
+    const own0 = ownCpuMs();
+    const start = zdos.millis();
+    busyLoops(per_ms * 500);
+    const spun = zdos.millis() - start;
+    const own = ownCpuMs() - own0;
+    const b1 = sys.cpuTimes();
+    const btotal = b1.total_ms - b0.total_ms;
+    const bidle = b1.idle_ms - b0.idle_ms;
+    check(own * 10 >= spun * 8 and own <= spun + 20, "a busy task's time: {d} ms counted for {d} ms spun", .{ own, spun });
+    check(bidle + spun * 8 / 10 <= btotal + 20, "idle beside a busy core: {d} of {d} ms ({d} ms busy)", .{ bidle, btotal, spun });
 }
 
 fn spawnTask(args: []const u8) ?u32 {

@@ -1,10 +1,17 @@
 // TAR: tar archives
+//   TAR C [-gz] [-o ARCHIVE] [-y|-n] [-P] PATH ...   (one PATH: PATH.tar, .tgz)
+//   TAR X [-gz|-xz] [-d FOLDER] [-y|-n] [-P] ARCHIVE
+// -y, -n: existing files overwritten, kept, without asking; -P: the
+// progress as lines (zdos/progress.zig), for EXPLORER
 const std = @import("std");
 const zdos = @import("zdos/zdos.zig");
+const progress = @import("zdos/progress.zig");
 
 comptime {
     _ = zdos;
 }
+
+pub const zdos_file_version = [4]u8{ 0, 6, 1, 0 };
 
 const gzip = std.compress.gzip;
 
@@ -27,6 +34,7 @@ const ZdosStream = struct {
 
     file: zdos.File,
     position: u64 = 0,
+    counted: bool = false, // its bytes the progress's
 
     pub const Reader = std.io.Reader(*Self, anyerror, read);
     pub const Writer = std.io.Writer(*Self, anyerror, write);
@@ -50,6 +58,7 @@ const ZdosStream = struct {
     fn read(self: *Self, bytes: []u8) anyerror!usize {
         const count = try self.file.read(bytes);
         self.position += count;
+        if (self.counted) progress.add(count);
         return count;
     }
 
@@ -119,28 +128,50 @@ pub fn main(args: []const u8) u8 {
     if (command.len == 0) return usage();
 
     var mode: ?Mode = null;
-    while (rest.len > 0 and rest[0] == '-') {
+    var output: ?[]const u8 = null;
+    var dest: ?[]const u8 = null;
+    while (rest.len > 1 and rest[0] == '-') {
         const flag = nextToken(&rest);
         if (std.ascii.eqlIgnoreCase(flag, "-gz")) {
             mode = .gz;
         } else if (std.ascii.eqlIgnoreCase(flag, "-xz")) {
             mode = .xz;
+        } else if (std.mem.eql(u8, flag, "-o")) {
+            output = nextToken(&rest);
+            if (output.?.len == 0) return usage();
+        } else if (std.mem.eql(u8, flag, "-d")) {
+            dest = nextToken(&rest);
+            if (dest.?.len == 0) return usage();
+        } else if (std.ascii.eqlIgnoreCase(flag, "-y")) {
+            overwrite = .yes;
+        } else if (std.ascii.eqlIgnoreCase(flag, "-n")) {
+            overwrite = .no;
+        } else if (std.mem.eql(u8, flag, "-P")) {
+            progress.on = true;
         } else {
             return usage();
         }
     }
-
-    const path = withoutQuotes(trimSpaces(rest));
-    if (path.len == 0) return usage();
+    if (rest.len == 0) return usage();
 
     if (std.ascii.eqlIgnoreCase(command, "c")) {
-        return compress(path, mode orelse .tar);
+        // -o's ending names the kind, unless a switch did:
+        return compress(rest, mode orelse if (output) |o| detectMode(o) else .tar, output);
     }
     if (std.ascii.eqlIgnoreCase(command, "x")) {
-        return extract(path, mode orelse detectMode(path));
+        const path = withoutQuotes(trimSpaces(rest));
+        return extract(path, mode orelse detectMode(path), dest);
     }
     return usage();
 }
+
+// Words for the user, not with -P (its lines only)
+fn say(comptime fmt: []const u8, args: anytype) void {
+    if (!progress.on) zdos.printf(fmt, args);
+}
+
+const Overwrite = enum { ask, yes, no };
+var overwrite: Overwrite = .ask;
 
 // Without its quotes, wherever they are ("My Folder"\Sub), as the
 // shell removes them; a quote can't be part of a file name.
@@ -157,14 +188,25 @@ fn withoutQuotes(text: []const u8) []const u8 {
 }
 
 fn usage() u8 {
-    zdos.print("Usage: TAR C [-gz] <file-or-directory>\n");
-    zdos.print("       TAR X [-gz|-xz] <archive>\n");
-    zdos.print("Default is plain .tar. -xz can only be extracted.\n");
+    zdos.print(
+        \\Usage: TAR C [-gz] [-o ARCHIVE] [-y|-n] [-P] PATH ...
+        \\       TAR X [-gz|-xz] [-d FOLDER] [-y|-n] [-P] ARCHIVE
+        \\One PATH (a file, a folder, *.TXT): PATH.tar (.tgz), ARCHIVE.TAR for a
+        \\wildcard. -xz can only be extracted. -y / -n: overwrite / keep existing
+        \\files without asking; -P: progress lines.
+        \\
+    );
     return 1;
 }
 
+// The next word, a "quoted" one without its quotes
 fn nextToken(rest: *[]const u8) []const u8 {
     const text = trimSpaces(rest.*);
+    if (text.len > 0 and text[0] == '"') {
+        const end = std.mem.indexOfScalarPos(u8, text, 1, '"') orelse text.len;
+        rest.* = trimSpaces(text[@min(end + 1, text.len)..]);
+        return text[1..end];
+    }
     var end: usize = 0;
     while (end < text.len and !isSpace(text[end])) : (end += 1) {}
     rest.* = trimSpaces(text[end..]);
@@ -198,16 +240,54 @@ const DirectoryEntry = struct {
     modified: zdos.Time,
 };
 
-fn compress(path: []const u8, mode: Mode) u8 {
+fn compress(rest: []const u8, mode: Mode, output: ?[]const u8) u8 {
     if (mode == .xz) {
         zdos.print("TAR: xz compression is not available in the Zig standard library; use -gz.\n");
+        progress.fail("xz compression is not available", .{});
         return 1;
     }
-    compressPath(path, mode) catch |err| {
-        zdos.printf("TAR: compress failed: {s}\n", .{@errorName(err)});
+    compressAll(rest, mode, output) catch |err| {
+        if (entry_len > 0) {
+            zdos.printf("TAR: cannot compress {s}: {s}\n", .{ entry_buf[0..entry_len], @errorName(err) });
+            progress.fail("{s}: {s}", .{ entry_buf[0..entry_len], @errorName(err) });
+        } else {
+            zdos.printf("TAR: compress failed: {s}\n", .{@errorName(err)});
+            progress.fail("{s}", .{@errorName(err)});
+        }
         return 1;
     };
     return 0;
+}
+
+// One name as before (blanks in it unquoted, or a wildcard): its
+// archive beside it; else each word into -o's (ARCHIVE.TAR, .TGZ)
+fn compressAll(rest: []const u8, mode: Mode, output: ?[]const u8) !void {
+    const whole = withoutQuotes(trimSpaces(rest));
+    if (output == null) {
+        if (hasWildcard(whole) or (if (zdos.stat(trimTrailingSeparators(whole))) |_| true else |_| false))
+            return compressPath(whole, mode);
+    }
+    var roots: std.ArrayListUnmanaged(Root) = .{};
+    defer roots.deinit(zdos.allocator);
+    var cwd_buffers: [8][512]u8 = undefined;
+    var words = rest;
+    var n: usize = 0;
+    while (true) : (n += 1) {
+        const word = nextToken(&words);
+        if (word.len == 0) break;
+        var source_path = trimTrailingSeparators(word);
+        if (std.mem.eql(u8, source_path, ".")) source_path = zdos.getCwd(&cwd_buffers[@min(n, 7)]);
+        const name = baseName(source_path);
+        if (name.len == 0 or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return error.InvalidFileName;
+        noteEntry(source_path);
+        const st = try zdos.stat(source_path);
+        try roots.append(zdos.allocator, .{ .name = name, .path = source_path, .is_dir = st.is_dir, .modified = st.modified });
+    }
+    entry_len = 0;
+    if (roots.items.len == 0) return error.NoMatches;
+    const out = output orelse if (mode == .gz) "ARCHIVE.TGZ" else "ARCHIVE.TAR";
+    try writeArchive(out, mode, roots.items);
+    say("Created {s} ({d} items)\n", .{ out, roots.items.len });
 }
 
 fn extension(mode: Mode) []const u8 {
@@ -233,7 +313,7 @@ fn compressPath(path: []const u8, mode: Mode) !void {
 
     const roots = [_]Root{.{ .name = root_name, .path = source_path, .is_dir = entry.is_dir, .modified = entry.modified }};
     try writeArchive(output_path, mode, &roots);
-    zdos.printf("Created {s}\n", .{output_path});
+    say("Created {s}\n", .{output_path});
 }
 
 fn compressMatches(pattern_path: []const u8, mode: Mode) !void {
@@ -290,13 +370,40 @@ fn compressMatches(pattern_path: []const u8, mode: Mode) !void {
     if (roots.items.len == 0) return error.NoMatches;
 
     try writeArchive(output_path, mode, roots.items);
-    zdos.printf("Created {s} ({d} matches)\n", .{ output_path, roots.items.len });
+    say("Created {s} ({d} matches)\n", .{ output_path, roots.items.len });
+}
+
+// Files and their bytes under roots (-P's total)
+const Totals = struct { bytes: u64 = 0, files: u64 = 0 };
+
+fn tally(t: *Totals, path: []const u8, is_dir: bool) void {
+    if (!is_dir) {
+        const st = zdos.stat(path) catch return;
+        t.bytes += st.size;
+        t.files += 1;
+        return;
+    }
+    const dir = zdos.openDir(path) catch return;
+    defer dir.close();
+    var entry: zdos.DirEntry = undefined;
+    while (dir.next(&entry) catch false) {
+        const name = entry.name();
+        if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
+        const child = joinPath(path, name, '\\') catch continue;
+        defer zdos.allocator.free(child);
+        tally(t, child, entry.is_dir);
+    }
 }
 
 fn writeArchive(output_path: []const u8, mode: Mode, roots: []const Root) !void {
     if (!try shouldWrite(output_path)) {
-        zdos.print("Skipped.\n");
+        say("Skipped.\n", .{});
         return;
+    }
+    if (progress.on) {
+        var t: Totals = .{};
+        for (roots) |root| tally(&t, root.path, root.is_dir);
+        progress.total(t.bytes, t.files);
     }
 
     const output = try zdos.open(output_path, .write);
@@ -345,9 +452,13 @@ fn writeTar(w: anytype, roots: []const Root) !void {
 }
 
 fn archiveFile(w: anytype, path: []const u8, entry_name: []const u8, modified: zdos.Time) !void {
+    noteEntry(path);
+    progress.file(entry_name);
+    defer entry_len = 0;
     const file = try zdos.open(path, .read);
     defer file.close();
     var source = ZdosStream.init(file);
+    source.counted = true;
 
     const size = try source.getEndPos();
     try writeHeader(w, entry_name, size, '0', modified);
@@ -367,6 +478,7 @@ fn archiveFile(w: anytype, path: []const u8, entry_name: []const u8, modified: z
         const zeros = [_]u8{0} ** block_size;
         try w.writeAll(zeros[0..pad]);
     }
+    progress.flush();
 }
 
 fn archiveDirectory(w: anytype, path: []const u8, relative_path: []const u8) !void {
@@ -470,14 +582,33 @@ fn formatOctal(field: []u8, value: u64) !void {
 
 // EXTRACTION
 
-fn extract(path: []const u8, mode: Mode) u8 {
-    extractArchive(path, mode) catch |err| {
+fn extract(path: []const u8, mode: Mode, dest: ?[]const u8) u8 {
+    extractArchive(path, mode, dest) catch |err| {
         if (entry_len > 0) {
             zdos.printf("TAR: cannot extract {s}: {s}\n", .{ entry_buf[0..entry_len], @errorName(err) });
-        } else zdos.printf("TAR: extract failed: {s}\n", .{@errorName(err)});
+            progress.fail("{s}: {s}", .{ entry_buf[0..entry_len], @errorName(err) });
+        } else {
+            zdos.printf("TAR: extract failed: {s}\n", .{@errorName(err)});
+            progress.fail("{s}", .{@errorName(err)});
+        }
         return 1;
     };
     return 0;
+}
+
+// -d's folder, made where missing, then the current one
+fn enter(dest: []const u8) !void {
+    var i: usize = 0;
+    while (i <= dest.len) : (i += 1) {
+        if (i < dest.len and !isSeparator(dest[i])) continue;
+        const part = dest[0..i];
+        // not a drive ("C:") or the root:
+        if (part.len == 0 or (part.len == 2 and part[1] == ':')) continue;
+        if (zdos.stat(part)) |st| {
+            if (!st.is_dir) return error.PathConflict;
+        } else |_| try zdos.makeDir(part);
+    }
+    try zdos.setCwd(dest);
 }
 
 // The entry being extracted, for the message
@@ -490,10 +621,15 @@ fn noteEntry(name: []const u8) void {
     @memcpy(entry_buf[0..entry_len], name[0..entry_len]);
 }
 
-fn extractArchive(path: []const u8, mode: Mode) !void {
+fn extractArchive(path: []const u8, mode: Mode, dest: ?[]const u8) !void {
+    // opened from the current folder, unpacked in -d's; progress:
+    // the archive's bytes read (the files' count unknown before):
     const input = try zdos.open(path, .read);
     defer input.close();
+    if (dest) |d| try enter(d);
     var source = ZdosStream.init(input);
+    source.counted = true;
+    if (progress.on) progress.total(input.size() catch 0, 0);
 
     switch (mode) {
         .tar => try extractTar(source.reader()),
@@ -582,9 +718,10 @@ fn extractEntry(file: anytype, mtime: u64, dirs: *std.ArrayListUnmanaged(Pending
         .file => {
             try createParentDirectories(output_path);
             if (!try shouldWrite(output_path)) {
-                zdos.printf("Skipped {s}\n", .{output_path});
+                say("Skipped {s}\n", .{output_path});
                 return;
             }
+            progress.file(output_path);
 
             {
                 const output = try zdos.open(output_path, .write);
@@ -602,9 +739,10 @@ fn extractEntry(file: anytype, mtime: u64, dirs: *std.ArrayListUnmanaged(Pending
             // After close: closing a written file
             // stamps it with the current time:
             applyTime(output_path, mtime);
-            zdos.printf("Extracted {s}\n", .{output_path});
+            progress.flush();
+            say("Extracted {s}\n", .{output_path});
         },
-        else => zdos.printf("Skipped link {s}\n", .{output_path}),
+        else => say("Skipped link {s}\n", .{output_path}),
     }
 }
 
@@ -626,7 +764,7 @@ fn stripAbsolute(name: []const u8) []const u8 {
     while (rest.len > 0 and isSeparator(rest[0])) rest = rest[1..];
     if (rest.len != name.len and !warned_absolute) {
         warned_absolute = true;
-        zdos.printf("{s}: absolute names, extracted relative: {s}\n", .{ "TAR", name });
+        say("{s}: absolute names, extracted relative: {s}\n", .{ "TAR", name });
     }
     return rest;
 }
@@ -695,6 +833,11 @@ fn shouldWrite(path: []const u8) !bool {
 }
 
 fn confirmOverwrite(path: []const u8) bool {
+    switch (overwrite) {
+        .yes => return true,
+        .no => return false,
+        .ask => {},
+    }
     zdos.printf("Overwrite {s}? (Y/N) ", .{path});
     while (true) {
         const key = zdos.readKey();

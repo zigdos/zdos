@@ -12,6 +12,10 @@ comptime {
     _ = zdos;
 }
 
+pub const zdos_file_version = [4]u8{ 0, 3, 0, 0 };
+
+pub const zdos_program_flags = zdos.ProgramFlags{ .kind = .fullscreen };
+
 const header_size = 16; // "ZFNT" file header (tools/make-fonts.py)
 
 const vga_rgb = [16]u32{
@@ -143,6 +147,7 @@ pub fn main(args: []const u8) u8 {
         return 1;
     };
     defer pty.close();
+    sys.termSetLocal(pty) catch {};
     var cb: [300]u8 = undefined;
     const shell = zdos.getVar("COMSPEC", &cb) orelse "C:\\APPS\\COMMAND.APP";
     const task = sys.taskSpawnWith(shell, "-d", .{ .term = pty.handle }) catch |err| {
@@ -171,7 +176,8 @@ pub fn main(args: []const u8) u8 {
     var cursor_shown = false;
     while (sys.taskEnded(task) == null) {
         var changed = false;
-        // All the shell wrote:
+        // all the shell wrote; the keys (the console's, no handle
+        // to wait on) looked at every 15 ms:
         var fds = [1]zdos.PollFd{.{ .handle = pty.handle, .events = zdos.Poll.in }};
         if (zdos.table().files.poll(&fds, 1, 15) > 0) {
             while (true) {

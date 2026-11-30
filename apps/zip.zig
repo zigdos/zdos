@@ -1,11 +1,18 @@
 // ZIP: zip archives
+//   ZIP C [-o ARCHIVE] [-y|-n] [-P] PATH ...   (one PATH: PATH.zip)
+//   ZIP X [-d FOLDER] [-y|-n] [-P] ARCHIVE
+// -y, -n: existing files overwritten, kept, without asking; -P: the
+// progress as lines (zdos/progress.zig), for EXPLORER
 const std = @import("std");
 const zdos = @import("zdos/zdos.zig");
+const progress = @import("zdos/progress.zig");
 const archive = @import("vendor/zig-archive/src/main.zig");
 
 comptime {
     _ = zdos;
 }
+
+pub const zdos_file_version = [4]u8{ 0, 6, 1, 0 };
 
 const ZipWriter = archive.formats.zip.writer.ArchiveWriter;
 const ZipReader = archive.formats.zip.reader.ArchiveReader;
@@ -15,6 +22,7 @@ const ZdosStream = struct {
 
     file: zdos.File,
     position: u64 = 0,
+    counted: bool = false, // its bytes the progress's
 
     pub const Reader = std.io.Reader(*Self, anyerror, read);
     pub const Writer = std.io.Writer(*Self, anyerror, write);
@@ -61,12 +69,14 @@ const ZdosStream = struct {
     fn read(self: *Self, bytes: []u8) anyerror!usize {
         const count = try self.file.read(bytes);
         self.position += count;
+        if (self.counted) progress.add(count);
         return count;
     }
 
     fn write(self: *Self, bytes: []const u8) anyerror!usize {
         try self.file.writeAll(bytes);
         self.position += bytes.len;
+        if (self.counted) progress.add(bytes.len);
         return bytes.len;
     }
 
@@ -130,18 +140,45 @@ fn timeFromDos(stamp: anytype) ?zdos.Time {
 }
 
 pub fn main(args: []const u8) u8 {
-    const command_line = trimSpaces(args);
-    var command_end: usize = 0;
-    while (command_end < command_line.len and !isSpace(command_line[command_end])) : (command_end += 1) {}
-
-    if (command_end == 0) return usage();
-
-    const command = command_line[0..command_end];
-    const path = withoutQuotes(trimSpaces(command_line[command_end..]));
-    if (path.len == 0) return usage();
-    if (std.ascii.eqlIgnoreCase(command, "c")) return compress(path);
-    if (std.ascii.eqlIgnoreCase(command, "x")) return extract(path);
+    var rest = trimSpaces(args);
+    const command = nextWord(&rest);
+    if (command.len == 0) return usage();
+    var output: ?[]const u8 = null;
+    var dest: ?[]const u8 = null;
+    while (rest.len > 1 and rest[0] == '-') {
+        const flag = nextWord(&rest);
+        if (std.mem.eql(u8, flag, "-o")) {
+            output = nextWord(&rest);
+            if (output.?.len == 0) return usage();
+        } else if (std.mem.eql(u8, flag, "-d")) {
+            dest = nextWord(&rest);
+            if (dest.?.len == 0) return usage();
+        } else if (std.ascii.eqlIgnoreCase(flag, "-y")) {
+            overwrite = .yes;
+        } else if (std.ascii.eqlIgnoreCase(flag, "-n")) {
+            overwrite = .no;
+        } else if (std.mem.eql(u8, flag, "-P")) {
+            progress.on = true;
+        } else return usage();
+    }
+    if (rest.len == 0) return usage();
+    if (std.ascii.eqlIgnoreCase(command, "c")) return compress(rest, output);
+    if (std.ascii.eqlIgnoreCase(command, "x")) return extract(withoutQuotes(rest), dest);
     return usage();
+}
+
+// The next word, a "quoted" one without its quotes
+fn nextWord(rest: *[]const u8) []const u8 {
+    const text = trimSpaces(rest.*);
+    if (text.len > 0 and text[0] == '"') {
+        const end = std.mem.indexOfScalarPos(u8, text, 1, '"') orelse text.len;
+        rest.* = trimSpaces(text[@min(end + 1, text.len)..]);
+        return text[1..end];
+    }
+    var end: usize = 0;
+    while (end < text.len and !isSpace(text[end])) : (end += 1) {}
+    rest.* = trimSpaces(text[end..]);
+    return text[0..end];
 }
 
 // Without its quotes, wherever they are ("My Folder"\Sub), as the
@@ -159,21 +196,78 @@ fn withoutQuotes(text: []const u8) []const u8 {
 }
 
 fn usage() u8 {
-    zdos.print("Usage: ZIP C <file-or-directory> | X <archive.zip>\n");
+    zdos.print(
+        \\Usage: ZIP C [-o ARCHIVE] [-y|-n] [-P] PATH ...
+        \\       ZIP X [-d FOLDER] [-y|-n] [-P] ARCHIVE
+        \\One PATH (a file, a folder, *.TXT): PATH.zip, ARCHIVE.ZIP for a wildcard.
+        \\-y / -n: overwrite / keep existing files without asking; -P: progress lines.
+        \\
+    );
     return 1;
 }
 
-fn compress(path: []const u8) u8 {
-    compressFile(path) catch |err| {
-        zdos.printf("ZIP: compress failed: {s}\n", .{@errorName(err)});
+// Words for the user, not with -P (its lines only)
+fn say(comptime fmt: []const u8, args: anytype) void {
+    if (!progress.on) zdos.printf(fmt, args);
+}
+
+const Overwrite = enum { ask, yes, no };
+var overwrite: Overwrite = .ask;
+
+fn compress(rest: []const u8, output: ?[]const u8) u8 {
+    compressAll(rest, output) catch |err| {
+        if (entry_len > 0) {
+            zdos.printf("ZIP: cannot compress {s}: {s}\n", .{ entry_buf[0..entry_len], @errorName(err) });
+            progress.fail("{s}: {s}", .{ entry_buf[0..entry_len], @errorName(err) });
+        } else {
+            zdos.printf("ZIP: compress failed: {s}\n", .{@errorName(err)});
+            progress.fail("{s}", .{@errorName(err)});
+        }
         return 1;
     };
     return 0;
 }
 
-fn compressFile(path: []const u8) !void {
-    if (hasWildcard(path)) return compressMatches(path);
+// What is packed: a file or folder, its name in the archive
+const Root = struct {
+    name: []const u8,
+    path: []const u8,
+    is_dir: bool,
+    modified: zdos.Time,
+};
 
+// One name as before (blanks in it unquoted, or a wildcard): its
+// archive beside it; else each word into -o's (ARCHIVE.ZIP)
+fn compressAll(rest: []const u8, output: ?[]const u8) !void {
+    const whole = withoutQuotes(rest);
+    if (output == null) {
+        if (hasWildcard(whole)) return compressMatches(whole);
+        if (zdos.stat(trimTrailingSeparators(whole))) |_| {
+            return compressFile(whole);
+        } else |_| {}
+    }
+    var roots: std.ArrayListUnmanaged(Root) = .{};
+    defer roots.deinit(zdos.allocator);
+    var cwd_buffers: [8][512]u8 = undefined;
+    var words = rest;
+    var n: usize = 0;
+    while (true) : (n += 1) {
+        const word = nextWord(&words);
+        if (word.len == 0) break;
+        var source_path = trimTrailingSeparators(word);
+        if (std.mem.eql(u8, source_path, ".")) source_path = zdos.getCwd(&cwd_buffers[@min(n, 7)]);
+        const name = baseName(source_path);
+        if (name.len == 0 or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return error.InvalidFileName;
+        noteEntry(source_path);
+        const st = try zdos.stat(source_path);
+        try roots.append(zdos.allocator, .{ .name = name, .path = source_path, .is_dir = st.is_dir, .modified = st.modified });
+    }
+    entry_len = 0;
+    if (roots.items.len == 0) return error.NoMatches;
+    try writeZip(output orelse "ARCHIVE.ZIP", roots.items);
+}
+
+fn compressFile(path: []const u8) !void {
     var cwd_buffer: [512]u8 = undefined;
     var source_path = trimTrailingSeparators(path);
     if (std.mem.eql(u8, source_path, ".")) source_path = zdos.getCwd(&cwd_buffer);
@@ -188,32 +282,8 @@ fn compressFile(path: []const u8) !void {
     const output_path = try std.fmt.allocPrint(zdos.allocator, "{s}.zip", .{source_path});
     defer zdos.allocator.free(output_path);
 
-    if (zdos.stat(output_path)) |existing| {
-        if (existing.is_dir) return error.OutputIsDirectory;
-        if (!confirmOverwrite(output_path)) {
-            zdos.print("Skipped.\n");
-            return;
-        }
-    } else |err| if (err != error.NotFound) return err;
-
-    const output = try zdos.open(output_path, .write);
-    defer output.close();
-    var sink = ZdosStream.init(output);
-
-    var zip = ZipWriter.initWithSink(zdos.allocator, &sink);
-    defer zip.deinit();
-
-    if (entry.is_dir) {
-        const root_entry = try std.fmt.allocPrint(zdos.allocator, "{s}/", .{root_name});
-        defer zdos.allocator.free(root_entry);
-        try archiveDirectoryEntry(&zip, root_entry, entry.modified);
-        try archiveDirectory(&zip, source_path, root_name);
-    } else {
-        try archiveFile(&zip, source_path, root_name, entry.modified);
-    }
-    try zip.finish();
-
-    zdos.printf("Created {s}\n", .{output_path});
+    const roots = [_]Root{.{ .name = root_name, .path = source_path, .is_dir = entry.is_dir, .modified = entry.modified }};
+    try writeZip(output_path, &roots);
 }
 
 fn compressMatches(pattern_path: []const u8) !void {
@@ -232,10 +302,13 @@ fn compressMatches(pattern_path: []const u8) !void {
         try zdos.allocator.dupe(u8, "ARCHIVE.ZIP");
     defer zdos.allocator.free(output_path);
 
-    var matches: std.ArrayListUnmanaged(DirectoryEntry) = .{};
+    var roots: std.ArrayListUnmanaged(Root) = .{};
     defer {
-        for (matches.items) |entry| zdos.allocator.free(entry.name);
-        matches.deinit(zdos.allocator);
+        for (roots.items) |root| {
+            zdos.allocator.free(root.name);
+            zdos.allocator.free(root.path);
+        }
+        roots.deinit(zdos.allocator);
     }
 
     {
@@ -250,22 +323,58 @@ fn compressMatches(pattern_path: []const u8) !void {
             if (std.ascii.eqlIgnoreCase(name, "ARCHIVE.ZIP")) continue;
 
             const owned_name = try zdos.allocator.dupe(u8, name);
-            matches.append(zdos.allocator, .{ .name = owned_name, .is_dir = entry.is_dir, .modified = entry.modified }) catch |err| {
+            const owned_path = joinPath(directory_path, name, '\\') catch |err| {
                 zdos.allocator.free(owned_name);
+                return err;
+            };
+            roots.append(zdos.allocator, .{ .name = owned_name, .path = owned_path, .is_dir = entry.is_dir, .modified = entry.modified }) catch |err| {
+                zdos.allocator.free(owned_name);
+                zdos.allocator.free(owned_path);
                 return err;
             };
         }
     }
 
-    if (matches.items.len == 0) return error.NoMatches;
+    if (roots.items.len == 0) return error.NoMatches;
+    try writeZip(output_path, roots.items);
+}
 
+// Files and their bytes under roots (-P's total)
+const Totals = struct { bytes: u64 = 0, files: u64 = 0 };
+
+fn tally(t: *Totals, path: []const u8, is_dir: bool) void {
+    if (!is_dir) {
+        const st = zdos.stat(path) catch return;
+        t.bytes += st.size;
+        t.files += 1;
+        return;
+    }
+    const dir = zdos.openDir(path) catch return;
+    defer dir.close();
+    var entry: zdos.DirEntry = undefined;
+    while (dir.next(&entry) catch false) {
+        const name = entry.name();
+        if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
+        const child = joinPath(path, name, '\\') catch continue;
+        defer zdos.allocator.free(child);
+        tally(t, child, entry.is_dir);
+    }
+}
+
+fn writeZip(output_path: []const u8, roots: []const Root) !void {
     if (zdos.stat(output_path)) |existing| {
         if (existing.is_dir) return error.OutputIsDirectory;
         if (!confirmOverwrite(output_path)) {
-            zdos.print("Skipped.\n");
+            say("Skipped.\n", .{});
             return;
         }
     } else |err| if (err != error.NotFound) return err;
+
+    if (progress.on) {
+        var t: Totals = .{};
+        for (roots) |root| tally(&t, root.path, root.is_dir);
+        progress.total(t.bytes, t.files);
+    }
 
     const output = try zdos.open(output_path, .write);
     defer output.close();
@@ -273,32 +382,48 @@ fn compressMatches(pattern_path: []const u8) !void {
     var zip = ZipWriter.initWithSink(zdos.allocator, &sink);
     defer zip.deinit();
 
-    for (matches.items) |entry| {
-        const child_path = try joinPath(directory_path, entry.name, '\\');
-        defer zdos.allocator.free(child_path);
-
-        if (entry.is_dir) {
-            const directory_name = try std.fmt.allocPrint(zdos.allocator, "{s}/", .{entry.name});
+    for (roots) |root| {
+        if (root.is_dir) {
+            const directory_name = try std.fmt.allocPrint(zdos.allocator, "{s}/", .{root.name});
             defer zdos.allocator.free(directory_name);
-            try archiveDirectoryEntry(&zip, directory_name, entry.modified);
-            try archiveDirectory(&zip, child_path, entry.name);
+            try archiveDirectoryEntry(&zip, directory_name, root.modified);
+            try archiveDirectory(&zip, root.path, root.name);
         } else {
-            try archiveFile(&zip, child_path, entry.name, entry.modified);
+            try archiveFile(&zip, root.path, root.name, root.modified);
         }
     }
-
     try zip.finish();
-    zdos.printf("Created {s} ({d} matches)\n", .{ output_path, matches.items.len });
+    progress.flush();
+    if (roots.len == 1) say("Created {s}\n", .{output_path}) else say("Created {s} ({d} items)\n", .{ output_path, roots.len });
 }
 
-fn extract(path: []const u8) u8 {
-    extractArchive(path) catch |err| {
+fn extract(path: []const u8, dest: ?[]const u8) u8 {
+    extractArchive(path, dest) catch |err| {
         if (entry_len > 0) {
             zdos.printf("ZIP: cannot extract {s}: {s}\n", .{ entry_buf[0..entry_len], @errorName(err) });
-        } else zdos.printf("ZIP: extract failed: {s}\n", .{@errorName(err)});
+            progress.fail("{s}: {s}", .{ entry_buf[0..entry_len], @errorName(err) });
+        } else {
+            zdos.printf("ZIP: extract failed: {s}\n", .{@errorName(err)});
+            progress.fail("{s}", .{@errorName(err)});
+        }
         return 1;
     };
     return 0;
+}
+
+// -d's folder, made where missing, then the current one
+fn enter(dest: []const u8) !void {
+    var i: usize = 0;
+    while (i <= dest.len) : (i += 1) {
+        if (i < dest.len and !isSeparator(dest[i])) continue;
+        const part = dest[0..i];
+        // not a drive ("C:") or the root:
+        if (part.len == 0 or (part.len == 2 and part[1] == ':')) continue;
+        if (zdos.stat(part)) |st| {
+            if (!st.is_dir) return error.PathConflict;
+        } else |_| try zdos.makeDir(part);
+    }
+    try zdos.setCwd(dest);
 }
 
 // The entry being extracted, for the message
@@ -316,9 +441,11 @@ const PendingTime = struct {
     time: zdos.Time,
 };
 
-fn extractArchive(path: []const u8) !void {
+fn extractArchive(path: []const u8, dest: ?[]const u8) !void {
+    // opened from the current folder, unpacked in -d's:
     const input = try zdos.open(path, .read);
     defer input.close();
+    if (dest) |d| try enter(d);
     var source = ZdosStream.init(input);
     var zip = ZipReader.initWithSource(zdos.allocator, &source);
     defer zip.deinit();
@@ -332,6 +459,16 @@ fn extractArchive(path: []const u8) !void {
     }
 
     try zip.load();
+    if (progress.on) {
+        var t: Totals = .{};
+        for (0..zip.directory.items.len) |index| {
+            const h = zip.getHeader(index);
+            if (h.filename.len > 0 and isSeparator(h.filename[h.filename.len - 1])) continue;
+            t.bytes += h.uncompressed_size;
+            t.files += 1;
+        }
+        progress.total(t.bytes, t.files);
+    }
     for (0..zip.directory.items.len) |index| {
         try extractEntry(&zip, zip.getHeader(index), &dirs);
         entry_len = 0;
@@ -379,28 +516,36 @@ fn extractEntry(zip: *ZipReader, header: anytype, dirs: *std.ArrayListUnmanaged(
     if (zdos.stat(output_path)) |existing| {
         if (existing.is_dir) return error.OutputIsDirectory;
         if (!confirmOverwrite(output_path)) {
-            zdos.printf("Skipped {s}\n", .{output_path});
+            say("Skipped {s}\n", .{output_path});
             return;
         }
     } else |err| if (err != error.NotFound) return err;
 
+    progress.file(output_path);
     {
         const output = try zdos.open(output_path, .write);
         defer output.close();
         var sink = ZdosStream.init(output);
+        sink.counted = true;
         try zip.extractFile(header, sink.writer(), true);
     }
+    progress.flush();
     // After close: closing a written file stamps it with the current time:
     if (modified) |time| applyTime(output_path, time);
-    zdos.printf("Extracted {s}\n", .{output_path});
+    say("Extracted {s}\n", .{output_path});
 }
 
 fn archiveFile(zip: *ZipWriter, path: []const u8, entry_name: []const u8, modified: zdos.Time) !void {
+    noteEntry(path);
+    progress.file(entry_name);
     const file = try zdos.open(path, .read);
     defer file.close();
     var source = ZdosStream.init(file);
+    source.counted = true;
     zip.last_mod = dosWords(modified);
     try zip.writeSource(entry_name, &source, true);
+    progress.flush();
+    entry_len = 0;
 }
 
 fn archiveDirectoryEntry(zip: *ZipWriter, entry_name: []const u8, modified: zdos.Time) !void {
@@ -470,7 +615,7 @@ fn stripAbsolute(name: []const u8) []const u8 {
     while (rest.len > 0 and isSeparator(rest[0])) rest = rest[1..];
     if (rest.len != name.len and !warned_absolute) {
         warned_absolute = true;
-        zdos.printf("{s}: absolute names, extracted relative: {s}\n", .{ "ZIP", name });
+        say("{s}: absolute names, extracted relative: {s}\n", .{ "ZIP", name });
     }
     return rest;
 }
@@ -530,6 +675,11 @@ fn createDirectory(path: []const u8) !void {
 }
 
 fn confirmOverwrite(path: []const u8) bool {
+    switch (overwrite) {
+        .yes => return true,
+        .no => return false,
+        .ask => {},
+    }
     zdos.printf("Overwrite {s}? (Y/N) ", .{path});
     while (true) {
         const key = zdos.readKey();

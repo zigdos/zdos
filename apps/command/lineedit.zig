@@ -45,6 +45,7 @@ fn readLine(buf: []u8, prompt: bool, ended: ?*bool) []u8 {
         .start = zdos.getCursor(),
         .width = @max(1, zdos.screenSize().col),
     };
+    e.lead = e.start.col;
     var draft: [max_line]u8 = undefined; // typed before browsing history
     var draft_len: usize = 0;
     var browse: usize = 0; // 0: the line typed, n: entry n
@@ -59,7 +60,13 @@ fn readLine(buf: []u8, prompt: bool, ended: ?*bool) []u8 {
             if (zdos.getCursor().col != 0) term.print("\n");
             if (prompt) if (reprompt) |p| p();
             e.start = zdos.getCursor();
+            e.lead = e.start.col;
+            e.width = @max(1, zdos.screenSize().col);
             e.redraw(0, 0);
+            continue;
+        }
+        if (key.scan == Scan.resized) {
+            e.resized();
             continue;
         }
         if (ended) |end| {
@@ -134,6 +141,7 @@ const Editor = struct {
     pos: usize = 0, // cursor, as a byte offset
     start: Position, // screen position of the line's first character
     width: u32, // screen columns
+    lead: u32 = 0, // the prompt's columns before start
 
     fn prevLen(self: *const Editor, at: usize) usize {
         var i = at - 1;
@@ -150,6 +158,17 @@ const Editor = struct {
     fn screenPos(self: *const Editor, at: usize) Position {
         const cell = self.start.col + columns(self.buf[0..at]);
         return .{ .col = @intCast(cell % self.width), .row = self.start.row + @as(u32, @intCast(cell / self.width)) };
+    }
+
+    // The terminal rewrapped prompt and line to its new width,
+    // the cursor at pos's cell: the line's start from there
+    fn resized(self: *Editor) void {
+        self.width = @max(1, zdos.screenSize().col);
+        const at = zdos.getCursor();
+        const cell = self.lead + columns(self.buf[0..self.pos]);
+        const first = at.row -| @as(u32, @intCast(cell / self.width));
+        self.start = .{ .col = self.lead % self.width, .row = first + self.lead / self.width };
+        self.redraw(0, 0);
     }
 
     fn setCursor(pos: Position) void {
@@ -177,8 +196,11 @@ const Editor = struct {
         term.spaces(blanks);
         const cells = self.start.col + columns(self.buf[0..self.len]) + blanks;
         // At the right edge a pty's terminal (TERM, SSH) wraps only with
-        // the next character, as a VT does; the screen at once: there too
-        if (cells > 0 and cells % self.width == 0 and zdos.getCursor().col != 0) term.print("\r\n");
+        // the next character, as a VT does; the screen at once: there
+        // too. A space wraps it (the row marked as running on, for a
+        // resize's rewrap; "\r\n" would end the line there), Backspace
+        // goes back over it:
+        if (cells > 0 and cells % self.width == 0 and zdos.getCursor().col != 0) term.print(" \x08");
         // Printing past the bottom row scrolls the line's start up too:
         const expected_row = self.start.row + @as(u32, @intCast(cells / self.width));
         const row = zdos.getCursor().row;
