@@ -4,7 +4,8 @@
 // FAT has no owners, so the boot drive's are
 // made up by place (fatOwner):
 // \USERS\<name> that user's 0700, SHADOW.CFG
-// root's 0600, \TEMP 0777, the rest root's 0755.
+// root's 0600, \CONF root's and ADMINS' 0775 (they may change
+// the configuration), \TEMP 0777, the rest root's 0755.
 // Other FAT drives are everyone's. LOGIN, SU,
 // SUDO and PASSWD in \APPS are setuid root.
 //
@@ -118,12 +119,16 @@ fn fatOwner(d: *const fs.Drive, path: []const u8) Owner {
     if (std.ascii.eqlIgnoreCase(first, "TEMP")) {
         return if (parts.next() != null) asker() else .{ .uid = 0, .gid = 0, .mode = 0o777 };
     }
-    // The passwords (\CONF\SHADOW.CFG) and SUDO's time stamps: root's alone
+    // The passwords (\CONF\SHADOW.CFG) and SUDO's time
+    // stamps: root's alone; the rest of \CONF the admins'
+    // too (Settings saves there; files and folders alike:
+    // a path tells no kind):
     if (std.ascii.eqlIgnoreCase(first, "CONF")) {
         if (parts.next()) |second| {
             if (std.ascii.eqlIgnoreCase(second, "SHADOW.CFG")) return .{ .uid = 0, .gid = 0, .mode = 0o600 };
             if (std.ascii.eqlIgnoreCase(second, "SUDO")) return .{ .uid = 0, .gid = 0, .mode = 0o700 };
         }
+        return .{ .uid = 0, .gid = admins_gid, .mode = 0o775 };
     }
     if (std.ascii.eqlIgnoreCase(first, "USERS")) {
         if (parts.next()) |name| {

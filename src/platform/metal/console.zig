@@ -87,6 +87,15 @@ pub fn setInputWake(f: *const fn () void) void {
     serial.setInputWake(f);
 }
 
+pub fn setMouseWake(f: *const fn () void) void {
+    keyboard.on_mouse = f;
+}
+
+pub fn inputPending() bool {
+    pollDevices();
+    return keyboard.pending();
+}
+
 // How long it may sleep (null: until woken). PS/2 or a serial
 // port without its interrupt: it looks every millisecond (a
 // paste at 115200 baud fills a 16-byte FIFO in about 1.4 ms);

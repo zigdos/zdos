@@ -1,18 +1,19 @@
 // .ZDL libraries, loaded by name: NAME.ZDL in the program's
 // folder, else \LIBS\NAME.ZDL on the boot drive (never the
 // current folder, so a library put there can't slip in).
-// A shared one is loaded once per file and
-// counted, others are copied per program.
+// A shared one is loaded once per file and counted, others
+// are copied per program. Each copy's record follows its
+// image in the same pages: only shared ones are in a table.
 const std = @import("std");
 const platform = @import("../platform.zig");
 const abi = @import("abi.zig");
 const fs = @import("fs.zig");
 const loader = @import("loader.zig");
 const api = @import("api.zig");
+const tasks = @import("tasks.zig");
 
 pub const max_name = 8;
-const max_libraries = 32;
-pub const per_program = 8; // libraries one program may hold
+pub const max_shared = 256; // shared files loaded at once
 
 // Header fields after loader.Header (byte offsets in the image)
 const at_flags = 64;
@@ -21,22 +22,46 @@ const flag_shared = 1;
 
 const Init = *const fn (start: *const abi.Start) callconv(abi.cc) bool;
 
-const Library = struct {
-    used: bool = false,
-    name: [max_name]u8 = undefined,
-    name_len: usize = 0,
-    // Where it was loaded from ("C:\LIBS\ZCRYPT.ZDL"): shared ones
-    // are told apart by it, so two
-    // files of one name aren't mixed up
-    path: [fs.max_path + 2]u8 = undefined,
-    path_len: usize = 0,
-    shared: bool = false,
-    image: loader.Image = undefined,
-    table: *const anyopaque = undefined,
-    users: u32 = 0, // programs holding it (one, unless shared)
+// After its image; its path follows it
+const Record = struct {
+    name: [max_name]u8,
+    name_len: usize,
+    path_len: usize, // "C:\LIBS\ZCRYPT.ZDL"
+    shared: bool,
+    image: loader.Image,
+    table: *const anyopaque,
+    users: u32, // programs holding it (one, unless shared)
+    next: ?*Record = null, // a program's private copies
+
+    fn path(self: *Record) []u8 {
+        const at: [*]u8 = @ptrCast(self);
+        return (at + @sizeOf(Record))[0..self.path_len];
+    }
+
+    fn named(self: *const Record, name: []const u8) bool {
+        return std.mem.eql(u8, self.name[0..self.name_len], name);
+    }
 };
 
-var libraries = [_]Library{.{}} ** max_libraries;
+var shared_table = [_]?*Record{null} ** max_shared;
+
+// A program's libraries, released when it ends
+pub const Held = struct {
+    shared: [max_shared]u8 = undefined, // shared_table indexes
+    shared_count: usize = 0,
+    private: ?*Record = null,
+
+    fn find(self: *const Held, name: []const u8) ?*Record {
+        for (self.shared[0..self.shared_count]) |i| {
+            if (shared_table[i].?.named(name)) return shared_table[i];
+        }
+        var r = self.private;
+        while (r) |l| : (r = l.next) {
+            if (l.named(name)) return l;
+        }
+        return null;
+    }
+};
 
 pub const Error = error{ BadName, TooMany } || loader.LoadError;
 
@@ -44,11 +69,7 @@ pub const Error = error{ BadName, TooMany } || loader.LoadError;
 pub fn load(p: *api.Program, name_in: []const u8) Error!*const anyopaque {
     var name_buf: [max_name]u8 = undefined;
     const name = try upper(name_in, &name_buf);
-    // Held already by p
-    for (p.libraries[0..p.library_count]) |i| {
-        if (eql(&libraries[i], name)) return libraries[i].table;
-    }
-    if (p.library_count == per_program) return error.TooMany;
+    if (p.libraries.find(name)) |l| return l.table;
 
     // The program's folder, then the boot drive's \LIBS
     var own_buf: [fs.max_path + 2]u8 = undefined;
@@ -65,7 +86,7 @@ pub fn load(p: *api.Program, name_in: []const u8) Error!*const anyopaque {
         null;
     for ([_]?[]const u8{ own, boot_lib }) |candidate| {
         const full = candidate orelse continue;
-        if (try loadFrom(p, name, full)) |table| return table;
+        if (try loadFrom(&p.libraries, name, full)) |table| return table;
     }
     return error.NotFound;
 }
@@ -73,68 +94,99 @@ pub fn load(p: *api.Program, name_in: []const u8) Error!*const anyopaque {
 // The library at full ("C:\APPS\X.ZDL"): a shared copy
 // loaded from there already, else loaded now; null if
 // there is no such file
-fn loadFrom(p: *api.Program, name: []const u8, full: []const u8) Error!?*const anyopaque {
-    for (&libraries, 0..) |*l, i| {
-        if (l.used and l.shared and std.ascii.eqlIgnoreCase(l.path[0..l.path_len], full)) {
-            l.users += 1;
-            hold(p, i);
-            return l.table;
-        }
+fn loadFrom(held: *Held, name: []const u8, full: []const u8) Error!?*const anyopaque {
+    const full_list = held.shared_count == max_shared;
+    for (shared_table, 0..) |slot, i| {
+        const l = slot orelse continue;
+        if (!std.ascii.eqlIgnoreCase(l.path(), full)) continue;
+        if (full_list) return error.TooMany;
+        l.users += 1;
+        held.shared[held.shared_count] = @intCast(i);
+        held.shared_count += 1;
+        return l.table;
     }
     const d = fs.driveByLetter(full[0]) orelse return null;
-    const slot = for (&libraries, 0..) |*l, i| {
-        if (!l.used) break i;
-    } else return error.TooMany;
-    const img = loader.loadImage(d, full[2..], loader.library_magic) catch |err| switch (err) {
+    const extra = @sizeOf(Record) + full.len;
+    const img = loader.loadImageExtra(d, full[2..], loader.library_magic, extra) catch |err| switch (err) {
         error.NotFound, error.PathNotFound => return null,
         else => return err,
     };
     errdefer img.free();
     if (img.header.end < at_init + 8) return error.Invalid;
-    const flags = img.field(at_flags);
+    const shared = img.field(at_flags) & flag_shared != 0;
+    var slot: ?usize = null;
+    if (shared) {
+        if (full_list) return error.TooMany;
+        slot = for (shared_table, 0..) |s, i| {
+            if (s == null) break i;
+        } else return error.TooMany;
+    }
     const init_at = img.field(at_init);
     if (init_at >= img.header.end) return error.Invalid;
     if (init_at != 0) {
         const init: Init = @ptrFromInt(img.base() + @as(usize, @intCast(init_at)));
-        const start = api.start("");
+        // the program's arguments (KERNEL.ZDL's GetCommandLine):
+        const start = api.start(if (tasks.world().program) |p| p.args else "");
         if (!init(&start)) return error.Invalid;
     }
-    const l = &libraries[slot];
+    const l: *Record = @ptrFromInt(img.base() + loader.extraAt(img.header.end));
     l.* = .{
-        .used = true,
+        .name = undefined,
         .name_len = name.len,
         .path_len = full.len,
-        .shared = flags & flag_shared != 0,
+        .shared = shared,
         .image = img,
         .table = @ptrFromInt(img.base() + @as(usize, @intCast(img.header.entry))),
         .users = 1,
     };
     @memcpy(l.name[0..name.len], name);
-    @memcpy(l.path[0..full.len], full);
-    hold(p, slot);
+    @memcpy(l.path(), full);
+    if (slot) |i| {
+        shared_table[i] = l;
+        held.shared[held.shared_count] = @intCast(i);
+        held.shared_count += 1;
+    } else {
+        l.next = held.private;
+        held.private = l;
+    }
     return l.table;
 }
 
-fn hold(p: *api.Program, i: usize) void {
-    p.libraries[p.library_count] = @intCast(i);
-    p.library_count += 1;
+// The library of p's that holds addr, and addr's offset in it
+pub fn holding(p: *const api.Program, addr: usize) ?struct { name: []const u8, offset: usize } {
+    const held = &p.libraries;
+    for (held.shared[0..held.shared_count]) |i| {
+        const l = shared_table[i].?;
+        if (addr >= l.image.base() and addr < l.image.base() + l.image.pages * 4096)
+            return .{ .name = l.name[0..l.name_len], .offset = addr - l.image.base() };
+    }
+    var r = held.private;
+    while (r) |l| : (r = l.next) {
+        if (addr >= l.image.base() and addr < l.image.base() + l.image.pages * 4096)
+            return .{ .name = l.name[0..l.name_len], .offset = addr - l.image.base() };
+    }
+    return null;
 }
 
 // p ended: its libraries go, a shared one when its last user has
 pub fn programEnded(p: *api.Program) void {
-    for (p.libraries[0..p.library_count]) |i| {
-        const l = &libraries[i];
+    const held = &p.libraries;
+    for (held.shared[0..held.shared_count]) |i| {
+        const l = shared_table[i].?;
         l.users -= 1;
         if (l.users == 0) {
+            shared_table[i] = null;
             l.image.free();
-            l.* = .{};
         }
     }
-    p.library_count = 0;
-}
-
-fn eql(l: *const Library, name: []const u8) bool {
-    return l.used and std.mem.eql(u8, l.name[0..l.name_len], name);
+    var r = held.private;
+    while (r) |l| {
+        r = l.next;
+        // the record goes with its image:
+        const img = l.image;
+        img.free();
+    }
+    held.* = .{};
 }
 
 // 1-8 letters, digits, '_' or '-', in capitals

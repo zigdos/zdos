@@ -6,10 +6,10 @@
 // the task's stack and resumes the one the scheduler returns.
 //
 // A saved state, from the stack pointer up: the address of the
-// registers, the FPU state (fxsave with SSE, else fnsave;
-// 16-aligned), the registers (pushal), the entry kind (1 tick,
-// 0 yield, else an IRQ's vector),
-// then the CPU's eip, cs, eflags.
+// registers, the FPU state (xsave with AVX, its header zeroed
+// first; fxsave with SSE, else fnsave; 64-aligned), the
+// registers (pushal), the entry kind (1 tick, 0 yield, else an
+// IRQ's vector), then the CPU's eip, cs, eflags.
 const std = @import("std");
 const arch = @import("../../arch/x86.zig");
 const port = @import("../../arch/x86_port.zig");
@@ -84,10 +84,20 @@ comptime {
         \\    pushal
         \\    cld
         \\    mov %esp, %ebx
-        \\    sub $512, %esp
-        \\    and $-16, %esp
+        \\    sub zdos_bios_fpu_room, %esp
+        \\    and $-64, %esp
         \\    mov %cr4, %eax
-        \\    test $0x200, %eax
+        \\    test $0x40000, %eax
+        \\    jz 5f
+        \\    xor %eax, %eax
+        \\    mov $16, %ecx
+        \\7:  mov %eax, 508(%esp,%ecx,4)
+        \\    loop 7b
+        \\    mov $7, %eax
+        \\    xor %edx, %edx
+        \\    xsave (%esp)
+        \\    jmp 2f
+        \\5:  test $0x200, %eax
         \\    jz 1f
         \\    fxsave (%esp)
         \\    jmp 2f
@@ -109,7 +119,13 @@ comptime {
         \\    mov %ebx, %esp
         \\    pop %ebx
         \\    mov %cr4, %eax
-        \\    test $0x200, %eax
+        \\    test $0x40000, %eax
+        \\    jz 6f
+        \\    mov $7, %eax
+        \\    xor %edx, %edx
+        \\    xrstor (%esp)
+        \\    jmp 4f
+        \\6:  test $0x200, %eax
         \\    jz 3f
         \\    fxrstor (%esp)
         \\    jmp 4f
@@ -274,6 +290,12 @@ pub fn coreIndex() usize {
     return ownIndex() orelse 0;
 }
 
+// The running task's Windows thread block (TEB) at FS
+pub const windows_block = true;
+pub fn setWindowsBlock(teb: usize) void {
+    arch.setWindowsBlock(teb);
+}
+
 // Null: a core not registered
 fn ownIndex() ?usize {
     if (tr_cores) {
@@ -290,7 +312,7 @@ fn ownIndex() ?usize {
 // A GDT with stage 2's entries and one TSS descriptor a core
 // after them, loaded only for LTR (stage 2's again after it:
 // BIOS calls load that one anyway; TR keeps its selector)
-const tss_first = 0x30;
+const tss_first = 0x38;
 var gdt: [tss_first / 8 + max_cores]u64 align(8) = @splat(0);
 var tss: [104]u8 align(16) = @splat(0);
 var tr_cores = false;
@@ -454,9 +476,10 @@ pub fn newContext(top: usize, entry: *const fn (arg: usize) callconv(.c) noretur
     @memset(r[0..9], 0);
     r[1] = arg; // esi
     r[4] = @intFromPtr(entry); // ebx
-    const fx = (regs - 512) & ~@as(usize, 15);
+    const fx = (regs - arch.zdos_bios_fpu_room) & ~@as(usize, 63);
     const area: [*]u8 = @ptrFromInt(fx);
-    @memset(area[0..512], 0);
+    // xsave header zero: AVX as after reset:
+    @memset(area[0..arch.fpu_bytes], 0);
     std.mem.writeInt(u16, area[0..2], 0x037F, .little); // FCW (both layouts)
     if (sse()) {
         std.mem.writeInt(u32, area[24..28], 0x1F80, .little); // MXCSR

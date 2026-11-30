@@ -21,6 +21,21 @@ pub fn term() ?*Term {
     return if (tasks.active()) tasks.currentTask().term else null;
 }
 
+// Where keys and the mouse come from: a remote console's,
+// but for a task on a local one (CONSOLE, TERM) while its
+// program's graphics tab is in front, the keyboard's
+fn inputTerm() ?*Term {
+    const t = term() orelse return null;
+    if (t.local and api.ownTabInFront()) return null;
+    return t;
+}
+
+// Graphics: not on a remote console (someone else's screen)
+pub fn graphicsAllowed() bool {
+    const t = term() orelse return true;
+    return t.local;
+}
+
 pub fn clearScreen() void {
     if (!stdio.outputIsScreen()) return;
     if (term()) |t| return t.clear();
@@ -75,7 +90,13 @@ fn overEditedLine() void {
 
 // The foreground's line editor: its line starts at row (null: no line)
 pub fn setEditRow(row: ?u32) void {
-    if (term() != null or (tasks.active() and !tasks.foreground())) return;
+    if (term()) |t| {
+        // a remote console's editor: told of resizes
+        t.editing = row != null;
+        if (row == null) t.resized = false;
+        return;
+    }
+    if (tasks.active() and !tasks.foreground()) return;
     edit_row = row;
     if (row == null) redraw_pending = false;
 }
@@ -164,7 +185,7 @@ var last_mods: u16 = 0; // modifiers of the previous firmware key (UEFI)
 // second character a dead key may produce is queued.
 
 fn fromKeyboard(raw: Key) ?Key {
-    if (term() != null) return raw; // typed remotely: characters already
+    if (inputTerm() != null) return raw; // typed remotely: characters already
     var k = raw;
     if (platform.console.firmware_keys) {
         const M = platform.Mod;
@@ -225,14 +246,14 @@ fn take(k: Key) bool {
 }
 
 fn push(k: Key) void {
-    if (term()) |t| return t.push(k);
+    if (inputTerm()) |t| return t.push(k);
     if (queue_len == queue.len) return; // full: dropped
     queue[(queue_start + queue_len) % queue.len] = k;
     queue_len += 1;
 }
 
 fn pop() ?Key {
-    if (term()) |t| return t.pop();
+    if (inputTerm()) |t| return t.pop();
     if (queue_len == 0) return null;
     const k = queue[queue_start];
     queue_start = (queue_start + 1) % queue.len;
@@ -253,13 +274,17 @@ fn canScroll() bool {
     return scrollback.usable();
 }
 
-// Alt+Tab, Win+Tab: the next tab to the front (api.zig); used up
+// Alt+Tab, Win+Tab, Ctrl+Alt+F12 (api.zig); used up
 fn switchKey(k: Key) bool {
     const M = platform.Mod;
-    if (k.char != '\t' or term() != null) return false;
+    if (inputTerm() != null) return false;
+    const ctrl_alt = k.mods & (M.left_ctrl | M.right_ctrl) != 0 and k.mods & (M.left_alt | M.right_alt) != 0;
+    if (k.scan == platform.Scan.f12 and ctrl_alt) return api.consoleKey();
+    const ctrl_logo = k.mods & (M.left_ctrl | M.right_ctrl) != 0 and k.mods & (M.left_logo | M.right_logo) != 0;
+    if (ctrl_logo and (k.scan == platform.Scan.left or k.scan == platform.Scan.right)) return api.spaceKey(k.scan == platform.Scan.right);
+    if (k.char != '\t') return false;
     if (k.mods & (M.left_alt | M.right_alt | M.left_logo | M.right_logo) == 0) return false;
-    api.switchTab();
-    return true;
+    return api.switchKey(k.mods);
 }
 
 // True if k moved the view or switched tabs (and is used up)
@@ -316,7 +341,7 @@ fn pumpScroll() void {
 // interpreter's) gets keys: the others wait.
 fn nextRaw() Key {
     if (!tasks.active()) return platform.console.readKey();
-    if (term()) |t| return t.waitKey();
+    if (inputTerm()) |t| return t.waitKey();
     while (true) {
         if (tasks.foreground()) {
             if (takeRedraw()) return redraw_key;
@@ -340,12 +365,43 @@ fn nextRaw() Key {
 
 const input_wakes = @hasDecl(platform.console, "setInputWake");
 var key_waiters: u8 = 0;
+// wait_input's: keys, the mouse, the front, server events
+var input_waiters: u8 = 0;
 
 // From the keyboard's interrupt (BIOS, metal's USB) or the idle
 // task (UEFI); outside the scheduler
 fn keyArrived() void {
     tasks.wake(&key_waiters);
+    tasks.wake(&input_waiters);
     events.notify(&key_waiters); // waiting polls
+}
+
+fn mouseArrived() void {
+    tasks.wake(&input_waiters);
+}
+
+pub fn inputArrived() void {
+    tasks.wake(&input_waiters);
+}
+
+pub fn dropKeys() void {
+    queue_len = 0;
+}
+
+pub fn inputWaitObject() *const anyopaque {
+    return &input_waiters;
+}
+
+// Input for the front program; null: the platform can't tell.
+// Takes the keys first, for the switch keys.
+pub fn inputPending() ?bool {
+    if (inputTerm() != null) return false;
+    _ = breakRequested();
+    // as keyEvent, keys are events here:
+    if (!text_wanted) queue_len = 0;
+    if (queue_len > 0) return true;
+    if (@hasDecl(platform.console, "inputPending")) return platform.console.inputPending();
+    return null;
 }
 
 // For poll (api.zig): what notifies when keys come for this
@@ -371,7 +427,7 @@ pub fn inputLookMs() ?u32 {
 // UEFI's idle task watches the key event only while asked:
 // true if asked now (inputUnwanted then)
 pub fn inputWanted() bool {
-    if (!@hasDecl(platform.console, "wantInput") or term() != null or !tasks.foreground()) return false;
+    if (!@hasDecl(platform.console, "wantInput") or inputTerm() != null or !tasks.foreground()) return false;
     platform.console.wantInput(true);
     return true;
 }
@@ -383,6 +439,7 @@ pub fn inputUnwanted(asked: bool) void {
 // At startup, once tasks run
 pub fn initInput() void {
     if (input_wakes) platform.console.setInputWake(&keyArrived);
+    if (@hasDecl(platform.console, "setMouseWake")) platform.console.setMouseWake(&mouseArrived);
     tasks.front_hook = &keyArrived;
 }
 
@@ -402,7 +459,7 @@ pub fn keyWaiting() bool {
 // Moves waiting keys to the queue; true
 // if Ctrl+C was pressed while catching
 pub fn breakRequested() bool {
-    if (term()) |t| {
+    if (inputTerm()) |t| {
         _ = termKeys(t);
         return tasks.world().break_pending;
     }
@@ -467,25 +524,27 @@ pub fn pollKey() ?Key {
 
 // KEY PRESSES AND RELEASES (GAMES)
 pub fn keyEvents(on: bool) bool {
-    if (term() != null) return false;
+    if (inputTerm() != null and !graphicsAllowed()) return false;
     return platform.console.keyEvents(on);
 }
 
 // Movement since the last call and buttons; null without a mouse
 pub fn pollMouse() ?platform.Mouse {
-    if (term() != null) return null;
+    if (inputTerm() != null) return null;
     return platform.console.pollMouse();
 }
 
 pub fn keyEvent() ?platform.KeyEvent {
     _ = breakRequested();
-    if (term() != null) return null;
+    if (inputTerm() != null) return null;
     if (!text_wanted) queue_len = 0;
     const e = platform.console.keyEvent() orelse return null;
     // Tab (set-1 code 0x0F) with Alt or Win switches tabs (as a
-    // key, in breakRequested above): not the program's
+    // key, in breakRequested above): not the program's, but
+    // the window server's own switcher:
     const M = platform.Mod;
-    if (e.code == 0x0F and e.mods & (M.left_alt | M.right_alt | M.left_logo | M.right_logo) != 0) return null;
+    const sw = M.left_alt | M.right_alt | M.left_logo | M.right_logo;
+    if (e.code == 0x0F and e.mods & sw != 0 and !api.serverInFront()) return null;
     return e;
 }
 

@@ -1,1 +1,1 @@
-pub const zdos = [4]u8{ 0, 2, 0, 0 };
+pub const zdos = [4]u8{ 0, 3, 0, 0 };

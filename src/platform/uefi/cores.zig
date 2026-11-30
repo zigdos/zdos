@@ -8,6 +8,8 @@
 const std = @import("std");
 const uefi = std.os.uefi;
 const platform = @import("../../platform.zig");
+const builtin = @import("builtin");
+const x86_cpu = @import("../../arch/x86_cpu.zig");
 
 const Procedure = *const fn (arg: ?*anyopaque) callconv(uefi.cc) void;
 
@@ -92,6 +94,8 @@ pub fn count() usize {
 // Runs on the other core: the job, then its end for busy and wait
 fn run(arg: ?*anyopaque) callconv(uefi.cc) void {
     const slot: *Slot = @ptrCast(@alignCast(arg.?));
+    // AVX on this core too, as on core 0 (uefi.zig):
+    if (builtin.cpu.arch == .x86_64) _ = x86_cpu.enableAvx();
     slot.job(slot.arg);
     slot.running.store(false, .release);
 }

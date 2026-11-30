@@ -47,7 +47,7 @@ pub const Header = extern struct {
     magic: u32,
     version: u32, // the API version it needs (zdos_api_version, else 1)
     file_version: u32, // the file's own: a byte each, major.minor.patch.build (0: none)
-    reserved: u32,
+    flags: u32, // abi.ProgramFlags (programs); unknown bits ignored
     entry: u64, // libraries: the export table; drivers: the start function
     end: u64, // end of code + data + .bss
     rela_start: u64, // relocation table (Elf64_Rela / Elf32_Rel entries)
@@ -81,7 +81,8 @@ const max_depth = 10;
 pub const Result = union(enum) {
     exited: u8, // the program ran; its exit code
     not_found,
-    not_program, // not a ZDOS program, or built for a newer ZDOS
+    not_program, // not a ZDOS program
+    too_new, // for a newer ZDOS (its API version)
     invalid, // damaged program file
     no_memory,
     failed: fs.Error, // the file could not be opened or read
@@ -219,7 +220,11 @@ pub const Image = struct {
     }
 };
 
-pub const LoadError = error{ NotProgram, Invalid, NoMemory } || fs.Error;
+pub const LoadError = error{ NotProgram, TooNew, Invalid, NoMemory } || fs.Error;
+
+pub fn extraAt(end: u64) usize {
+    return std.mem.alignForward(usize, @intCast(end), 16);
+}
 
 // The file `name` on d with this magic number:
 // read, .bss zeroed, relocated. A program needs run
@@ -227,6 +232,12 @@ pub const LoadError = error{ NotProgram, Invalid, NoMemory } || fs.Error;
 // or driver only read permission, as shared
 // libraries on Linux.
 pub fn loadImage(d: *const fs.Drive, name: []const u8, want: u32) LoadError!Image {
+    return loadImageExtra(d, name, want, 0);
+}
+
+// With extra zeroed bytes after the image, at extraAt
+// (libraries.zig keeps its record there)
+pub fn loadImageExtra(d: *const fs.Drive, name: []const u8, want: u32, extra: usize) LoadError!Image {
     if (name.len <= fs.max_path) {
         var p: fs.Path = .{};
         p.set(name);
@@ -241,7 +252,8 @@ pub fn loadImage(d: *const fs.Drive, name: []const u8, want: u32) LoadError!Imag
     try fs.readAll(file, std.mem.asBytes(&header));
     // Older programs run (groups only grow,
     // slots says how far); newer ones don't
-    if (header.magic != want or header.version > abi.version) return error.NotProgram;
+    if (header.magic != want) return error.NotProgram;
+    if (header.version > abi.version) return error.TooNew;
     const size = header.end;
     // entry: a library's export table may be in .bss (filled by its start)
     if (size < file_size or size > max_size or header.entry < @sizeOf(Header) or header.entry >= size or
@@ -252,7 +264,7 @@ pub fn loadImage(d: *const fs.Drive, name: []const u8, want: u32) LoadError!Imag
         return error.Invalid;
     }
 
-    const pages: usize = @intCast((size + 4095) / 4096);
+    const pages: usize = @intCast((extraAt(size) + extra + 4095) / 4096);
     const mem = platform.memory.allocPages(pages, true) orelse return error.NoMemory;
     errdefer platform.memory.freePages(mem, pages);
     const image = mem[0 .. pages * 4096];
@@ -291,6 +303,7 @@ fn run(d: *const fs.Drive, name: []const u8, args: []const u8) Result {
     const img = loadImage(d, name, magic) catch |err| return switch (err) {
         error.NotFound => .not_found,
         error.NotProgram => .not_program,
+        error.TooNew => .too_new,
         error.Invalid => .invalid,
         error.NoMemory => .no_memory,
         else => |e| .{ .failed = e },
@@ -309,7 +322,7 @@ fn run(d: *const fs.Drive, name: []const u8, args: []const u8) Result {
 
     // The program's own record of open files
     // and memory, released when it ends
-    var program: api.Program = .{};
+    var program: api.Program = .{ .args = arg_buf[0..n], .image_base = base, .image_size = img.pages * 4096 };
     program.setPath(d.letter, name);
     api.begin(&program);
     tasks.world().depth += 1;
@@ -320,9 +333,12 @@ fn run(d: *const fs.Drive, name: []const u8, args: []const u8) Result {
     // ZDOS it is taken again.
     _ = tasks.dropKernel();
     const thread_pointer = tasks.threadPointer(); // the program may set its own
+    const windows_block = tasks.windowsBlock(); // a program starts without one
+    if (windows_block != 0) _ = tasks.setWindowsBlock(0);
     const code = arch.callOnStack(&start, entry, @intFromPtr(stack) + stack_size, &program.exit_saved);
     _ = tasks.enterKernel();
     tasks.setThreadPointer(thread_pointer);
+    if (windows_block != 0 or tasks.windowsBlock() != 0) _ = tasks.setWindowsBlock(windows_block);
     tasks.world().depth -= 1;
     api.end(&program);
     return .{ .exited = code };

@@ -7,12 +7,13 @@
 const std = @import("std");
 const ver = @import("version.zig");
 
-// The highest API version this ZDOS runs. Stays 1 until the
-// release (the groups change in place); after it, groups only
-// grow, and a group that must change incompatibly gets a new
-// name. Must match sdk/src/zdos.h's ZDOS_SDK_API_VERSION
-// and sdk/rust's API_VERSION.
-pub const version: u32 = 1;
+// The highest API version this ZDOS runs: 1 (ZDOS 0.2), 2 (0.3:
+// 1 and what came since: the group services, slots filled,
+// ZWIN and the Win32 libraries). Groups only grow; a group
+// that must change incompatibly gets a new name.
+// Must match sdk/src/zdos.h's ZDOS_SDK_API_VERSION and
+// sdk/rust's API_VERSION.
+pub const version: u32 = 2;
 
 // The API version a file needs, at header byte 4
 // (sdk/linkers/*.ld): the absolute symbol zdos_api_version;
@@ -20,6 +21,23 @@ pub const version: u32 = 1;
 pub fn apiVersionAsm(comptime v: u32) []const u8 {
     if (v < 1 or v > version) @compileError(std.fmt.comptimePrint("zdos_api_version {d}: this ZDOS has 1 to {d}", .{ v, version }));
     return std.fmt.comptimePrint(".globl zdos_api_version\n.set zdos_api_version, {d}\n", .{v});
+}
+
+// A program's flags, at header byte 12 (sdk/linkers/app-*.ld;
+// docs/GUI.md): 0 the old behaviour in each field
+pub const ProgramFlags = packed struct(u32) {
+    kind: Kind = .text,
+    dpi: Dpi = .unaware,
+    monitors: u2 = 0, // 0 one scale, 1 per monitor, 2 per monitor v2
+    stack: u4 = 0, // 0 the default, else 2^(n+16) bytes
+    reserved: u22 = 0,
+
+    pub const Kind = enum(u2) { text = 0, gui = 1, fullscreen = 2, _ };
+    pub const Dpi = enum(u2) { unaware = 0, aware = 1, unaware_sharp_text = 2, _ };
+};
+
+pub fn programFlagsAsm(comptime f: ProgramFlags) []const u8 {
+    return std.fmt.comptimePrint(".globl zdos_program_flags\n.set zdos_program_flags, 0x{x}\n", .{@as(u32, @bitCast(f))});
 }
 
 // A file's own version, at header byte 8 (sdk/linkers/*.ld):
@@ -132,6 +150,11 @@ pub const Scan = struct {
     // when another task wrote to the screen
     // over its line: show prompt and line again
     pub const redraw = 0xFE;
+    // Not a key: read_key's answer to a line editor (edit_line)
+    // on a terminal resized by term_resize_at: the cursor is
+    // where the terminal put it (lines rewrapped); find the
+    // line there
+    pub const resized = 0xFD;
 };
 
 pub const Time = extern struct {
@@ -181,6 +204,7 @@ pub const ErrorCode = enum(u32) {
     message_too_long = 32,
     host_not_found = 33,
     not_a_socket = 34,
+    name_too_long = 35, // longer than the file system's names
     _,
 
     pub fn message(self: ErrorCode) []const u8 {
@@ -220,6 +244,7 @@ pub const ErrorCode = enum(u32) {
             .message_too_long => "Message too long",
             .host_not_found => "Host not found",
             .not_a_socket => "Not a socket",
+            .name_too_long => "Name too long",
             _ => "Unknown error",
         };
     }
@@ -377,6 +402,34 @@ pub const Ids = extern struct {
 };
 pub const keep_groups: u32 = std.math.maxInt(u32);
 
+// files->serial: a COM port. A read returns once len bytes came, or
+// read_total_ms passed (-1: no limit; 0: what is there now), or a
+// byte came and then read_interval_ms passed without another (-1:
+// no such limit), or, with read_any, as soon as one is there. A
+// write waits only while its 4 KiB buffer is full.
+pub const SerialConfig = extern struct {
+    size: u32 = @sizeOf(SerialConfig), // the caller's, as stat_ex's
+    baud: u32 = 115200, // 50 ... 115200 (115200 / a whole divisor)
+    data_bits: u8 = 8, // 5 ... 8
+    parity: u8 = 0, // 0 none, 1 odd, 2 even, 3 mark, 4 space
+    stop_bits: u8 = 1, // 1 or 2 (2 with 5 data bits: 1.5)
+    read_any: u8 = 0, // 1: a read returns once a byte is there
+    lines: u32 = 3, // out: DTR 1, RTS 2; get also CTS 0x10, DSR 0x20, RI 0x40, DCD 0x80
+    read_total_ms: i32 = -1,
+    read_interval_ms: i32 = -1,
+    rx_waiting: u32 = 0, // get: bytes received not read yet
+    tx_waiting: u32 = 0, // get: bytes written not sent yet
+};
+
+pub const SerialOp = struct {
+    pub const get: u32 = 0;
+    pub const set: u32 = 1;
+    pub const purge_rx: u32 = 2;
+    pub const purge_tx: u32 = 3;
+    pub const break_on: u32 = 4;
+    pub const break_off: u32 = 5;
+};
+
 // files->stat_ex, fstat_ex, read_dir_ex: stat's information and
 // what Unix file systems add. The program sets size to
 // @sizeOf(StatEx) as it was built; the kernel fills that many
@@ -480,7 +533,9 @@ pub const ConsoleApi = extern struct {
     // other tasks then goes there, the line is cleared for it,
     // and read_key gives Scan.redraw: print the prompt and the
     // line again where the cursor is. Only for the task that
-    // reads the keyboard.
+    // reads the keyboard. On a terminal resized by
+    // term_resize_at: Scan.resized, the cursor where the
+    // terminal put it.
     edit_line: *const fn (row: i32) callconv(cc) void,
     reserved_console: [3]Reserved,
 
@@ -587,7 +642,27 @@ pub const FilesApi = extern struct {
     // Removes the handle's lock of exactly that
     // range (invalid_argument if there is none)
     unlock: *const fn (handle: i32, offset: u64, length: u64) callconv(cc) bool,
-    reserved_files: [4]Reserved,
+    // Changes to files and folders on every drive (made,
+    // written, resized, deleted, renamed, their attributes,
+    // times, mode or owner): a counter that grows with each,
+    // its waiters woken (threads.futex_wait on it); read it,
+    // wait while it holds that, then look at what changed.
+    // Null from a ZDOS without it
+    changes: *const fn () callconv(cc) ?*const u32,
+    // Watches of a queue that aren't handles (QueueWatch): a
+    // futex word or a task, then waited for with queue_events
+    // with the queue's handles: false on an error
+    // (invalid_argument, invalid_handle, already_exists,
+    // not_found, out_of_memory; the ones before it stay).
+    // They go with the queue
+    queue_watch: *const fn (queue: i32, watches: [*]const QueueWatch, count: u32) callconv(cc) bool,
+    // A COM port's settings and state (open "COM1" ... "COM4",
+    // "/dev/ttyS0" ...; x86 BIOS and metal): op SerialOp.get fills
+    // cfg, set takes it (the speed, framing, lines, read timeouts),
+    // purge_rx / purge_tx drop what is buffered, break_on / break_off
+    // (cfg unused); false: not a port, invalid_argument
+    serial: *const fn (handle: i32, op: u32, cfg: ?*SerialConfig) callconv(cc) bool,
+    reserved_files: [1]Reserved,
 
     // FOLDERS
 
@@ -740,7 +815,14 @@ pub const SystemApi = extern struct {
     term_create: *const fn (cols: u32, rows: u32) callconv(cc) i32,
     // Its size changed: its tasks get SIGWINCH
     term_resize: *const fn (handle: i32, cols: u32, rows: u32) callconv(cc) bool,
-    reserved_system: [2]Reserved,
+    // A local console (CONSOLE, TERM in a window or tab): its
+    // tasks may show graphics, with the keyboard while in
+    // front. Not from a remote console (access_denied).
+    term_set_local: *const fn (handle: i32) callconv(cc) bool,
+    // Resized by a terminal that rewrapped its lines (CONSOLE):
+    // its cursor now at col, row; a line editor's read_key
+    // gives Scan.resized
+    term_resize_at: *const fn (handle: i32, cols: u32, rows: u32, col: u32, row: u32) callconv(cc) bool,
 
     // POWER AND BOOT
 
@@ -796,7 +878,14 @@ pub const GfxApi = extern struct {
     visible: *const fn () callconv(cc) bool,
     // The tab's name (SDL's window title); its program's name until set
     set_title: *const fn (title: [*]const u8, len: usize) callconv(cc) void,
-    reserved_gfx: [3]Reserved,
+    // As draw_rgb, but only rectangle x, y, w, h of the
+    // picture goes to the screen: dirty rectangles
+    draw_rgb_rect: *const fn (pixels: [*]const u32, x: u32, y: u32, w: u32, h: u32) callconv(cc) void,
+    // Until key events, text input, the mouse or (window
+    // server) display events may wait, at most ms. False:
+    // timed out, or interrupted. Unread input wakes it again.
+    wait_input: *const fn (ms: u32) callconv(cc) bool,
+    reserved_gfx: [1]Reserved,
 
     // KEY PRESSES AND RELEASES
 
@@ -813,6 +902,98 @@ pub const GfxApi = extern struct {
 
     mouse: *const fn (state: *Mouse) callconv(cc) bool,
     reserved_mouse: [2]Reserved,
+};
+
+pub const wait_forever: u32 = std.math.maxInt(u32);
+
+pub const TabInfo = extern struct {
+    id: u32, // never 0
+    task: u32,
+    width: u32,
+    height: u32,
+    kind: u8, // TabKind
+    front: bool,
+    server: bool, // the window server's own
+    title_len: u8,
+    title_buf: [32]u8,
+
+    pub fn title(self: *const TabInfo) []const u8 {
+        return self.title_buf[0..self.title_len];
+    }
+};
+
+comptime {
+    std.debug.assert(@sizeOf(TabInfo) == 52 and @sizeOf(DisplayEvent) == 16);
+}
+
+pub const TabKind = struct {
+    pub const indexed: u8 = 0;
+    pub const dos: u8 = 1; // shown 4:3
+    pub const rgb: u8 = 2;
+};
+
+pub const DisplayEvent = extern struct {
+    kind: u32, // DisplayEventKind
+    id: u32,
+    arg: u32,
+    pad: u32 = 0,
+};
+
+pub const DisplayEventKind = struct {
+    pub const tab_added: u32 = 1; // id: the tab
+    pub const tab_removed: u32 = 2;
+    pub const tab_changed: u32 = 3; // title or size
+    pub const front_changed: u32 = 4; // id 0: the console
+    // Alt+Tab elsewhere brought the server's tab back
+    // (id: the tab it came from, 0 the console; arg: Mod bits)
+    pub const switch_key: u32 = 5;
+    pub const task_ended: u32 = 6; // id: task or thread
+    pub const program_ended: u32 = 7; // arg: its task
+    pub const lost: u32 = 8; // the queue overflowed
+};
+
+// For the window server, ZWIN: tabs as its spaces, the
+// switch keys, ends of tasks (group "display")
+pub const DisplayApi = extern struct {
+    slots: usize,
+
+    // THE WINDOW SERVER
+
+    // Root only, one program until it ends. Alt+Tab is then
+    // its, Ctrl+Alt+F12 the console's.
+    claim: *const fn () callconv(cc) bool,
+    // On: new tabs stay behind (locked, logon)
+    set_hold: *const fn (on: bool) callconv(cc) void,
+    // The server's memory for its clients (USER.ZDL's
+    // requests); cleared when it ends
+    publish: *const fn (data: ?*anyopaque) callconv(cc) bool,
+    // What the server published; null: no server
+    server: *const fn () callconv(cc) ?*anyopaque,
+
+    // TABS: THE SPACES
+
+    tab_count: *const fn () callconv(cc) u32,
+    tab_info: *const fn (index: u32, info: *TabInfo) callconv(cc) bool,
+    // id 0: the text console
+    show_tab: *const fn (id: u32) callconv(cc) bool,
+    // The last picture scaled to width x height 0x00RRGGBB
+    tab_picture: *const fn (id: u32, pixels: [*]u32, width: u32, height: u32) callconv(cc) bool,
+    reserved_tabs: [2]Reserved,
+
+    // EVENTS
+
+    // Oldest first; false: none
+    next_event: *const fn (event: *DisplayEvent) callconv(cc) bool,
+    // Wakes the server's wait_input (a request waits); any
+    // program may
+    notify: *const fn () callconv(cc) void,
+    reserved_events: [1]Reserved,
+
+    // PROGRAMS
+
+    // Never 0 nor reused; any program may ask
+    program_id: *const fn () callconv(cc) u32,
+    reserved_programs: [2]Reserved,
 };
 
 // Raw disks, for the disk tools (CHKDSK,
@@ -1049,6 +1230,25 @@ pub const QueueEvent = extern struct {
     data: u64,
 };
 
+// files.queue_watch: a queue's watch of a futex word (ready,
+// QueueBits.in, while *target isn't value: one futex_wake
+// on it after a change tells) or of a task (target its id;
+// ready once it has ended, or if there is no such task).
+// QueueBits.once, .edge as with handles; op QueueOp
+// (modify: value, events, data); one watch a target and
+// kind a queue
+pub const QueueWatch = extern struct {
+    kind: u32,
+    op: u32,
+    target: u64,
+    value: u32 = 0,
+    events: u32 = QueueBits.in,
+    data: u64 = 0,
+
+    pub const futex: u32 = 1;
+    pub const task: u32 = 2;
+};
+
 pub const QueueOp = struct {
     pub const add = 1;
     pub const modify = 2;
@@ -1126,9 +1326,9 @@ pub const ThreadsApi = extern struct {
     // with its own (0: invalid_argument).
     // Waits until a wake, timeout_ms (-1:
     // no limit; timed_out) or a signal (interrupted); would_block
-    // at once if *addr isn't expected. Returns why (also as
-    // last_error, which the program's threads share): .none when
-    // woken, maybe spuriously: check the word.
+    // at once if *addr isn't expected. Returns why (also as the
+    // thread's last_error): .none when woken, maybe spuriously:
+    // check the word.
     futex_wait: *const fn (addr: *const u32, expected: u32, timeout_ms: i32, bits: u32) callconv(cc) ErrorCode,
     // Wakes up to count waiters of addr, highest priority first
     // (then the longest waiting): how
@@ -1153,7 +1353,14 @@ pub const ThreadsApi = extern struct {
     // moved, or -1 (would_block: *addr isn't expected;
     // invalid_argument)
     futex_requeue: *const fn (addr: *const u32, expected: u32, count: u32, addr2: *const u32, move_count: u32) callconv(cc) i32,
-    reserved_conds: [2]Reserved,
+    // The calling thread's Windows thread block (TEB) for
+    // Windows' programs (KERNEL.ZDL's): x86's FS base,
+    // x86_64's GS base (its first word then ZDOS's); 0: none.
+    // A new thread or a program started from this one
+    // starts without one.
+    // False where the platform has none (ARM64, UEFI)
+    set_windows_block: *const fn (teb: usize) callconv(cc) bool,
+    reserved_conds: [1]Reserved,
 
     // SEMAPHORES
 
@@ -1469,7 +1676,13 @@ pub const NetApi = extern struct {
     interface: *const fn (index: u32, out: *NetInfo) callconv(cc) bool,
     // The index-th route; false past the last
     route: *const fn (index: u32, out: *NetRoute) callconv(cc) bool,
-    reserved_interface: [3]Reserved,
+    // Card number's interface (NetInfo.number) by DHCP, or at
+    // address, netmask, gateway; until the next start (admins)
+    set_address: *const fn (number: u32, dhcp: bool, address: *const [4]u8, netmask: *const [4]u8, gateway: *const [4]u8) callconv(cc) bool,
+    // The DNS servers in place of DHCP's (0.0.0.0: unused; all
+    // unused: DHCP's from its next answer on); admins
+    set_dns: *const fn (dns: *const [8][4]u8) callconv(cc) bool,
+    reserved_interface: [1]Reserved,
 
     // NAMES, PING, ARP, CONNECTIONS
 
@@ -1558,6 +1771,29 @@ pub const SoundApi = extern struct {
     reserved_samples: [6]Reserved,
 };
 
+// Services (group "services"): SERVICES.CFG's programs, run by
+// ZDOS as root, apart from any session (started at boot when
+// their line says true, or by start). Start and stop: admins.
+pub const ServiceInfo = extern struct {
+    name: [32]u8 = @splat(0),
+    name_len: u32 = 0,
+    enabled: u32 = 0, // 1: started at boot (NAME=true)
+    task: u32 = 0, // its task now, 0: not running
+};
+
+pub const ServicesApi = extern struct {
+    slots: usize,
+    // The index-th service of SERVICES.CFG (from 0);
+    // false past the last
+    info: *const fn (index: u32, out: *ServiceInfo) callconv(cc) bool,
+    // Started as at boot (its line's priority and policy); one
+    // running already: true. not_found: not in SERVICES.CFG
+    start: *const fn (name: [*]const u8, len: usize) callconv(cc) bool,
+    // TERM to its task; one not running: true
+    stop: *const fn (name: [*]const u8, len: usize) callconv(cc) bool,
+    reserved_services: [5]Reserved,
+};
+
 // The groups a program uses, by the names it asks
 // ZDOS for (Start.group). The libraries
 // (apps/zdos/zdos.zig, sdk/src/zdos.h) fill this when
@@ -1580,6 +1816,8 @@ pub const Api = extern struct {
     signals: *const SignalsApi,
     net: *const NetApi,
     sound: *const SoundApi,
+    display: *const DisplayApi,
+    services: *const ServicesApi,
 };
 
 // How many function slots a group type has (all but its slots field)
@@ -1595,6 +1833,7 @@ comptime {
     if (slotsOf(ConsoleApi) != 22) @compileError("group console: shrink the reserve the new function went into");
     if (slotsOf(MemoryApi) != 6) @compileError("group memory: shrink the reserve the new function went into");
     if (slotsOf(FilesApi) != 42) @compileError("group files: shrink the reserve the new function went into");
+    if (@sizeOf(SerialConfig) != 32) @compileError("SerialConfig: as zdos_serial_config");
     if (slotsOf(DrivesApi) != 16) @compileError("group drives: shrink the reserve the new function went into");
     if (slotsOf(TimeApi) != 12) @compileError("group time: shrink the reserve the new function went into");
     if (slotsOf(ProgramsApi) != 18) @compileError("group programs: shrink the reserve the new function went into");
@@ -1608,4 +1847,6 @@ comptime {
     if (slotsOf(SignalsApi) != 12) @compileError("group signals: shrink the reserve the new function went into");
     if (slotsOf(NetApi) != 34) @compileError("group net: shrink the reserve the new function went into");
     if (slotsOf(SoundApi) != 16) @compileError("group sound: shrink the reserve the new function went into");
+    if (slotsOf(DisplayApi) != 16) @compileError("group display: shrink the reserve the new function went into");
+    if (slotsOf(ServicesApi) != 8) @compileError("group services: shrink the reserve the new function went into");
 }

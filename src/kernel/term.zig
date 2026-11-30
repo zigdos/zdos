@@ -18,16 +18,23 @@ pub const Term = struct {
     holders: u32 = 1, // handles of the other side
     attached: u32 = 0, // tasks using it as their console
     hung_up: bool = false, // no holder left
+    // Local (CONSOLE, TERM): its tasks may show graphics
+    local: bool = false,
     cols: u32,
     rows: u32,
     // Where the cursor is, as the output moved it (getCursor)
     col: u32 = 0,
     row: u32 = 0,
     wrap_pending: bool = false, // written into the last column: the next character wraps
+    // A line editor reads keys (edit_line); resized: its
+    // Scan.resized is due (resizeAt)
+    editing: bool = false,
+    resized: bool = false,
     saved: Position = .{ .col = 0, .row = 0 },
     esc: enum { text, esc, csi } = .text,
     params: [4]u32 = .{ 0, 0, 0, 0 },
     count: usize = 0,
+    private: bool = false, // CSI ?
     // Typed, not yet parsed into keys
     in_buf: [1024]u8 = undefined,
     in_len: usize = 0,
@@ -57,6 +64,25 @@ pub const Term = struct {
         self.col = @min(self.col, self.cols - 1);
         self.row = @min(self.row, self.rows - 1);
         self.signalAll(abi.Signal.winch);
+    }
+
+    // Resized by a terminal that rewrapped its lines, the
+    // cursor now at col, row: taken unless output is still
+    // unread (the terminal hasn't seen it); a line editor gets
+    // Scan.resized
+    pub fn resizeAt(self: *Term, cols: u32, rows: u32, col: u32, row: u32) void {
+        self.cols = clampCols(cols);
+        self.rows = clampRows(rows);
+        if (self.output.unread == 0) {
+            self.moveTo(col, row);
+            if (self.editing) self.resized = true;
+        } else {
+            self.col = @min(self.col, self.cols - 1);
+            self.row = @min(self.row, self.rows - 1);
+        }
+        self.signalAll(abi.Signal.winch);
+        tasks.wake(self);
+        events.notify(self);
     }
 
     // Keys typed at the other end
@@ -139,6 +165,7 @@ pub const Term = struct {
                         self.esc = .csi;
                         self.params = .{ 0, 0, 0, 0 };
                         self.count = 0;
+                        self.private = false;
                     },
                     '7' => self.saved = .{ .col = self.col, .row = self.row },
                     '8' => self.moveTo(self.saved.col, self.saved.row),
@@ -158,6 +185,7 @@ pub const Term = struct {
                         if (self.count == 0) self.count = 1;
                         self.count = @min(self.count + 1, 4);
                     },
+                    '?' => self.private = true,
                     0x40...0x7E => {
                         self.esc = .text;
                         self.csiDone(c);
@@ -198,6 +226,13 @@ pub const Term = struct {
 
     fn csiDone(self: *Term, final: u8) void {
         const n = self.param(0, 1);
+        if (self.private) {
+            // the alternate screen, its cursor saved (as ESC 7):
+            if (self.param(0, 0) != 1049) return;
+            if (final == 'h') self.saved = .{ .col = self.col, .row = self.row };
+            if (final == 'l') self.moveTo(self.saved.col, self.saved.row);
+            return;
+        }
         switch (final) {
             'H', 'f' => self.moveTo(self.param(1, 1) - 1, self.param(0, 1) - 1),
             'A' => self.moveTo(self.col, self.row -| n),
@@ -266,6 +301,10 @@ pub const Term = struct {
 
     // The next key typed, if a whole one is there
     pub fn parseKey(self: *Term) ?Key {
+        if (self.resized) {
+            self.resized = false;
+            return .{ .char = 0, .scan = Scan.resized };
+        }
         if (self.in_len == 0) return null;
         const b = self.in_buf[0..self.in_len];
         if (b[0] == 0x1B) {
@@ -367,12 +406,13 @@ fn escapeKey(b: []const u8) ?Parsed {
     var i: usize = 2;
     var first: u32 = 0;
     var mod_param: u32 = 0;
+    var third: u32 = 0; // xterm's 27;mods;code~: the code
     var which: usize = 0;
     while (i < b.len) : (i += 1) {
         const c = b[i];
         switch (c) {
             '0'...'9' => {
-                if (which == 0) first = first *| 10 +| (c - '0') else if (which == 1) mod_param = mod_param *| 10 +| (c - '0');
+                if (which == 0) first = first *| 10 +| (c - '0') else if (which == 1) mod_param = mod_param *| 10 +| (c - '0') else if (which == 2) third = third *| 10 +| (c - '0');
             },
             ';' => which += 1,
             '<'...'?' => {},
@@ -386,6 +426,7 @@ fn escapeKey(b: []const u8) ?Parsed {
                     'D' => k.scan(Scan.left, n),
                     'H' => k.scan(Scan.home, n),
                     'F' => k.scan(Scan.end, n),
+                    'P'...'S' => k.scan(@intCast(Scan.f1 + (c - 'P')), n),
                     'Z' => .{ .key = .{ .char = '\t', .scan = 0, .mods = platform.Mod.left_shift }, .len = n },
                     '~' => switch (first) {
                         1, 7 => k.scan(Scan.home, n),
@@ -398,6 +439,9 @@ fn escapeKey(b: []const u8) ?Parsed {
                         17...21 => k.scan(@intCast(Scan.f1 + 5 + (first - 17)), n),
                         23 => k.scan(Scan.f11, n),
                         24 => k.scan(Scan.f12, n),
+                        // a key with modifiers its control code would
+                        // lose (Ctrl+I, not Tab): the key's code
+                        27 => if (third > 0 and third <= 0xFFFF) .{ .key = .{ .char = @intCast(third), .scan = 0 }, .len = n } else .{ .key = .{ .char = 0, .scan = 0 }, .len = n },
                         else => .{ .key = .{ .char = 0, .scan = 0 }, .len = n }, // unknown: dropped
                     },
                     else => .{ .key = .{ .char = 0, .scan = 0 }, .len = n },

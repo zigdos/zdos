@@ -323,7 +323,10 @@ fn programFault(frame: u64, esr: u64, el2: bool) u64 {
     // Far below the stack pointer into the
     // guard (a big frame): on the spare
     const spare = if (has_far) memory.guardAt(far) else null;
-    fault.last = .{ .signal = sig, .what = if (spare != null) "Stack overflow" else what, .pc = elr, .addr = if (has_far) far else 0 };
+    // the callers read from sp (the frame is on its stack): an
+    // overflow's from just above the guard:
+    const sp = if (spare) |g| g + memory.granule() else frame + frame_size;
+    fault.last = .{ .signal = sig, .what = if (spare != null) "Stack overflow" else what, .pc = elr, .addr = if (has_far) far else 0, .sp = sp };
     const below = frame - fault.gap;
     return newContext(spare orelse memory.guardAt(below) orelse below, &fault.entry, 0);
 }
@@ -345,7 +348,7 @@ fn overflowed(frame: u64) u64 {
         @import("console.zig").write("\n*** Stack overflow (ZDOS's code)");
         zdos_arm64_crash(4);
     }
-    fault.last = .{ .signal = 11, .what = "Stack overflow", .pc = elr, .addr = sp };
+    fault.last = .{ .signal = 11, .what = "Stack overflow", .pc = elr, .addr = sp, .sp = spare.? + memory.granule() };
     return newContext(spare.?, &fault.entry, 0);
 }
 

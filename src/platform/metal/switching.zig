@@ -25,6 +25,11 @@ pub const setImage = impl.setImage;
 // before it runs any), another core joining (startCore: false
 // if it can't tick), waking an idle core (kick)
 pub const coreIndex = impl.coreIndex;
+// Windows thread blocks (TEB): x86_64's GS base
+pub const windows_block = @hasDecl(impl, "setWindowsBlock");
+pub const setWindowsBlock = if (windows_block) impl.setWindowsBlock else struct {
+    fn none(_: usize) void {}
+}.none;
 pub const setCoreIndex = impl.setCoreIndex;
 pub const startCore = impl.startCore;
 pub const kick = impl.kick;

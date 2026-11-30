@@ -17,6 +17,29 @@ pub fn cpuid(leaf: u32, sub: u32) [4]u32 {
     return .{ a, b, c, d };
 }
 
+// AVX for programs, on the core it runs on: CR4.OSXSAVE and
+// XCR0 = x87, SSE and AVX (not AVX-512) when the CPU has XSAVE
+// and AVX. The bytes xsave then stores, 0 without AVX.
+pub fn enableAvx() u32 {
+    const ecx = cpuid(1, 0)[2];
+    if (ecx & (1 << 26) == 0 or ecx & (1 << 28) == 0) return 0;
+    var cr4 = asm volatile ("mov %%cr4, %[r]"
+        : [r] "=r" (-> usize),
+    );
+    cr4 |= 1 << 18;
+    asm volatile ("mov %[v], %%cr4"
+        :
+        : [v] "r" (cr4),
+    );
+    asm volatile ("xsetbv"
+        :
+        : [c] "{ecx}" (@as(u32, 0)),
+          [a] "{eax}" (@as(u32, 7)),
+          [d] "{edx}" (@as(u32, 0)),
+    );
+    return cpuid(0xD, 0)[1];
+}
+
 // "Intel(R) Pentium(R) 4 CPU 2.40GHz
 // (family 15, model 2, stepping 7)"
 pub fn name(buf: []u8) []const u8 {

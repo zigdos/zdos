@@ -132,23 +132,32 @@ pub fn draw(picture: []const u8) void {
 
 // A true-color picture: each pixel 0x00RRGGBB
 pub fn drawRgb(picture: []const u32) void {
+    drawRgbRect(picture, 0, 0, width, height);
+}
+
+pub fn drawRgbRect(picture: []const u32, x: u32, y: u32, w: u32, h: u32) void {
     if (!active or !true_color or picture.len < @as(usize, width) * height) return;
+    if (w == 0 or h == 0 or x + w > width or y + h > height) return;
     const row: [*]u32 = @ptrCast(line.?);
     const ow: usize = out_width;
-    for (0..height) |y| {
-        const src = picture[y * width ..][0..width];
-        const dest: [*]u32 = if (ow == width and native) @constCast(src.ptr) else row;
-        if (ow != width or !native) {
-            var x: usize = 0;
-            for (src, 1..) |p, i| {
+    const sx0 = edge(x, ow, width);
+    const sx1 = edge(x + w, ow, width);
+    const n = sx1 - sx0;
+    for (y..y + h) |py| {
+        const src = picture[py * width ..][0..width];
+        const as_is = ow == width and native;
+        const dest: [*]const u32 = if (as_is) src.ptr + x else row;
+        if (!as_is) {
+            var sx = sx0;
+            for (src[x..][0..w], x + 1..) |p, i| {
                 const c = if (native) p else framebuffer.rgbPixel(@truncate(p >> 16), @truncate(p >> 8), @truncate(p));
                 const x1 = edge(i, ow, width);
-                while (x < x1) : (x += 1) row[x] = c;
+                while (sx < x1) : (sx += 1) row[sx - sx0] = c;
             }
         }
-        for (edge(y, out_height, height)..edge(y + 1, out_height, height)) |sy| {
-            const to = surface.base + (top + sy) * surface.pitch + left;
-            @memcpy(to[0..ow], dest[0..ow]);
+        for (edge(py, out_height, height)..edge(py + 1, out_height, height)) |sy| {
+            const to = surface.base + (top + sy) * surface.pitch + left + sx0;
+            @memcpy(to[0..n], dest[0..n]);
         }
     }
 }

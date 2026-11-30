@@ -52,6 +52,17 @@ pub fn release() Error!void {
     return check(api().release());
 }
 
+// Card number's (Info.number) by DHCP, or at address, mask, gateway;
+// until the next start (admins).
+pub fn setAddress(number: u32, dhcp: bool, address: [4]u8, mask: [4]u8, gateway: [4]u8) Error!void {
+    return check(api().set_address(number, dhcp, &address, &mask, &gateway));
+}
+
+// In place of DHCP's; 0.0.0.0 unused (admins).
+pub fn setDns(dns: [8][4]u8) Error!void {
+    return check(api().set_dns(&dns));
+}
+
 pub fn resolve(name: []const u8) Error![4]u8 {
     var a: [4]u8 = undefined;
     try check(api().resolve(name.ptr, name.len, &a));

@@ -1,7 +1,9 @@
 // Event queues (epoll outside, kqueue-like inside)
 // and counters (eventfd). Sockets, pipe ends and
 // counters call notify when they change; waits look
-// at what fired (edge) or at all watches.
+// at what fired (edge) or at all watches. Besides
+// handles a queue watches futex words (their wakes
+// notify) and tasks (their ends notify).
 const std = @import("std");
 const abi = @import("abi.zig");
 const tasks = @import("tasks.zig");
@@ -31,6 +33,10 @@ const Watch = struct {
     fired: std.atomic.Value(bool) = .init(false),
     off: bool = false, // once, and reported: until modified
     next: u16 = nil, // the next watch of its bucket, in index order
+    // not a handle's (handle -1): a futex word's or a task's
+    kind: u32 = 0, // 0: a handle's, else QueueWatch.futex, .task
+    target: u64 = 0, // the word's address, the task's id
+    value: u32 = 0, // the word's while not ready
 };
 
 const max_watches = 512;
@@ -38,6 +44,13 @@ const nil = std.math.maxInt(u16);
 var watches: [max_watches]Watch = @splat(.{});
 var top: usize = 0; // entries at top and after are free
 var active = std.atomic.Value(u32).init(0); // watches in use: none, notify returns at once
+var futex_watches = std.atomic.Value(u32).init(0); // none: a futex wake looks at none
+
+// A futex wake: the queues watching the word told (tasks.zig)
+pub fn futexWoken(word: *const anyopaque) void {
+    if (futex_watches.load(.acquire) == 0) return;
+    notify(word);
+}
 
 // Watches by object: a bucket's chain, so notify looks at one object's
 const buckets = 128;
@@ -161,9 +174,73 @@ pub fn handleClosed(owner: *const anyopaque, handle: i32) void {
 
 fn find(q: *Queue, owner: *const anyopaque, handle: i32) ?*Watch {
     for (watches[0..top]) |*w| {
-        if (w.obj != null and w.queue == q and w.owner == owner and w.handle == handle) return w;
+        if (w.obj != null and w.kind == 0 and w.queue == q and w.owner == owner and w.handle == handle) return w;
     }
     return null;
+}
+
+fn findOther(q: *Queue, kind: u32, target: u64) ?*Watch {
+    for (watches[0..top]) |*w| {
+        if (w.obj != null and w.kind == kind and w.queue == q and w.target == target) return w;
+    }
+    return null;
+}
+
+// A watch into obj's chain (the table's free entry w)
+fn link(w: *Watch, obj: *const anyopaque) void {
+    const i = indexOf(w);
+    const was = lock();
+    var at = &heads[bucketOf(obj)];
+    while (at.* != nil and at.* < i) at = &watches[at.*].next;
+    w.next = at.*;
+    at.* = i;
+    w.obj = obj;
+    if (i >= top) top = i + 1;
+    _ = active.fetchAdd(1, .release);
+    unlock();
+    interruptsBack(was);
+}
+
+// QueueOp on q's watch of a futex word or task (QueueWatch);
+// obj: what notifies (the word's address, the task)
+pub fn changeOther(q: *Queue, owner: *const anyopaque, ch: abi.QueueWatch, obj: *const anyopaque) Error!void {
+    if (ch.kind != abi.QueueWatch.futex and ch.kind != abi.QueueWatch.task) return error.InvalidArgument;
+    const found = findOther(q, ch.kind, ch.target);
+    switch (ch.op) {
+        abi.QueueOp.add => {
+            if (found != null) return error.AlreadyExists;
+            const w = for (&watches) |*w| {
+                if (w.obj == null) break w;
+            } else return error.OutOfMemory;
+            w.* = .{ .queue = q, .owner = owner, .handle = -1, .events = ch.events, .data = ch.data, .kind = ch.kind, .target = ch.target, .value = ch.value };
+            w.fired.store(true, .release); // what holds already counts
+            if (ch.kind == abi.QueueWatch.futex) _ = futex_watches.fetchAdd(1, .release);
+            link(w, obj);
+            poke(q);
+        },
+        abi.QueueOp.modify => {
+            const w = found orelse return error.NotFound;
+            w.value = ch.value;
+            w.events = ch.events;
+            w.data = ch.data;
+            w.off = false;
+            w.fired.store(true, .release);
+            poke(q);
+        },
+        abi.QueueOp.delete => drop(found orelse return error.NotFound),
+        else => return error.InvalidArgument,
+    }
+}
+
+// A futex word's or task's watch: what holds now
+fn otherReadiness(w: *const Watch) u32 {
+    return switch (w.kind) {
+        abi.QueueWatch.futex => blk: {
+            const word: *const u32 = @ptrFromInt(@as(usize, @intCast(w.target)));
+            break :blk if (@atomicLoad(u32, word, .acquire) != w.value) B.in else 0;
+        },
+        else => if (tasks.hasEnded(@intCast(w.target))) B.in else 0,
+    };
 }
 
 fn indexOf(w: *const Watch) u16 {
@@ -172,6 +249,7 @@ fn indexOf(w: *const Watch) u16 {
 
 fn drop(w: *Watch) void {
     const i = indexOf(w);
+    if (w.kind == abi.QueueWatch.futex) _ = futex_watches.fetchSub(1, .release);
     const was = lock();
     var at = &heads[bucketOf(w.obj.?)];
     while (at.* != i) at = &watches[at.*].next;
@@ -193,19 +271,9 @@ pub fn change(q: *Queue, owner: *const anyopaque, handle: i32, obj: *const anyop
             const w = for (&watches) |*w| {
                 if (w.obj == null) break w;
             } else return error.OutOfMemory;
-            const i = indexOf(w);
             w.* = .{ .queue = q, .owner = owner, .handle = handle, .events = events, .data = data };
             w.fired.store(true, .release); // what holds already counts
-            const was = lock();
-            var at = &heads[bucketOf(obj)];
-            while (at.* != nil and at.* < i) at = &watches[at.*].next;
-            w.next = at.*;
-            at.* = i;
-            w.obj = obj;
-            if (i >= top) top = i + 1;
-            _ = active.fetchAdd(1, .release);
-            unlock();
-            interruptsBack(was);
+            link(w, obj);
             poke(q);
         },
         abi.QueueOp.modify => {
@@ -294,7 +362,7 @@ fn collect(q: *Queue, out: []abi.QueueEvent, ready: Readiness) usize {
         const obj = w.obj orelse continue;
         if (w.queue != q or w.off) continue;
         if (w.events & B.edge != 0 and !w.fired.swap(false, .acq_rel)) continue;
-        const now = ready(w.handle, obj) orelse {
+        const now = if (w.kind != 0) otherReadiness(w) else ready(w.handle, obj) orelse {
             drop(w);
             continue;
         };

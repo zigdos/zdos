@@ -20,6 +20,8 @@ pub const Attr = abi.Attr;
 pub const FileSystem = abi.FileSystem;
 pub const Permissions = abi.Permissions;
 pub const StatEx = abi.StatEx;
+pub const SerialConfig = abi.SerialConfig;
+pub const SerialOp = abi.SerialOp;
 pub const StatValid = abi.StatValid;
 pub const ErrorCode = abi.ErrorCode;
 pub const SystemInfo = abi.SystemInfo;
@@ -38,8 +40,13 @@ pub const PollFd = abi.PollFd;
 pub const Poll = abi.Poll;
 pub const NetAddress = abi.NetAddress;
 pub const NetInfo = abi.NetInfo;
+pub const ProgramFlags = abi.ProgramFlags;
 // Libraries reach ZCRYPT.ZDL through this module.
 pub const zcrypt = @import("zcrypt.zig");
+pub const users = @import("users.zig");
+pub const display = @import("display.zig");
+pub const system = @import("system.zig");
+pub const net = @import("net.zig");
 
 // Connected when the program starts (entry).
 var groups: Api = undefined;
@@ -47,6 +54,46 @@ var api: *const Api = &groups;
 
 pub fn table() *const Api {
     return api;
+}
+
+// ZIG BUILD TEST: the host's heap as the memory group, one task
+// (tasks.id), libraries by load (the tests' tables, by name), nothing
+// else (the tests call only what needs no more)
+pub fn hostTests(load: *const fn (name: [*]const u8, len: usize) callconv(abi.cc) ?*const anyopaque) void {
+    if (!@import("builtin").is_test) @compileError("zig build test's only");
+    const Host = struct {
+        const heap = std.heap.page_allocator;
+        var memory: abi.MemoryApi = .{ .slots = 2, .alloc = heapGet, .free = heapPut, .reserved_memory = undefined };
+        // its size in the 16 bytes before it:
+        fn heapGet(size: usize) callconv(abi.cc) ?[*]align(16) u8 {
+            const m = heap.alignedAlloc(u8, 16, size + 16) catch return null;
+            @as(*usize, @ptrCast(m.ptr)).* = size;
+            return m.ptr + 16;
+        }
+        fn heapPut(ptr: ?[*]align(16) u8) callconv(abi.cc) void {
+            const p = ptr orelse return;
+            const base: [*]align(16) u8 = @alignCast(p - 16);
+            heap.free(base[0 .. @as(*usize, @ptrCast(base)).* + 16]);
+        }
+    };
+    groups.memory = &Host.memory;
+    const Task = struct {
+        var tasks: abi.TasksApi = undefined;
+        fn id() callconv(abi.cc) u32 {
+            return 1;
+        }
+    };
+    Task.tasks.id = Task.id;
+    groups.tasks = &Task.tasks;
+    const Programs = struct {
+        var programs: abi.ProgramsApi = undefined;
+        fn lastError() callconv(abi.cc) abi.ErrorCode {
+            return .not_found;
+        }
+    };
+    Programs.programs.load_library = load;
+    Programs.programs.last_error = Programs.lastError;
+    groups.programs = &Programs.programs;
 }
 
 // abi.ErrorCode as a Zig error.
@@ -85,6 +132,7 @@ pub const Error = error{
     MessageTooLong,
     HostNotFound,
     NotASocket,
+    NameTooLong,
 };
 
 pub fn lastErrorCode() ErrorCode {
@@ -130,6 +178,7 @@ pub fn errorOf(code: ErrorCode) Error {
         .message_too_long => error.MessageTooLong,
         .host_not_found => error.HostNotFound,
         .not_a_socket => error.NotASocket,
+        .name_too_long => error.NameTooLong,
         else => error.DeviceError, // .device_error, and codes of a newer zdos
     };
 }
@@ -174,6 +223,7 @@ pub fn message(err: Error) []const u8 {
         error.MessageTooLong => .message_too_long,
         error.HostNotFound => .host_not_found,
         error.NotASocket => .not_a_socket,
+        error.NameTooLong => .name_too_long,
     };
     return code.message();
 }
@@ -203,7 +253,8 @@ pub fn readKey() Key {
 }
 
 // The line, prompt included, starts at screen row row; null: done.
-// Another task's output then goes there and readKey gives Scan.redraw.
+// Another task's output then goes there and readKey gives Scan.redraw;
+// a terminal resized by termResizeAt gives Scan.resized.
 pub fn editLine(row: ?u32) void {
     api.console.edit_line(if (row) |r| @intCast(r) else -1);
 }
@@ -292,6 +343,24 @@ pub const File = struct {
 
     pub fn setTime(self: File, time: Time) Error!void {
         return check(api.files.fset_time(self.handle, &time));
+    }
+
+    // A COM port's settings and state (abi.SerialConfig): get, set
+    pub fn serial(self: File) Error!SerialConfig {
+        var c: SerialConfig = .{};
+        try check(api.files.serial(self.handle, abi.SerialOp.get, &c));
+        return c;
+    }
+
+    pub fn setSerial(self: File, c: SerialConfig) Error!void {
+        var x = c;
+        x.size = @sizeOf(SerialConfig);
+        return check(api.files.serial(self.handle, abi.SerialOp.set, &x));
+    }
+
+    // purge_rx, purge_tx, break_on, break_off (abi.SerialOp)
+    pub fn serialOp(self: File, op: u32) Error!void {
+        return check(api.files.serial(self.handle, op, null));
     }
 
     pub fn size(self: File) Error!u64 {
@@ -811,8 +880,34 @@ pub fn tlsStart() bool {
 // A Zig library (no main; it exports zdos_library): run once per load.
 fn libraryInit(start: *const abi.Start) callconv(cc) bool {
     connectAll(start);
-    return loadImports();
+    library_args = start.args[0..start.args_len];
+    // the C runtime a C program offers its libraries is in
+    // threads.local() while they load (zdos.h):
+    const offer = api.threads.local();
+    if (offer != 0 and @as(*const u64, @ptrFromInt(offer)).* == runtime_magic) runtime = @ptrFromInt(offer);
+    if (!loadImports()) return false;
+    // the library's own start, if any (pub fn zdosLibraryReady() void)
+    if (@hasDecl(@import("root"), "zdosLibraryReady")) @import("root").zdosLibraryReady();
+    return true;
 }
+
+// THE PROGRAM'S C RUNTIME (sdk/src/zdos_internal.h's zdos_runtime), for
+// a Zig library in a C program: its threads, thread keys and errno.
+// Null in Zig programs.
+pub const runtime_magic: u64 = 0x314d5452534f445a; // "ZDOSRTM1"
+pub const Runtime = extern struct {
+    magic: u64,
+    thread_create: *const fn (thread: *u32, attr: ?*const anyopaque, start: *const fn (?*anyopaque) callconv(.c) ?*anyopaque, arg: ?*anyopaque) callconv(.c) c_int,
+    thread_exit: *const fn (result: ?*anyopaque) callconv(.c) noreturn,
+    key_create: *const fn (key: *u32, destructor: ?*const fn (?*anyopaque) callconv(.c) void) callconv(.c) c_int,
+    key_delete: *const fn (key: u32) callconv(.c) c_int,
+    get_specific: *const fn (key: u32) callconv(.c) ?*anyopaque,
+    set_specific: *const fn (key: u32, value: ?*const anyopaque) callconv(.c) c_int,
+    errno_location: *const fn () callconv(.c) *c_int,
+};
+pub var runtime: ?*const Runtime = null;
+// A library's: the program's arguments, as its start got them
+pub var library_args: []const u8 = "";
 
 // Slots this ZDOS lacks fail with not_supported, so a newer program
 // runs on an older ZDOS.
@@ -831,7 +926,8 @@ fn connect(comptime T: type, start: *const abi.Start, comptime name: []const u8)
 }
 
 comptime {
-    if (@hasDecl(@import("root"), "main")) {
+    // zig build test's host tests: no start of their own
+    if (@import("builtin").is_test) {} else if (@hasDecl(@import("root"), "main")) {
         @export(&entry, .{ .name = "zdos_entry" });
     } else {
         @export(&libraryInit, .{ .name = "zdos_library_init" });
@@ -840,4 +936,6 @@ comptime {
     if (@hasDecl(@import("root"), "zdos_file_version")) asm (abi.fileVersionAsm(@import("root").zdos_file_version));
     // e.g.: pub const zdos_api_version: u32 = 2 in the root file (else 1):
     if (@hasDecl(@import("root"), "zdos_api_version")) asm (abi.apiVersionAsm(@import("root").zdos_api_version));
+    // pub const zdos_program_flags: abi.ProgramFlags (.kind, .dpi):
+    if (@hasDecl(@import("root"), "zdos_program_flags")) asm (abi.programFlagsAsm(@import("root").zdos_program_flags));
 }

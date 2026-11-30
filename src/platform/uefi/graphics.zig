@@ -164,26 +164,35 @@ pub fn draw(picture: []const u8) void {
 // BltPixel; shown as it is when not
 // scaled, else widened like an 8-bit one
 pub fn drawRgb(picture: []const u32) void {
+    drawRgbRect(picture, 0, 0, width, height);
+}
+
+pub fn drawRgbRect(picture: []const u32, x: u32, y: u32, w: u32, h: u32) void {
     if (!active or !true_color or picture.len < @as(usize, width) * height) return;
+    if (w == 0 or h == 0 or x + w > width or y + h > height) return;
     if (out_width == width and out_height == height) {
-        _ = gop.?.blt(@ptrCast(@constCast(picture.ptr)), .blt_buffer_to_video, 0, 0, left, top, width, height, 0);
+        _ = gop.?.blt(@ptrCast(@constCast(picture.ptr)), .blt_buffer_to_video, x, y, left + x, top + y, w, h, @as(usize, width) * @sizeOf(Pixel));
         return;
     }
     const out = pixels(frame.?);
     const ow: usize = out_width;
-    for (0..height) |y| {
-        const y0 = edge(y, out_height, height);
-        const y1 = edge(y + 1, out_height, height);
+    const sx0 = edge(x, ow, width);
+    const sx1 = edge(x + w, ow, width);
+    for (y..y + h) |py| {
+        const y0 = edge(py, out_height, height);
+        const y1 = edge(py + 1, out_height, height);
         const row = out + y0 * ow;
-        var x: usize = 0;
-        for (picture[y * width ..][0..width], 1..) |p, i| {
+        var sx = sx0;
+        for (picture[py * width ..][x..][0..w], x + 1..) |p, i| {
             const c: Pixel = @bitCast(p & 0x00FF_FFFF);
             const x1 = edge(i, ow, width);
-            while (x < x1) : (x += 1) row[x] = c;
+            while (sx < x1) : (sx += 1) row[sx] = c;
         }
-        for (y0 + 1..y1) |k| @memcpy(out[k * ow ..][0..ow], row[0..ow]);
+        for (y0 + 1..y1) |k| @memcpy(out[k * ow + sx0 ..][0 .. sx1 - sx0], row[sx0..sx1]);
     }
-    _ = gop.?.blt(out, .blt_buffer_to_video, 0, 0, left, top, ow, out_height, 0);
+    const sy0 = edge(y, out_height, height);
+    const sy1 = edge(y + h, out_height, height);
+    _ = gop.?.blt(out, .blt_buffer_to_video, sx0, sy0, left + sx0, top + sy0, sx1 - sx0, sy1 - sy0, ow * @sizeOf(Pixel));
 }
 
 pub fn end() void {

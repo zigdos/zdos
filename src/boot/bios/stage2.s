@@ -418,6 +418,7 @@ gdt_start:
     .quad 0x00009A000000FFFF     # 0x18: 16-bit code, base 0, 64 KiB (for bios_call)
     .quad 0x000092000000FFFF     # 0x20: 16-bit data, base 0, 64 KiB
     .quad 0x00CF92000000FFFF     # 0x28: thread pointer (GS), base set by the kernel
+    .quad 0x00CF92000000FFFF     # 0x30: Windows' TEB (FS), base set by the kernel
 gdt_end:
 
 gdt_descriptor:

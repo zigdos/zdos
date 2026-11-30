@@ -23,8 +23,10 @@ const Term = @import("term.zig").Term;
 const scrollback = @import("scrollback.zig");
 const libraries = @import("libraries.zig");
 const sound = @import("sound.zig");
+const services = @import("services.zig");
 const rtheap = @import("rtheap.zig");
 const queues = @import("events.zig");
+const comports = @import("comports.zig");
 const ver = @import("version.zig");
 
 const max_alloc = 1024 * 1024 * 1024;
@@ -83,6 +85,7 @@ const lock_free = [_][]const u8{
     "threads.set_local",          "threads.local",      "threads.set_thread_pointer",
     "threads.default_stack_size", "threads.futex_wait", "threads.futex_wake",
     "threads.futex_requeue",      "threads.cond_wait",  "threads.cond_signal",
+    "threads.set_windows_block",  "files.changes",
     "threads.cond_broadcast",     "threads.sem_wait",   "threads.sem_post",
     "threads.sem_value",          "signals.mask",       "signals.pending",
     "signals.alarm",              "signals.set_timer",  "signals.timer",
@@ -227,7 +230,7 @@ fn leave(took: bool) void {
 // The reserved slots of the groups
 // (abi.Reserved), and Start.not_supported
 fn notSupported() callconv(abi.cc) usize {
-    prog().last_error = .not_supported;
+    errorSlot().* = .not_supported;
     return 0;
 }
 
@@ -287,6 +290,9 @@ const files_group: abi.FilesApi = .{
     .queue_events = queueEvents,
     .lock = lockRange,
     .unlock = unlockRange,
+    .changes = filesChanges,
+    .queue_watch = queueWatch,
+    .serial = serialControl,
     .reserved_files = @splat(&notSupported),
     .open_dir = openDir,
     .read_dir = readDir,
@@ -363,7 +369,8 @@ const system_group: abi.SystemApi = .{
     .pop_vars = popVars,
     .term_create = termCreate,
     .term_resize = termResize,
-    .reserved_system = @splat(&notSupported),
+    .term_set_local = termSetLocal,
+    .term_resize_at = termResizeAt,
     .shutdown = shutdown,
     .restart = restart,
     .add_boot_entry = addBootEntry,
@@ -384,6 +391,8 @@ const gfx_group: abi.GfxApi = .{
     .draw_rgb = gfxDrawRgb,
     .visible = gfxVisible,
     .set_title = gfxSetTitle,
+    .draw_rgb_rect = gfxDrawRgbRect,
+    .wait_input = gfxWaitInput,
     .reserved_gfx = @splat(&notSupported),
     .key_event = keyEvent,
     .text_input = textInput,
@@ -474,6 +483,7 @@ const threads_group: abi.ThreadsApi = .{
     .cond_broadcast = condBroadcast,
     .cond_destroy = condDestroy,
     .futex_requeue = futexRequeue,
+    .set_windows_block = threadSetWindowsBlock,
     .reserved_conds = @splat(&notSupported),
     .sem_create = semCreate,
     .sem_wait = semWait,
@@ -491,6 +501,8 @@ const net_group: abi.NetApi = .{
     .release = netRelease,
     .interface = netInterface,
     .route = netRoute,
+    .set_address = netSetAddress,
+    .set_dns = netSetDns,
     .reserved_interface = @splat(&notSupported),
     .resolve = netResolve,
     .ping = netPing,
@@ -530,6 +542,45 @@ const sound_group: abi.SoundApi = .{
     .set_volume = soundSetVolume,
     .volume = soundVolume,
     .reserved_samples = @splat(&notSupported),
+};
+
+const services_group: abi.ServicesApi = .{
+    .slots = abi.slotsOf(abi.ServicesApi),
+    .info = servicesInfo,
+    .start = servicesStart,
+    .stop = servicesStop,
+    .reserved_services = @splat(&notSupported),
+};
+
+fn servicesInfo(index: u32, out: *abi.ServiceInfo) callconv(abi.cc) bool {
+    errorSlot().* = .none;
+    return services.info(index, out);
+}
+
+fn servicesStart(name: [*]const u8, len: usize) callconv(abi.cc) bool {
+    return succeeded(services.startNamed(name[0..len]));
+}
+
+fn servicesStop(name: [*]const u8, len: usize) callconv(abi.cc) bool {
+    return succeeded(services.stopNamed(name[0..len]));
+}
+
+const display_group: abi.DisplayApi = .{
+    .slots = abi.slotsOf(abi.DisplayApi),
+    .claim = displayClaim,
+    .set_hold = displaySetHold,
+    .publish = displayPublish,
+    .server = displayServer,
+    .tab_count = displayTabCount,
+    .tab_info = displayTabInfo,
+    .show_tab = displayShowTab,
+    .tab_picture = displayTabPicture,
+    .reserved_tabs = @splat(&notSupported),
+    .next_event = displayNextEvent,
+    .notify = displayNotify,
+    .reserved_events = @splat(&notSupported),
+    .program_id = displayProgramId,
+    .reserved_programs = @splat(&notSupported),
 };
 
 const signals_group: abi.SignalsApi = .{
@@ -586,7 +637,7 @@ fn spawnOptions(options: *const abi.SpawnOptions) Error!tasks.SpawnOptions {
 }
 
 fn failInt(code: abi.ErrorCode) i32 {
-    prog().last_error = code;
+    errorSlot().* = code;
     return -1;
 }
 
@@ -603,7 +654,7 @@ fn inputOf(code: i32) Error!stdio.Input {
             .reader => |c| .{ .channel = c },
             .null_dev => .nul,
             .tty => .none,
-            .dir, .writer, .socket, .term, .queue, .counter => error.InvalidHandle,
+            .dir, .writer, .socket, .term, .queue, .counter, .com => error.InvalidHandle,
         },
     };
 }
@@ -620,14 +671,14 @@ fn outputOf(code: i32) Error!stdio.Output {
             .writer => |c| .{ .channel = c },
             .null_dev => .nul,
             .tty => .screen,
-            .dir, .reader, .socket, .term, .queue, .counter => error.InvalidHandle,
+            .dir, .reader, .socket, .term, .queue, .counter, .com => error.InvalidHandle,
         },
     };
 }
 
 fn spawnWith(path: []const u8, args: []const u8, opts: tasks.SpawnOptions) i32 {
     const id = tasks.spawn(path, args, opts) catch |err| {
-        prog().last_error = switch (err) {
+        errorSlot().* = switch (err) {
             error.NotSupported => .not_supported,
             error.NotFound => .not_found,
             error.NotProgram => .invalid_argument,
@@ -637,13 +688,13 @@ fn spawnWith(path: []const u8, args: []const u8, opts: tasks.SpawnOptions) i32 {
         };
         return -1;
     };
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return @intCast(id);
 }
 
 fn taskWait(id: u32) callconv(abi.cc) i32 {
     const code = tasks.wait(id) catch |err| return failInt(waitErrorCode(err));
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return code;
 }
 
@@ -658,18 +709,18 @@ fn waitErrorCode(err: tasks.WaitError) abi.ErrorCode {
 
 fn taskWaitAny(flags: u32, out: *abi.TaskEnd) callconv(abi.cc) i32 {
     const e = (tasks.waitAny(flags & abi.WaitFlags.no_hang == 0) catch |err| return failInt(waitErrorCode(err))) orelse {
-        prog().last_error = .none;
+        errorSlot().* = .none;
         return 0;
     };
     out.* = .{ .id = e.id, .code = e.code, .signal = e.signal };
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return @intCast(e.id);
 }
 
 fn taskWaitEnd(id: u32, out: *abi.TaskEnd) callconv(abi.cc) bool {
     const e = tasks.waitEnded(id) catch |err| return fail(waitErrorCode(err));
     out.* = .{ .id = e.id, .code = e.code, .signal = e.signal };
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }
 
@@ -700,7 +751,7 @@ fn taskSetPriority(id: u32, priority: u32) callconv(abi.cc) bool {
     const allowed = tasks.mayControl(id) orelse return fail(.invalid_argument);
     if (!allowed) return fail(.access_denied);
     if (priority >= tasks.priorities or !tasks.setPriority(id, @intCast(priority))) return fail(.invalid_argument);
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }
 
@@ -708,7 +759,7 @@ fn taskSetPolicy(id: u32, policy: u32) callconv(abi.cc) bool {
     const allowed = tasks.mayControl(id) orelse return fail(.invalid_argument);
     if (!allowed) return fail(.access_denied);
     if ((policy != abi.Policy.fifo and policy != abi.Policy.rr) or !tasks.setPolicy(id, @enumFromInt(policy))) return fail(.invalid_argument);
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }
 
@@ -724,14 +775,14 @@ fn taskSetDeadline(id: u32, runtime: u64, deadline: u64, period: u64) callconv(a
         error.Overloaded => .would_block,
         else => .invalid_argument,
     });
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }
 
 fn taskDeadline(id: u32, out: *abi.DeadlineSetting) callconv(abi.cc) bool {
     const d = tasks.deadlineOf(id) orelse return fail(.invalid_argument);
     out.* = .{ .runtime = d.runtime, .deadline = d.deadline, .period = d.period };
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }
 
@@ -772,7 +823,7 @@ fn taskInfo(index: u32, info: *abi.TaskInfo) callconv(abi.cc) bool {
 
 fn mutexCreate() callconv(abi.cc) i32 {
     const m = tasks.mutexCreate(prog()) orelse {
-        prog().last_error = .out_of_memory;
+        errorSlot().* = .out_of_memory;
         return -1;
     };
     return @intCast(m);
@@ -781,14 +832,14 @@ fn mutexCreate() callconv(abi.cc) i32 {
 fn mutexLock(m: i32) callconv(abi.cc) bool {
     if (m < 0) return fail(.invalid_argument);
     tasks.mutexLock(@intCast(m)) catch return fail(.invalid_argument);
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }
 
 fn mutexUnlock(m: i32) callconv(abi.cc) bool {
     if (m < 0) return fail(.invalid_argument);
     tasks.mutexUnlock(@intCast(m)) catch return fail(.invalid_argument);
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }
 
@@ -799,7 +850,7 @@ fn mutexDestroy(m: i32) callconv(abi.cc) void {
 fn mutexTryLock(m: i32) callconv(abi.cc) bool {
     if (m < 0) return fail(.invalid_argument);
     tasks.mutexTryLock(@intCast(m)) catch |err| return fail(if (err == error.Busy) .would_block else .invalid_argument);
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }
 
@@ -814,19 +865,19 @@ fn threadCreate(entry: abi.ThreadEntry, arg: ?*anyopaque, stack_size: usize, pri
         error.TooMany => .too_many_open,
         else => .invalid_argument,
     });
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return @intCast(id);
 }
 
 fn threadJoin(id: u32, out: *usize) callconv(abi.cc) bool {
     out.* = tasks.threadJoin(id) catch return fail(.invalid_argument);
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }
 
 fn threadDetach(id: u32) callconv(abi.cc) bool {
     tasks.threadDetach(id) catch return fail(.invalid_argument);
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }
 
@@ -841,6 +892,14 @@ fn threadSetLocal(value: usize) callconv(abi.cc) void {
 
 fn threadLocal() callconv(abi.cc) usize {
     return tasks.tls();
+}
+
+fn filesChanges() callconv(abi.cc) ?*const u32 {
+    return &tasks.fs_change_count;
+}
+
+fn threadSetWindowsBlock(teb: usize) callconv(abi.cc) bool {
+    return tasks.setWindowsBlock(teb);
 }
 
 fn threadSetPointer(tp: usize) callconv(abi.cc) void {
@@ -858,14 +917,14 @@ fn timeoutOf(ms: i32) ?u32 {
 
 fn condCreate() callconv(abi.cc) i32 {
     const c = tasks.condCreate(prog()) orelse return failInt(.out_of_memory);
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return @intCast(c);
 }
 
 fn condWait(c: i32, m: i32, timeout_ms: i32) callconv(abi.cc) bool {
     if (c < 0 or m < 0) return fail(.invalid_argument);
     tasks.condWait(@intCast(c), @intCast(m), timeoutOf(timeout_ms)) catch |err| return fail(if (err == error.TimedOut) .timed_out else .invalid_argument);
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }
 
@@ -892,25 +951,25 @@ fn futexErrorCode(err: tasks.FutexError) abi.ErrorCode {
 
 fn futexWait(addr: *const u32, expected: u32, timeout_ms: i32, bits: u32) callconv(abi.cc) abi.ErrorCode {
     const code: abi.ErrorCode = if (tasks.futexWait(addr, expected, timeoutOf(timeout_ms), bits)) .none else |err| futexErrorCode(err);
-    prog().last_error = code;
+    errorSlot().* = code;
     return code;
 }
 
 fn futexWake(addr: *const u32, count: u32, bits: u32) callconv(abi.cc) i32 {
     const n = tasks.futexWake(addr, count, bits) catch |err| return failInt(futexErrorCode(err));
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return @intCast(n);
 }
 
 fn futexRequeue(addr: *const u32, expected: u32, count: u32, addr2: *const u32, move_count: u32) callconv(abi.cc) i32 {
     const n = tasks.futexRequeue(addr, expected, count, addr2, move_count) catch |err| return failInt(futexErrorCode(err));
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return @intCast(n);
 }
 
 fn semCreate(value: u32) callconv(abi.cc) i32 {
     const sm = tasks.semCreate(prog(), value) orelse return failInt(.out_of_memory);
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return @intCast(sm);
 }
 
@@ -922,14 +981,14 @@ fn semWait(sm: i32, timeout_ms: i32) callconv(abi.cc) bool {
         error.WouldBlock => .would_block,
         error.InvalidArgument => .invalid_argument,
     });
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }
 
 fn semPost(sm: i32) callconv(abi.cc) bool {
     if (sm < 0) return fail(.invalid_argument);
     tasks.semPost(@intCast(sm)) catch return fail(.invalid_argument);
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }
 
@@ -950,7 +1009,7 @@ fn signalSend(task: u32, sig: u32) callconv(abi.cc) bool {
         error.AccessDenied => .access_denied,
         error.InvalidArgument => .invalid_argument,
     });
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }
 
@@ -1050,20 +1109,65 @@ pub fn programFault(f: *const platform.Fault) noreturn {
         }
     } else {
         const took = tasks.enterKernel();
-        var buf: [160]u8 = undefined;
+        var buf: [240]u8 = undefined;
         const name = std.fs.path.basenameWindows(p.path_buf[0..p.path_len]);
-        con.printError(if (f.addr != 0)
-            std.fmt.bufPrint(&buf, "{s}: {s} at {x}, address {x} ({s})\n", .{ name, f.what, f.pc, f.addr, signalName(sig) }) catch "CPU fault\n"
+        // the program's or a library's offset (X.ZDL+n):
+        var wb: [48]u8 = undefined;
+        const where: []const u8 = if (f.pc >= p.image_base and f.pc < p.image_base + p.image_size)
+            std.fmt.bufPrint(&wb, " ({s}+{x})", .{ name, f.pc - p.image_base }) catch ""
+        else if (libraries.holding(p, f.pc)) |l|
+            std.fmt.bufPrint(&wb, " ({s}.ZDL+{x})", .{ l.name, l.offset }) catch ""
         else
-            std.fmt.bufPrint(&buf, "{s}: {s} at {x} ({s})\n", .{ name, f.what, f.pc, signalName(sig) }) catch "CPU fault\n");
+            "";
+        con.printError(if (f.addr != 0)
+            std.fmt.bufPrint(&buf, "{s}: {s} at {x}{s}, address {x} ({s})\n", .{ name, f.what, f.pc, where, f.addr, signalName(sig) }) catch "CPU fault\n"
+        else
+            std.fmt.bufPrint(&buf, "{s}: {s} at {x}{s} ({s})\n", .{ name, f.what, f.pc, where, signalName(sig) }) catch "CPU fault\n");
+        printCallers(p, f.sp);
         if (took) tasks.leaveKernel();
     }
     terminate(p, sig);
 }
 
+// What called it: the stack's words (to its page's end)
+// that are in the program's or a library's image, as
+// NAME+offset, up to 10
+fn placeOf(p: *const Program, v: usize, out: []u8) ?[]const u8 {
+    const name = std.fs.path.basenameWindows(p.path_buf[0..p.path_len]);
+    if (v >= p.image_base and v < p.image_base + p.image_size) return std.fmt.bufPrint(out, "{s}+{x}", .{ name, v - p.image_base }) catch null;
+    if (libraries.holding(p, v)) |l| return std.fmt.bufPrint(out, "{s}.ZDL+{x}", .{ l.name, l.offset }) catch null;
+    return null;
+}
+
+fn printCallers(p: *const Program, sp: usize) void {
+    if (sp == 0 or sp % @sizeOf(usize) != 0) return;
+    var line: [400]u8 = undefined;
+    var n: usize = 0;
+    const head = "  called from:";
+    @memcpy(line[0..head.len], head);
+    n = head.len;
+    var found: usize = 0;
+    var at = sp;
+    const page_end = (sp | 4095) + 1;
+    while (at < page_end and found < 10) : (at += @sizeOf(usize)) {
+        const v = @as(*const usize, @ptrFromInt(at)).*;
+        var b: [48]u8 = undefined;
+        const place = placeOf(p, v, &b) orelse continue;
+        if (n + place.len + 2 > line.len) break;
+        line[n] = ' ';
+        @memcpy(line[n + 1 ..][0..place.len], place);
+        n += 1 + place.len;
+        found += 1;
+    }
+    if (found == 0) return;
+    line[n] = '\n';
+    con.printError(line[0 .. n + 1]);
+}
+
 fn signalName(sig: u32) []const u8 {
     return switch (sig) {
         4 => "SIGILL",
+        6 => "SIGABRT",
         5 => "SIGTRAP",
         7 => "SIGBUS",
         8 => "SIGFPE",
@@ -1116,7 +1220,7 @@ fn coreSetAffinity(id: u32, mask: u64) callconv(abi.cc) bool {
     const allowed = tasks.mayControl(id) orelse return fail(.invalid_argument);
     if (!allowed) return fail(.access_denied);
     if (!tasks.setAffinity(id, mask)) return fail(.invalid_argument);
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }
 
@@ -1149,7 +1253,7 @@ fn speakerTone(hz: u32, soft: bool) bool {
     if (hz != 0 and (hz < 20 or hz > 20_000)) return fail(.invalid_argument);
     platform.speaker.tone(hz, soft);
     speaker_owner = if (hz == 0) null else prog();
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }
 
@@ -1170,50 +1274,50 @@ fn soundError(err: sound.Error) abi.ErrorCode {
 
 fn soundOpen(rate: u32, channels: u32, bits: u32) callconv(abi.cc) i32 {
     const h = sound.open(prog(), rate, channels, bits) catch |err| return failInt(soundError(err));
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return h;
 }
 
 fn soundWrite(handle: i32, data: [*]const u8, len: usize) callconv(abi.cc) isize {
     const n = sound.write(prog(), handle, data[0..len]) catch |err| {
-        prog().last_error = soundError(err);
+        errorSlot().* = soundError(err);
         return -1;
     };
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return @intCast(n);
 }
 
 fn soundQueued(handle: i32) callconv(abi.cc) usize {
     const n = sound.queued(prog(), handle) catch |err| {
-        prog().last_error = soundError(err);
+        errorSlot().* = soundError(err);
         return 0;
     };
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return n;
 }
 
 fn soundClose(handle: i32, drop: bool) callconv(abi.cc) void {
     sound.close(prog(), handle, drop) catch |err| {
-        prog().last_error = soundError(err);
+        errorSlot().* = soundError(err);
         return;
     };
-    prog().last_error = .none;
+    errorSlot().* = .none;
 }
 
 fn soundSetVolume(percent: u32) callconv(abi.cc) bool {
     sound.setVolume(percent) catch |err| return fail(soundError(err));
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }
 
 fn soundVolume() callconv(abi.cc) i32 {
     const v = sound.getVolume() catch |err| return failInt(soundError(err));
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return @intCast(v);
 }
 
 fn fail(code: abi.ErrorCode) bool {
-    prog().last_error = code;
+    errorSlot().* = code;
     return false;
 }
 
@@ -1251,10 +1355,15 @@ pub const Program = struct {
     start_drive: ?*fs.Drive = null,
     ids: perm.Ids = .{}, // the user it runs as (perm.zig)
     path_buf: [fs.max_path + 2]u8 = undefined, // the .APP file, "C:\APPS\DEMO.APP"
+    // Its arguments, the loader's copy (its libraries' start)
+    args: []const u8 = "",
     path_len: usize = 0,
     // The libraries it holds (libraries.zig), released when it ends
-    libraries: [libraries.per_program]u8 = undefined,
-    library_count: usize = 0,
+    libraries: libraries.Held = .{},
+    // Its image, for a fault's place (the program's offset)
+    image_base: usize = 0,
+    image_size: usize = 0,
+    serial: u32 = 0, // display's program_id
 
     // drive: its letter; path: absolute on the drive
     pub fn setPath(self: *Program, drive: u8, path: []const u8) void {
@@ -1273,16 +1382,23 @@ fn prog() *Program {
 }
 
 // ERRORS
-// Every call that can fail sets last_error (.none on success).
+// Every call that can fail sets last_error (.none on success):
+// a thread's own, else its program's (a program run in the task
+// has its own, so exec doesn't mix them up)
+
+fn errorSlot() *abi.ErrorCode {
+    const t = tasks.currentTask();
+    return if (t.thread) &t.last_error else &prog().last_error;
+}
 
 const Error = fs.Error;
 
 fn result(comptime T: type, r: Error!T, failed: T) T {
     if (r) |v| {
-        prog().last_error = .none;
+        errorSlot().* = .none;
         return v;
     } else |err| {
-        prog().last_error = fs.errorCode(err);
+        errorSlot().* = fs.errorCode(err);
         return failed;
     }
 }
@@ -1292,7 +1408,7 @@ fn succeeded(r: Error!void) bool {
 }
 
 fn lastError() callconv(abi.cc) abi.ErrorCode {
-    return prog().last_error;
+    return errorSlot().*;
 }
 
 // From the loader, when a program starts
@@ -1315,6 +1431,7 @@ pub fn begin(p: *Program) void {
     if (own_path.len > 2) {
         if (fs.driveByLetter(own_path[0])) |d| p.ids = perm.startIds(starter, d, own_path[2..]);
     }
+    p.serial = newSerial(&program_serial);
     tasks.world().program = p;
     tasks.world().catching = true; // Ctrl+C ends it, unless it asks for it as a key
 }
@@ -1347,10 +1464,11 @@ pub fn end(p: *Program) void {
         if (h.*) |o| releaseOpen(o) catch {};
         h.* = null;
     }
-    while (p.blocks) |b| free(b.data());
+    freeAll(p);
     libraries.programEnded(p);
     while (env.level() > p.var_level) env.pop();
     closeTab(p); // its tab, if it had one
+    programEndedForServer(p);
     if (mouse_owner) |owner| if (owner == p) {
         mouse_owner = null;
     };
@@ -1459,10 +1577,12 @@ fn pollKey(key: *abi.Key) callconv(abi.cc) bool {
 // task is the foreground, tasks.zig); the others go on,
 // their pictures kept. A tab goes when its program ends
 // graphics or ends; the one before it comes forward.
+// With a window server (ZWIN) the tabs are its spaces.
 
 const max_tabs = 8;
 
 const Tab = struct {
+    id: u32, // never 0 nor reused
     program: *Program,
     task: u32, // its program's task: the foreground while in front
     width: u32,
@@ -1477,10 +1597,26 @@ const Tab = struct {
 var tabs: [max_tabs]Tab = undefined;
 var tab_count: usize = 0;
 var front: ?usize = null; // null: the text console
+var shown_id: u32 = 0; // for front_changed; 0: the console
+var tab_serial: u32 = 0;
+var program_serial: u32 = 0;
+
+fn newSerial(counter: *u32) u32 {
+    counter.* +%= 1;
+    if (counter.* == 0) counter.* = 1;
+    return counter.*;
+}
 
 fn tabOf(p: *const Program) ?usize {
     for (tabs[0..tab_count], 0..) |*t, i| {
         if (t.program == p) return i;
+    }
+    return null;
+}
+
+fn tabById(id: u32) ?usize {
+    for (tabs[0..tab_count], 0..) |*t, i| {
+        if (t.id == id) return i;
     }
     return null;
 }
@@ -1492,6 +1628,7 @@ fn pixels(t: *const Tab) usize {
 // Tab i (null: the console) to the screen: its mode,
 // palette, last picture
 fn show(i: ?usize) void {
+    defer frontChanged();
     scrollback.leave();
     const t = &tabs[
         i orelse {
@@ -1517,6 +1654,13 @@ fn show(i: ?usize) void {
     }
 }
 
+fn frontChanged() void {
+    const now: u32 = if (front) |f| tabs[f].id else 0;
+    if (now == shown_id) return;
+    shown_id = now;
+    post(abi.DisplayEventKind.front_changed, now, 0);
+}
+
 // Alt+Tab, Win+Tab: the console, then each tab in turn
 pub fn switchTab() void {
     const next: ?usize = if (front) |f| (if (f + 1 < tab_count) f + 1 else null) else if (tab_count > 0) 0 else null;
@@ -1531,40 +1675,53 @@ fn inFront(p: *const Program) bool {
     return front == null;
 }
 
-// A program's tab goes (it ended graphics or ended); the tab
-// before it, or the console, comes forward if it was in front
+// A program's tab goes (it ended graphics or ended); the
+// server's tab, the tab before it or the console comes
+// forward if it was in front
 fn closeTab(p: *const Program) void {
     const i = tabOf(p) orelse return;
+    const id = tabs[i].id;
     std.mem.copyForwards(Tab, tabs[i .. tab_count - 1], tabs[i + 1 .. tab_count]);
     tab_count -= 1;
+    post(abi.DisplayEventKind.tab_removed, id, 0);
     if (front) |f| {
         if (f == i) {
-            show(if (i > 0) i - 1 else if (tab_count > 0) 0 else null);
+            front = null; // its index is gone
+            const next: ?usize = serverTab() orelse if (i > 0) i - 1 else if (tab_count > 0) @as(usize, 0) else null;
+            show(next);
+            // it couldn't be shown:
+            if (front == null and next != null) show(null);
         } else if (f > i) front = f - 1;
     }
 }
 
 // Not from a remote console (SSH): the screen is someone else's
 fn startTab(width: u32, height: u32, kind: @FieldType(Tab, "kind")) Error!void {
-    if (con.term() != null) return error.NotSupported;
+    if (!con.graphicsAllowed()) return error.NotSupported;
     if (width == 0 or height == 0) return error.InvalidArgument;
     const p = prog();
+    var added = false;
     const i = tabOf(p) orelse blk: {
         if (tab_count == max_tabs) return error.TooManyOpen;
         const name = std.fs.path.stem(std.fs.path.basenameWindows(p.path_buf[0..p.path_len]));
-        var t: Tab = .{ .program = p, .task = taskOfProgram(), .width = width, .height = height, .kind = kind };
+        var t: Tab = .{ .id = newSerial(&tab_serial), .program = p, .task = taskOfProgram(), .width = width, .height = height, .kind = kind };
         t.title_len = @min(name.len, t.title.len);
         @memcpy(t.title[0..t.title_len], name[0..t.title_len]);
         tabs[tab_count] = t;
         tab_count += 1;
+        added = true;
         break :blk tab_count - 1;
     };
     const t = &tabs[i];
+    const changed = t.width != width or t.height != height or t.kind != kind;
     t.width = width;
     t.height = height;
     t.kind = kind;
     t.frame = 0;
-    // A program starting graphics comes to the front
+    if (added) post(abi.DisplayEventKind.tab_added, t.id, 0) else if (changed) post(abi.DisplayEventKind.tab_changed, t.id, 0);
+    // A program starting graphics comes to the front, unless
+    // the server holds it; one in front takes its new mode:
+    if (hold and p != server and front != i) return;
     const was = front;
     show(i);
     if (front != i) {
@@ -1594,10 +1751,10 @@ fn gfxBeginRgb(width: u32, height: u32) callconv(abi.cc) bool {
 }
 
 fn gfxScreen(info: *abi.ScreenInfo) callconv(abi.cc) bool {
-    if (con.term() != null) return fail(.not_supported);
+    if (!con.graphicsAllowed()) return fail(.not_supported);
     const s = platform.graphics.screen() orelse return fail(.not_supported);
     info.* = .{ .width = s.width, .height = s.height, .true_color = s.true_color };
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }
 
@@ -1615,6 +1772,19 @@ fn gfxDrawRgb(pic: [*]const u32) callconv(abi.cc) void {
     if (t.kind != .rgb) return;
     t.frame = @intFromPtr(pic);
     if (front == i) platform.graphics.drawRgb(pic[0..pixels(t)]);
+}
+
+fn gfxDrawRgbRect(pic: [*]const u32, x: u32, y: u32, w: u32, h: u32) callconv(abi.cc) void {
+    checkCtrlC();
+    const i = tabOf(prog()) orelse return;
+    const t = &tabs[i];
+    if (t.kind != .rgb) return;
+    t.frame = @intFromPtr(pic);
+    if (front != i or x >= t.width or y >= t.height) return;
+    const cw = @min(w, t.width - x);
+    const ch = @min(h, t.height - y);
+    if (cw == 0 or ch == 0) return;
+    platform.graphics.drawRgbRect(pic[0..pixels(t)], x, y, cw, ch);
 }
 
 fn gfxDraw(pic: [*]const u8) callconv(abi.cc) void {
@@ -1647,6 +1817,277 @@ fn gfxSetTitle(title: [*]const u8, len: usize) callconv(abi.cc) void {
     const t = &tabs[i];
     t.title_len = @min(len, t.title.len);
     @memcpy(t.title[0..t.title_len], title[0..t.title_len]);
+    post(abi.DisplayEventKind.tab_changed, t.id, 0);
+}
+
+// Where the platform can't tell, true after a short look
+fn gfxWaitInput(ms: u32) callconv(abi.cc) bool {
+    checkCtrlC();
+    const p = prog();
+    const since = platform.clock.millis();
+    var looked = false;
+    while (true) {
+        if (p == server and (event_len > 0 or events_lost or poked)) {
+            poked = false;
+            return waited(true);
+        }
+        var unknown = false;
+        if (inFront(p)) {
+            if (con.inputPending()) |pending| {
+                if (pending) return waited(true);
+            } else unknown = true;
+        } else if (p == server and tasks.foreground()) {
+            // behind the console, as task 0: the switch keys:
+            _ = con.breakRequested();
+            con.dropKeys();
+        }
+        const gone = platform.clock.millis() -| since;
+        if (ms != abi.wait_forever and gone >= ms) return waited(false);
+        if (unknown and looked) return waited(true);
+        var wait: ?u32 = if (ms == abi.wait_forever) null else @intCast(ms - gone);
+        const look: ?u32 = if (unknown) 10 else con.inputLookMs();
+        if (look) |l| wait = if (wait) |w| @min(w, l) else l;
+        looked = true;
+        if (!tasks.active()) {
+            tasks.nap(wait orelse 10);
+        } else if (!tasks.waitObject(con.inputWaitObject(), wait)) {
+            errorSlot().* = .interrupted;
+            return false;
+        }
+    }
+}
+
+fn waited(input: bool) bool {
+    errorSlot().* = .none;
+    return input;
+}
+
+// THE WINDOW SERVER (GROUP DISPLAY)
+
+var server: ?*Program = null;
+var hold = false; // new tabs stay behind
+var published: ?*anyopaque = null;
+var poked = false; // notify since the server last looked
+
+const max_events = 64;
+var event_queue: [max_events]abi.DisplayEvent = undefined;
+var event_start: usize = 0;
+var event_len: usize = 0;
+var events_lost = false;
+
+fn post(kind: u32, id: u32, arg: u32) void {
+    if (server == null) return;
+    if (event_len == max_events) {
+        events_lost = true;
+    } else {
+        event_queue[(event_start + event_len) % max_events] = .{ .kind = kind, .id = id, .arg = arg };
+        event_len += 1;
+    }
+    con.inputArrived();
+}
+
+fn serverTab() ?usize {
+    return tabOf(server orelse return null);
+}
+
+fn isServer() bool {
+    if (server) |s| if (s == prog()) return true;
+    errorSlot().* = .access_denied;
+    return false;
+}
+
+// The running program's graphics tab is the one shown
+pub fn ownTabInFront() bool {
+    const p = tasks.world().program orelse return false;
+    const i = tabOf(p) orelse return false;
+    return front == i;
+}
+
+// Alt+Tab or Win+Tab: true if used up. With the server's
+// tab in front the key is the server's.
+pub fn switchKey(mods: u16) bool {
+    const st = serverTab() orelse {
+        switchTab();
+        return true;
+    };
+    if (front == st) return false;
+    // the tab it came from, for the switcher's first place:
+    const from: u32 = if (front) |f| tabs[f].id else 0;
+    show(st);
+    post(abi.DisplayEventKind.switch_key, from, mods);
+    return true;
+}
+
+// Ctrl+Win+Left / Right with a server: the previous or next
+// space (the server's tab, then the others in order); in the
+// server's tab its own keys
+pub fn spaceKey(next: bool) bool {
+    const st = serverTab() orelse return false;
+    const f = front orelse return false;
+    if (f == st) return false;
+    const n = tab_count;
+    const to = if (next) (f + 1) % n else (f + n - 1) % n;
+    show(to);
+    return true;
+}
+
+// Ctrl+Alt+F12: the console, with a server
+pub fn consoleKey() bool {
+    if (server == null) return false;
+    show(null);
+    return true;
+}
+
+// Alt+Tab key events are then the program's
+pub fn serverInFront() bool {
+    const p = tasks.world().program orelse return false;
+    const s = server orelse return false;
+    return s == p and inFront(s);
+}
+
+// From tasks.zig, under the kernel lock
+pub fn taskEndedForServer(id: u32) void {
+    post(abi.DisplayEventKind.task_ended, id, 0);
+}
+
+fn programEndedForServer(p: *Program) void {
+    if (server) |s| if (s == p) {
+        server = null;
+        published = null;
+        poked = false;
+        hold = false;
+        event_len = 0;
+        events_lost = false;
+        return;
+    };
+    post(abi.DisplayEventKind.program_ended, p.serial, tasks.currentId());
+}
+
+fn displayClaim() callconv(abi.cc) bool {
+    if (!perm.isRoot()) return fail(.access_denied);
+    if (server) |s| if (s != prog()) return fail(.already_exists);
+    if (server == null) {
+        event_start = 0;
+        event_len = 0;
+        events_lost = false;
+        hold = false;
+        shown_id = if (front) |f| tabs[f].id else 0;
+    }
+    server = prog();
+    errorSlot().* = .none;
+    return true;
+}
+
+fn displaySetHold(on: bool) callconv(abi.cc) void {
+    if (!isServer()) return;
+    hold = on;
+    errorSlot().* = .none;
+}
+
+fn displayPublish(data: ?*anyopaque) callconv(abi.cc) bool {
+    if (!isServer()) return false;
+    published = data;
+    errorSlot().* = .none;
+    return true;
+}
+
+fn displayServer() callconv(abi.cc) ?*anyopaque {
+    errorSlot().* = .none;
+    return published;
+}
+
+fn displayNotify() callconv(abi.cc) void {
+    errorSlot().* = .none;
+    if (server == null) return;
+    poked = true;
+    con.inputArrived();
+}
+
+fn displayTabCount() callconv(abi.cc) u32 {
+    if (!isServer()) return 0;
+    errorSlot().* = .none;
+    return @intCast(tab_count);
+}
+
+fn displayTabInfo(index: u32, info: *abi.TabInfo) callconv(abi.cc) bool {
+    if (!isServer()) return false;
+    if (index >= tab_count) return fail(.invalid_argument);
+    const t = &tabs[index];
+    info.* = .{
+        .id = t.id,
+        .task = t.task,
+        .width = t.width,
+        .height = t.height,
+        .kind = switch (t.kind) {
+            .indexed => abi.TabKind.indexed,
+            .dos => abi.TabKind.dos,
+            .rgb => abi.TabKind.rgb,
+        },
+        .front = front == index,
+        .server = t.program == server.?,
+        .title_len = @intCast(t.title_len),
+        .title_buf = [_]u8{0} ** 32,
+    };
+    @memcpy(info.title_buf[0..t.title_len], t.title[0..t.title_len]);
+    errorSlot().* = .none;
+    return true;
+}
+
+fn displayShowTab(id: u32) callconv(abi.cc) bool {
+    if (!isServer()) return false;
+    const i: ?usize = if (id == 0) null else tabById(id) orelse return fail(.not_found);
+    show(i);
+    if (front != i) return fail(.not_supported);
+    errorSlot().* = .none;
+    return true;
+}
+
+// Nearest pixel
+fn displayTabPicture(id: u32, out: [*]u32, width: u32, height: u32) callconv(abi.cc) bool {
+    if (!isServer()) return false;
+    const i = tabById(id) orelse return fail(.not_found);
+    if (width == 0 or height == 0 or @as(u64, width) * height > 16 * 1024 * 1024) return fail(.invalid_argument);
+    const t = &tabs[i];
+    if (t.frame == 0) return fail(.not_found);
+    const w: usize = t.width;
+    const h: usize = t.height;
+    for (0..height) |dy| {
+        const sy = dy * h / height;
+        const row = out + dy * width;
+        for (0..width) |dx| {
+            const at = sy * w + dx * w / width;
+            row[dx] = if (t.kind == .rgb)
+                @as([*]const u32, @ptrFromInt(t.frame))[at] & 0x00FF_FFFF
+            else blk: {
+                const c = @as(usize, @as([*]const u8, @ptrFromInt(t.frame))[at]) * 3;
+                break :blk @as(u32, t.palette[c]) << 16 | @as(u32, t.palette[c + 1]) << 8 | t.palette[c + 2];
+            };
+        }
+    }
+    errorSlot().* = .none;
+    return true;
+}
+
+fn displayNextEvent(event: *abi.DisplayEvent) callconv(abi.cc) bool {
+    if (!isServer()) return false;
+    errorSlot().* = .none;
+    if (event_len > 0) {
+        event.* = event_queue[event_start];
+        event_start = (event_start + 1) % max_events;
+        event_len -= 1;
+        return true;
+    }
+    if (events_lost) {
+        events_lost = false;
+        event.* = .{ .kind = abi.DisplayEventKind.lost, .id = 0, .arg = 0 };
+        return true;
+    }
+    return false;
+}
+
+fn displayProgramId() callconv(abi.cc) u32 {
+    errorSlot().* = .none;
+    return prog().serial;
 }
 
 fn textInput(buf: [*]u8, len: usize) callconv(abi.cc) usize {
@@ -1677,18 +2118,18 @@ fn keyEvent(event: *abi.KeyEvent) callconv(abi.cc) bool {
     checkCtrlC();
     // A tab not in front gets none (they stay for the one that is)
     if (!inFront(prog())) {
-        prog().last_error = .none;
+        errorSlot().* = .none;
         return false;
     }
     if (key_events_owner == null) {
         scrollback.leave();
         if (!con.keyEvents(true)) {
-            prog().last_error = .not_supported;
+            errorSlot().* = .not_supported;
             return false;
         }
         key_events_owner = prog();
     }
-    prog().last_error = .none;
+    errorSlot().* = .none;
     const e = con.keyEvent() orelse return false;
     event.* = .{ .code = e.code, .pressed = e.pressed, .repeat = e.repeat, .mods = e.mods };
     return true;
@@ -1703,23 +2144,23 @@ fn mouse(state: *abi.Mouse) callconv(abi.cc) bool {
     checkCtrlC();
     // A tab not in front: no movement, no buttons
     if (!inFront(prog())) {
-        prog().last_error = .none;
+        errorSlot().* = .none;
         state.* = .{ .dx = 0, .dy = 0, .wheel = 0, .buttons = 0 };
         return true;
     }
     const first = if (mouse_owner) |owner| owner != prog() else true;
     if (first) {
         _ = con.pollMouse() orelse {
-            prog().last_error = .not_supported;
+            errorSlot().* = .not_supported;
             return false;
         };
         mouse_owner = prog();
     }
     const m = con.pollMouse() orelse {
-        prog().last_error = .not_supported;
+        errorSlot().* = .not_supported;
         return false;
     };
-    prog().last_error = .none;
+    errorSlot().* = .none;
     state.* = .{ .dx = scaleMouse(m.dx, &mouse_rest_x), .dy = scaleMouse(m.dy, &mouse_rest_y), .wheel = m.wheel, .buttons = m.buttons };
     return true;
 }
@@ -1758,7 +2199,26 @@ const Block = extern struct {
     prev: ?*Block,
     next: ?*Block,
     raw: [*]align(8) u8, // what the platform returned
-    pad: usize, // makes the header 32 bytes (64-bit) or 16 bytes (32-bit)
+    // the header's mark (its address mixed), 0 once freed;
+    // makes the header 32 bytes (64-bit) or 16 bytes (32-bit)
+    mark: usize,
+
+    fn markOf(self: *const Block) usize {
+        const salt: usize = if (@sizeOf(usize) == 8) 0x5A444F53424C4B21 else 0x5A424C4B;
+        return @intFromPtr(self) ^ salt;
+    }
+
+    // A header that can be read and is one of ours, alive
+    // (aligned, not the null page; on 64-bit CPUs canonical)
+    fn sound(addr: usize) bool {
+        if (addr < 4096 or addr % 16 != 0) return false;
+        if (@sizeOf(usize) == 8) {
+            const top = addr >> 47;
+            if (top != 0 and top != 0x1FFFF) return false;
+        }
+        const b: *const Block = @ptrFromInt(addr);
+        return b.mark == b.markOf();
+    }
 
     fn data(self: *Block) [*]align(16) u8 {
         return @ptrFromInt(@intFromPtr(self) + @sizeOf(Block));
@@ -1793,21 +2253,56 @@ fn allocBlock(n: usize) Error![*]align(16) u8 {
     const b: *Block = @ptrFromInt(std.mem.alignForward(usize, @intFromPtr(raw), 16));
     const p = prog();
     const was = takeBlocks();
-    b.* = .{ .prev = null, .next = p.blocks, .raw = raw, .pad = 0 };
+    b.* = .{ .prev = null, .next = p.blocks, .raw = raw, .mark = 0 };
+    b.mark = b.markOf();
     if (p.blocks) |first| first.prev = b;
     p.blocks = b;
     giveBlocks(was);
     return b.data();
 }
 
+// A block a program frees: checked first, as the program's
+// own writes may have damaged headers (or it frees twice,
+// or what it never had).
+// Damage ends the program (SIGABRT), not ZDOS.
 fn free(ptr: ?[*]align(16) u8) callconv(abi.cc) void {
     const p = ptr orelse return;
-    const b: *Block = @ptrFromInt(@intFromPtr(p) - @sizeOf(Block));
+    const at = @intFromPtr(p) -% @sizeOf(Block);
+    if (!Block.sound(at) or !release(&prog().blocks, @ptrFromInt(at))) badFree(@intFromPtr(p), @returnAddress());
+}
+
+// Out of the list and back to the heap; false: the block or its
+// neighbours are damaged (nothing changed)
+fn release(list: *?*Block, b: *Block) bool {
     const was = takeBlocks();
-    if (b.prev) |prev| prev.next = b.next else prog().blocks = b.next;
-    if (b.next) |next| next.prev = b.prev;
+    const ok = (if (b.prev) |x| Block.sound(@intFromPtr(x)) else list.* == b) and
+        (if (b.next) |x| Block.sound(@intFromPtr(x)) else true);
+    if (ok) {
+        if (b.prev) |prev| prev.next = b.next else list.* = b.next;
+        if (b.next) |next| next.prev = b.prev;
+        b.mark = 0;
+    }
     giveBlocks(was);
+    if (!ok) return false;
     if (!rtheap.free(@ptrCast(b.raw))) platform.memory.free(b.raw);
+    return true;
+}
+
+// A program's blocks when it ends;
+// a damaged list stops the walk (the rest stays allocated
+// rather than freeing garbage)
+fn freeAll(p: *Program) void {
+    while (p.blocks) |b| {
+        if (!Block.sound(@intFromPtr(b)) or !release(&p.blocks, b)) {
+            p.blocks = null;
+            return;
+        }
+    }
+}
+
+fn badFree(addr: usize, pc: usize) noreturn {
+    const f: platform.Fault = .{ .signal = 6, .what = "Heap damaged or a block freed twice", .pc = pc, .addr = addr };
+    programFault(&f);
 }
 
 // FILES AND DIRECTORIES
@@ -1829,6 +2324,7 @@ const Open = union(enum) {
     term: *Term, // a remote console's other side
     queue: *queues.Queue,
     counter: *queues.Counter,
+    com: *comports.Port, // COM1 ... COM9
 };
 
 // A handle goes: its object loses a user (the last closes or frees it)
@@ -1848,6 +2344,7 @@ fn releaseOpen(o: Open) Error!void {
         .term => |t| t.releaseHolder(),
         .queue => |q| queues.releaseQueue(q),
         .counter => |c| queues.releaseCounter(c),
+        .com => |p| comports.release(p),
     }
 }
 fn freeSlot() Error!usize {
@@ -1955,6 +2452,27 @@ fn newTty() Error!*TtyLine {
     return t;
 }
 
+// COM1 ... COM9 (/dev/ttyS0, /dev/ttyUSB0 ...): the port,
+// the program's alone
+fn openCom(n: u8) Error!i32 {
+    const slot = try freeSlot();
+    const p = comports.open(n) catch |err| return switch (err) {
+        error.NotFound => error.NotFound,
+        error.AccessDenied => error.AccessDenied,
+        error.NotSupported => error.NotSupported,
+    };
+    prog().handles[slot] = .{ .com = p };
+    return @intCast(slot);
+}
+
+fn serialControl(handle: i32, op: u32, cfg: ?*abi.SerialConfig) callconv(abi.cc) bool {
+    const o = byHandle(handle) catch |err| return result(bool, err, false);
+    if (o != .com) return fail(.invalid_handle);
+    if (!comports.control(o.com, op, cfg)) return fail(.invalid_argument);
+    errorSlot().* = .none;
+    return true;
+}
+
 // open of a device: NUL, the terminal, or what a standard stream is now
 fn openDevice(dev: PosixDevice) Error!i32 {
     const slot = try freeSlot();
@@ -2049,6 +2567,7 @@ const char_device_mode = 0o020000 | 0o666;
 
 fn openFile(path: [*]const u8, len: usize, mode: abi.OpenMode) Error!i32 {
     if (posixDevice(path[0..len])) |dev| return openDevice(dev);
+    if (comports.portOf(path[0..len])) |n| return openCom(n);
     const fs_mode: platform.OpenMode = switch (mode) {
         .read => .read,
         .write => .write,
@@ -2105,7 +2624,7 @@ fn diskCount() callconv(abi.cc) u32 {
 
 fn diskInfo(index: u32, info: *abi.DiskInfo) callconv(abi.cc) bool {
     const d = platform.disk.info(index) orelse {
-        prog().last_error = .invalid_argument;
+        errorSlot().* = .invalid_argument;
         return false;
     };
     info.* = .{ .sectors = d.sectors, .sector_size = d.sector_size, .removable = d.removable, .read_only = d.read_only };
@@ -2134,14 +2653,19 @@ fn read(handle: i32, buf: [*]u8, len: usize) callconv(abi.cc) i64 {
     const o = byHandle(handle) catch |err| return result(i64, err, -1);
     if (o == .reader) {
         const n = o.reader.read(buf[0..len]) catch return failInt(.interrupted);
-        prog().last_error = .none;
+        errorSlot().* = .none;
         return @intCast(n);
     }
     if (o == .socket) return socketRecv(o.socket, buf[0..len], 0, null, null);
-    if (o == .counter) return result(i64, counterResult(o.counter.read(buf[0..len])), -1);
+    if (o == .counter) return counterResult(o.counter.read(buf[0..len]));
     if (o == .term) {
         const n = o.term.output.read(buf[0..len]) catch return failInt(.interrupted);
-        prog().last_error = .none;
+        errorSlot().* = .none;
+        return @intCast(n);
+    }
+    if (o == .com) {
+        const n = comports.read(o.com, buf[0..len]) catch return failInt(.interrupted);
+        errorSlot().* = .none;
         return @intCast(n);
     }
     return result(i64, readFile(handle, buf[0..len]), -1);
@@ -2161,10 +2685,14 @@ fn write(handle: i32, buf: [*]const u8, len: usize) callconv(abi.cc) i64 {
     const o = byHandle(handle) catch |err| return result(i64, err, -1);
     if (o == .writer) return writeChannel(o.writer, buf[0..len]);
     if (o == .socket) return socketSend(o.socket, buf[0..len], 0, null, null);
-    if (o == .counter) return result(i64, counterResult(o.counter.write(buf[0..len])), -1);
+    if (o == .counter) return counterResult(o.counter.write(buf[0..len]));
     if (o == .term) {
-        prog().last_error = .none;
+        errorSlot().* = .none;
         return @intCast(o.term.input(buf[0..len]));
+    }
+    if (o == .com) {
+        errorSlot().* = .none;
+        return @intCast(comports.write(o.com, buf[0..len]));
     }
     return result(i64, writeFile(handle, buf[0..len]), -1);
 }
@@ -2178,7 +2706,7 @@ fn writeChannel(c: *stdio.Channel, data: []const u8) i64 {
             error.OutOfMemory => .out_of_memory,
         });
     };
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return @intCast(n);
 }
 
@@ -2220,7 +2748,7 @@ fn fileSize(handle: i32) Error!i64 {
         .file => |f| @intCast(try platform.storage.size(f.handle)),
         .pipe => |pipe| @intCast(pipe.buf.len),
         .reader, .writer => |c| @intCast(c.unread),
-        .null_dev, .tty => 0,
+        .null_dev, .tty, .com => 0,
         .dir, .socket, .term, .queue, .counter => error.InvalidHandle,
     };
 }
@@ -2438,15 +2966,16 @@ fn stat(path: [*]const u8, len: usize, entry: *abi.DirEntry) callconv(abi.cc) bo
 
 fn loadLibrary(name: [*]const u8, len: usize) callconv(abi.cc) ?*const anyopaque {
     const table = libraries.load(prog(), name[0..len]) catch |err| {
-        prog().last_error = switch (err) {
+        errorSlot().* = switch (err) {
             error.BadName, error.NotProgram, error.Invalid => .invalid_argument,
+            error.TooNew => .not_supported, // for a newer ZDOS
             error.TooMany => .too_many_open,
             error.NoMemory => .out_of_memory,
             else => |e| fs.errorCode(e),
         };
         return null;
     };
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return table;
 }
 
@@ -2506,7 +3035,7 @@ fn lockRange(handle: i32, offset: u64, length: u64, flags: u32, timeout_ms: i32)
         error.InvalidArgument => .invalid_argument,
         error.OutOfMemory => .out_of_memory,
     });
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }
 
@@ -2514,7 +3043,7 @@ fn unlockRange(handle: i32, offset: u64, length: u64) callconv(abi.cc) bool {
     const f = lockedFile(handle) catch |err| return succeeded(err);
     const found = locks.unlock(platform.storage.fileKey(f.handle), f, offset, length) catch false;
     if (!found) return fail(.invalid_argument);
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }
 
@@ -2546,7 +3075,7 @@ fn fstatHandle(handle: i32, info: *abi.StatEx) Error!void {
             var x: abi.StatEx = .{ .size = 0, .mode = 0o010000 | 0o666, .links = 1, .file_size = c.unread };
             copyStatEx(&x, info);
         },
-        .null_dev, .tty, .term => {
+        .null_dev, .tty, .term, .com => {
             var x: abi.StatEx = .{ .size = 0, .mode = char_device_mode, .links = 1 };
             copyStatEx(&x, info);
         },
@@ -2645,7 +3174,8 @@ fn execProgram(path: []const u8, args: []const u8) Error!i32 {
     return switch (loader.runPath(path, args)) {
         .exited => |code| code,
         .not_found => error.NotFound,
-        .not_program => error.NotSupported, // not a program, a batch file, or for another ZDOS
+        // not a program, a batch file, or for a newer ZDOS:
+        .not_program, .too_new => error.NotSupported,
         .invalid => error.InvalidArgument, // damaged program file
         .no_memory, .too_deep => error.OutOfMemory,
         .failed => |err| err,
@@ -2703,7 +3233,7 @@ fn driveAt(index: u32, info: *abi.DriveInfo) callconv(abi.cc) bool {
 // by raw sectors): 0 and access_denied otherwise
 fn assignLetters() callconv(abi.cc) u32 {
     perm.mustBeRoot() catch return @intFromBool(fail(.access_denied));
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return @intCast(fs.assignLetters());
 }
 
@@ -3014,27 +3544,27 @@ fn driveEject(letter: u8) callconv(abi.cc) bool {
 // disk's volumes are all covered)
 fn driveSync(letter: u8) callconv(abi.cc) bool {
     _ = fs.driveByLetter(letter) orelse {
-        prog().last_error = .path_not_found;
+        errorSlot().* = .path_not_found;
         return false;
     };
     platform.storage.syncAll();
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }
 
 fn diskSync(index: u32) callconv(abi.cc) bool {
     if (index >= platform.disk.count()) {
-        prog().last_error = .invalid_argument;
+        errorSlot().* = .invalid_argument;
         return false;
     }
     platform.storage.syncAll();
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }
 
 fn driveChanged(letter: u8) callconv(abi.cc) bool {
     const d = fs.driveByLetter(letter) orelse {
-        prog().last_error = .path_not_found;
+        errorSlot().* = .path_not_found;
         return false;
     };
     platform.storage.volumeChanged(d.vol);
@@ -3050,10 +3580,10 @@ fn keybCount() callconv(abi.cc) u32 {
 
 fn keybName(index: u32, buf: [*]u8, len: usize) callconv(abi.cc) usize {
     const name = keyb.name(index) orelse {
-        prog().last_error = .invalid_argument;
+        errorSlot().* = .invalid_argument;
         return 0;
     };
-    prog().last_error = .none;
+    errorSlot().* = .none;
     const n = @min(name.len, len);
     @memcpy(buf[0..n], name[0..n]);
     return name.len;
@@ -3079,13 +3609,13 @@ fn driveLocation(letter: u8, loc: *abi.Location) callconv(abi.cc) bool {
     for (fs.drives) |d| {
         if (d.letter != letter) continue;
         const where = platform.storage.location(d.vol) orelse {
-            prog().last_error = .not_supported;
+            errorSlot().* = .not_supported;
             return false;
         };
         loc.* = .{ .disk = where.disk, .start = where.start, .sectors = where.sectors };
         return true;
     }
-    prog().last_error = .path_not_found;
+    errorSlot().* = .path_not_found;
     return false;
 }
 
@@ -3095,10 +3625,10 @@ fn addBootEntry(letter: u8, path: [*]const u8, len: usize) callconv(abi.cc) bool
 
 fn bootFile(buf: [*]u8, len: usize) callconv(abi.cc) usize {
     const path = platform.boot.file() orelse {
-        prog().last_error = .not_supported;
+        errorSlot().* = .not_supported;
         return 0;
     };
-    prog().last_error = .none;
+    errorSlot().* = .none;
     const n = @min(path.len, len);
     @memcpy(buf[0..n], path[0..n]);
     return path.len;
@@ -3195,7 +3725,7 @@ fn unredirect(slot: *Open) void {
             if (tasks.world().output == .channel and tasks.world().output.channel == c) tasks.world().output = p.start_output;
             if (tasks.world().errout == .channel and tasks.world().errout.channel == c) tasks.world().errout = p.start_errout;
         },
-        .dir, .null_dev, .tty, .socket, .term, .queue, .counter => {}, // streams set from these are NUL, the keyboard, the screen: nothing to undo
+        .dir, .null_dev, .tty, .socket, .term, .queue, .counter, .com => {}, // streams set from these are NUL, the keyboard, the screen: nothing to undo
     }
 }
 
@@ -3238,6 +3768,7 @@ fn dupHandle(handle: i32) Error!i32 {
         .term => |t| t.retainHolder(),
         .queue => |q| q.refs += 1,
         .counter => |c| c.refs += 1,
+        .com => |p| p.refs += 1,
         .null_dev => {},
         .dir => return error.NotSupported,
     }
@@ -3321,7 +3852,7 @@ fn pollEachMs(list: []abi.PollFd, until: ?u64) i32 {
 }
 
 fn polled(ready: i32) i32 {
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return ready;
 }
 
@@ -3354,6 +3885,7 @@ fn pollObject(handle: i32, obj: *?*const anyopaque) PollKind {
         .reader, .writer => |c| obj.* = c,
         .counter => |c| obj.* = c,
         .term => |t| obj.* = t.output,
+        .com => |p| obj.* = p,
         .tty => return .keys,
         else => {},
     }
@@ -3382,6 +3914,7 @@ fn readiness(handle: i32, events: u16) u16 {
         .term => |t| channelIn(t.output, events) | (events & P.out),
         .queue => 0,
         .counter => |c| @as(u16, @truncate(c.readiness())) & events,
+        .com => |p| (if (comports.readable(p)) events & P.in else 0) | (if (comports.writable(p)) events & P.out else 0),
     };
 }
 
@@ -3407,7 +3940,7 @@ fn queueCode(err: queues.Error) abi.ErrorCode {
 
 fn counterResult(r: queues.Error!usize) i64 {
     const n = r catch |err| return failInt(queueCode(err));
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return @intCast(n);
 }
 
@@ -3416,7 +3949,7 @@ fn queueCreate(flags: u32) callconv(abi.cc) i32 {
     const slot = freeSlot() catch |err| return failInt(fs.errorCode(err));
     const q = queues.createQueue() orelse return failInt(.out_of_memory);
     prog().handles[slot] = .{ .queue = q };
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return @intCast(slot);
 }
 
@@ -3425,7 +3958,7 @@ fn counterCreate(value: u32, flags: u32) callconv(abi.cc) i32 {
     const slot = freeSlot() catch |err| return failInt(fs.errorCode(err));
     const c = queues.createCounter(value, flags) orelse return failInt(.out_of_memory);
     prog().handles[slot] = .{ .counter = c };
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return @intCast(slot);
 }
 
@@ -3436,6 +3969,7 @@ fn watchedObject(o: Open) ?*const anyopaque {
     return switch (o) {
         .socket => |sock| sock.z,
         .reader, .writer => |c| c,
+        .term => |t| t.output, // the holder's side: what its tasks write
         .counter => |c| c,
         else => null,
     };
@@ -3448,6 +3982,7 @@ fn queueReadiness(handle: i32, obj: *const anyopaque) ?u32 {
     return switch (o) {
         .socket => |sock| net.queueReadiness(sock),
         .reader => |c| (if (c.unread > 0) B.in else 0) | (if (c.writers == 0) B.hup else 0),
+        .term => |t| (if (t.output.unread > 0) B.in else 0) | (if (t.output.writers == 0) B.hup else 0),
         .writer => |c| if (c.readers == 0) B.err else if (c.unread < stdio.Channel.capacity) B.out else 0,
         .counter => |c| c.readiness(),
         else => null,
@@ -3468,13 +4003,40 @@ fn queueEvents(queue: i32, changes: ?[*]const abi.QueueChange, count: u32, out: 
         }
     }
     if (max == 0) {
-        prog().last_error = .none;
+        errorSlot().* = .none;
         return 0;
     }
     const events_out = out orelse return failInt(.invalid_argument);
     const n = queues.wait(q, events_out[0..@min(max, 1024)], timeout_ms, &queueReadiness) catch |err| return failInt(queueCode(err));
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return @intCast(n);
+}
+
+// A queue's watches of futex words and tasks (QueueWatch)
+var no_task: u8 = 0; // what an ended task's watch is notified by: nothing
+
+fn queueWatch(queue: i32, list: [*]const abi.QueueWatch, count: u32) callconv(abi.cc) bool {
+    const q = switch (byHandle(queue) catch |err| return fail(fs.errorCode(err))) {
+        .queue => |q| q,
+        else => return fail(.invalid_handle),
+    };
+    for (list[0..count]) |ch| {
+        const obj: *const anyopaque = switch (ch.kind) {
+            abi.QueueWatch.futex => blk: {
+                const at: usize = std.math.cast(usize, ch.target) orelse return fail(.invalid_argument);
+                if (at == 0 or at % 4 != 0) return fail(.invalid_argument);
+                break :blk @ptrFromInt(at);
+            },
+            abi.QueueWatch.task => blk: {
+                const id = std.math.cast(u32, ch.target) orelse return fail(.invalid_argument);
+                break :blk if (tasks.byId(id)) |t| t else &no_task;
+            },
+            else => return fail(.invalid_argument),
+        };
+        queues.changeOther(q, prog(), ch, obj) catch |err| return fail(queueCode(err));
+    }
+    errorSlot().* = .none;
+    return true;
 }
 
 // REMOTE CONSOLES (TERM.ZIG)
@@ -3484,8 +4046,19 @@ fn termCreate(cols: u32, rows: u32) callconv(abi.cc) i32 {
     const slot = freeSlot() catch |err| return failInt(fs.errorCode(err));
     const t = Term.create(cols, rows) orelse return failInt(.out_of_memory);
     prog().handles[slot] = .{ .term = t };
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return @intCast(slot);
+}
+
+// Only from a program on the local screen itself
+fn termSetLocal(handle: i32) callconv(abi.cc) bool {
+    if (!con.graphicsAllowed()) return fail(.access_denied);
+    switch (byHandle(handle) catch |err| return fail(fs.errorCode(err))) {
+        .term => |t| t.local = true,
+        else => return fail(.invalid_handle),
+    }
+    errorSlot().* = .none;
+    return true;
 }
 
 fn termResize(handle: i32, cols: u32, rows: u32) callconv(abi.cc) bool {
@@ -3493,7 +4066,16 @@ fn termResize(handle: i32, cols: u32, rows: u32) callconv(abi.cc) bool {
         .term => |t| t.resize(cols, rows),
         else => return fail(.invalid_handle),
     }
-    prog().last_error = .none;
+    errorSlot().* = .none;
+    return true;
+}
+
+fn termResizeAt(handle: i32, cols: u32, rows: u32, col: u32, row: u32) callconv(abi.cc) bool {
+    switch (byHandle(handle) catch |err| return fail(fs.errorCode(err))) {
+        .term => |t| t.resizeAt(cols, rows, col, row),
+        else => return fail(.invalid_handle),
+    }
+    errorSlot().* = .none;
     return true;
 }
 
@@ -3658,7 +4240,7 @@ pub fn ctrlCWanted() bool {
 
 fn netFail(err: net.Error) void {
     if (err == error.Interrupted) checkCtrlC();
-    prog().last_error = net.errorCode(err);
+    errorSlot().* = net.errorCode(err);
 }
 
 fn netOk(r: net.Error!void) bool {
@@ -3666,7 +4248,7 @@ fn netOk(r: net.Error!void) bool {
         netFail(err);
         return false;
     };
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }
 
@@ -3684,13 +4266,26 @@ fn netRelease() callconv(abi.cc) bool {
 
 fn netInterface(index: u32, out: *abi.NetInfo) callconv(abi.cc) bool {
     if (!net.interfaceInfo(index, out)) return fail(if (net.active()) .not_found else .network_down);
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
+}
+
+// Settings' (EXPLORER's): admins only
+fn netSetAddress(number: u32, dhcp: bool, address: *const [4]u8, netmask: *const [4]u8, gateway: *const [4]u8) callconv(abi.cc) bool {
+    if (!perm.isAdmin()) return fail(.access_denied);
+    return netOk(net.setAddress(number, dhcp, @bitCast(address.*), @bitCast(netmask.*), @bitCast(gateway.*)));
+}
+
+fn netSetDns(dns: *const [8][4]u8) callconv(abi.cc) bool {
+    if (!perm.isAdmin()) return fail(.access_denied);
+    var d: [8]u32 = undefined;
+    for (&d, dns) |*o, x| o.* = @bitCast(x);
+    return netOk(net.setDns(&d));
 }
 
 fn netRoute(index: u32, out: *abi.NetRoute) callconv(abi.cc) bool {
     if (!net.route(index, out)) return fail(if (net.active()) .not_found else .network_down);
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }
 
@@ -3700,7 +4295,7 @@ fn netResolve(name: [*]const u8, len: usize, out: *[4]u8) callconv(abi.cc) bool 
         return false;
     };
     out.* = @bitCast(a);
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }
 
@@ -3720,13 +4315,13 @@ fn netPing(addr: *const [4]u8, seq: u16, data_size: u16, ttl: u8, timeout_ms: u3
         .rtt_ms = a.rtt,
         .from = @bitCast(a.from),
     };
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }
 
 fn netArpEntry(index: u32, out: *abi.ArpEntry) callconv(abi.cc) bool {
     if (!net.arpEntry(index, out)) return fail(if (net.active()) .not_found else .network_down);
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }
 
@@ -3742,18 +4337,18 @@ fn netArpRemove(addr: ?*const [4]u8) callconv(abi.cc) bool {
 
 fn netConnection(index: u32, out: *abi.Connection) callconv(abi.cc) bool {
     if (!net.connection(index, out)) return fail(if (net.active()) .not_found else .network_down);
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }
 
 // The socket of a handle; null with last_error set
 fn socketOf(handle: i32) ?*net.Socket {
     const o = byHandle(handle) catch {
-        prog().last_error = .invalid_handle;
+        errorSlot().* = .invalid_handle;
         return null;
     };
     if (o != .socket) {
-        prog().last_error = .not_a_socket;
+        errorSlot().* = .not_a_socket;
         return null;
     }
     return o.socket;
@@ -3767,7 +4362,7 @@ fn netSocket(kind: u32) callconv(abi.cc) i32 {
         return -1;
     };
     prog().handles[slot] = .{ .socket = sock };
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return @intCast(slot);
 }
 
@@ -3800,7 +4395,7 @@ fn netAccept(handle: i32, peer: ?*abi.NetAddress) callconv(abi.cc) i32 {
         p.* = .{ .addr = @bitCast(a.addr), .port = a.port };
     }
     prog().handles[slot] = .{ .socket = c };
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return @intCast(slot);
 }
 
@@ -3824,7 +4419,7 @@ fn socketSend(sock: *net.Socket, data: []const u8, flags: u32, to: ?*const abi.N
         netFail(err);
         return -1;
     };
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return @intCast(n);
 }
 
@@ -3836,7 +4431,7 @@ fn socketRecv(sock: *net.Socket, buf: []u8, flags: u32, from: ?*abi.NetAddress, 
     };
     if (from) |out| out.* = .{ .addr = @bitCast(f.addr), .port = f.port };
     if (via) |out| out.* = .{ .card = f.card, .local = @bitCast(f.local) };
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return @intCast(n);
 }
 
@@ -3884,7 +4479,7 @@ fn netAddress(handle: i32, peer: bool, out: *abi.NetAddress) callconv(abi.cc) bo
         return false;
     };
     out.* = .{ .addr = @bitCast(a.addr), .port = a.port };
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }
 
@@ -3899,6 +4494,6 @@ fn netGetOption(handle: i32, option: u32, out: *u32) callconv(abi.cc) bool {
         netFail(err);
         return false;
     };
-    prog().last_error = .none;
+    errorSlot().* = .none;
     return true;
 }

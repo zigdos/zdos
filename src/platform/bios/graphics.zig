@@ -394,23 +394,28 @@ pub fn draw(pixels: []const u8) void {
 
 // A true color picture: each pixel 0x00RRGGBB
 pub fn drawRgb(picture: []const u32) void {
+    drawRgbRect(picture, 0, 0, width, height);
+}
+
+pub fn drawRgbRect(picture: []const u32, x: u32, y: u32, w: u32, h: u32) void {
     if (mode != .vesa or !true_color or picture.len < width * height) return;
+    if (w == 0 or h == 0 or x + w > width or y + h > height) return;
     const native = vm.native();
-    for (0..height) |y| {
-        const src = picture[y * width ..][0..width];
+    for (y..y + h) |py| {
+        const src = picture[py * width ..][x..][0..w];
         if (native and scale == 1) {
-            copyRow(y, std.mem.sliceAsBytes(src));
+            copyRowAt(py, x, std.mem.sliceAsBytes(src));
             continue;
         }
-        var x: usize = 0;
+        var sx: usize = 0;
         for (src) |p| {
             const c = if (native) p else vm.encode(@truncate(p >> 16), @truncate(p >> 8), @truncate(p));
             for (0..scale) |_| {
-                put(x, c);
-                x += 1;
+                put(sx, c);
+                sx += 1;
             }
         }
-        copyRow(y, line[0 .. x * vm.bytes()]);
+        copyRowAt(py, x, line[0 .. sx * vm.bytes()]);
     }
 }
 
@@ -430,8 +435,13 @@ fn put(x: usize, c: u32) void {
 
 // Picture row y, made, onto its scale's screen rows
 fn copyRow(y: usize, row: []const u8) void {
+    copyRowAt(y, 0, row);
+}
+
+// From picture column x on
+fn copyRowAt(y: usize, x: usize, row: []const u8) void {
     const fb: [*]u8 = @ptrFromInt(vm.lfb);
-    const x0 = left * vm.bytes();
+    const x0 = (left + x * scale) * vm.bytes();
     for (0..scale) |k| {
         const sy = top + y * scale + k;
         @memcpy(fb[sy * vm.pitch + x0 ..][0..row.len], row);

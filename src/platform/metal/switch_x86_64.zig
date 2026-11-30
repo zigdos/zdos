@@ -1,11 +1,13 @@
 // Task switching on x86_64 for tasks.zig. The APIC timer
 // (vector 0x30), `int $0x31` (yield) and device vectors
 // (irq.zig, 0x50+) enter one stub: it saves the state on the
-// task's stack (with fxsave), calls the scheduler with sp,
-// and resumes the state it returns.
+// task's stack (with fxsave, or xsave with AVX), calls the
+// scheduler with sp, and resumes the state it returns.
 //
 // A saved state, from the stack pointer up: padding, the
-// registers' address, 512 bytes for fxsave (16-aligned), r15 ...
+// registers' address, the FPU area (fxsave's 512 bytes or
+// xsave's, 64-aligned; xsave leaves most of its header as it
+// was, so the stub zeroes it first), r15 ...
 // rax, the entry kind (1 timer, 0 yield, 2 another core's kick,
 // else a device's vector), the CPU's rip, cs, rflags, rsp, ss.
 //
@@ -19,6 +21,7 @@ const irq = @import("irq.zig");
 const Why = @import("switching.zig").Why;
 
 pub const timer_vector = 0x30;
+
 pub const yield_vector = 0x31;
 pub const kick_vector = 0x32;
 
@@ -55,10 +58,25 @@ comptime {
         \\    push %r14
         \\    push %r15
         \\    mov %rsp, %rbx
-        \\    sub $528, %rsp
-        \\    and $-16, %rsp
-        \\    fxsave (%rsp)
-        \\    push %rbx
+        \\    sub zdos_fpu_room(%rip), %rsp
+        \\    and $-64, %rsp
+        \\    cmpb $0, zdos_xsave(%rip)
+        \\    je 1f
+        \\    xor %eax, %eax
+        \\    mov %rax, 512(%rsp)
+        \\    mov %rax, 520(%rsp)
+        \\    mov %rax, 528(%rsp)
+        \\    mov %rax, 536(%rsp)
+        \\    mov %rax, 544(%rsp)
+        \\    mov %rax, 552(%rsp)
+        \\    mov %rax, 560(%rsp)
+        \\    mov %rax, 568(%rsp)
+        \\    mov $7, %eax
+        \\    xor %edx, %edx
+        \\    xsave (%rsp)
+        \\    jmp 2f
+        \\1:  fxsave (%rsp)
+        \\2:  push %rbx
         \\    sub $8, %rsp
         \\    mov %rsp, %rcx
         \\    mov 120(%rbx), %rdx
@@ -71,8 +89,14 @@ comptime {
         \\    add $32, %rsp
         \\    add $8, %rsp
         \\    pop %rbx
-        \\    fxrstor (%rsp)
-        \\    mov %rbx, %rsp
+        \\    cmpb $0, zdos_xsave(%rip)
+        \\    je 3f
+        \\    mov $7, %eax
+        \\    xor %edx, %edx
+        \\    xrstor (%rsp)
+        \\    jmp 4f
+        \\3:  fxrstor (%rsp)
+        \\4:  mov %rbx, %rsp
         \\    pop %r15
         \\    pop %r14
         \\    pop %r13
@@ -175,6 +199,20 @@ pub fn setCoreIndex(i: usize) void {
     apic_ids[i] = cpu.apicId();
 }
 
+// A Windows program's thread block (TEB) as GS's base, its
+// word 0 the core's index (coreIndex's gs:0: Windows x64
+// leaves that word unused); without one, the core's slot.
+// Interrupts off
+pub fn setWindowsBlock(teb: usize) void {
+    const i = coreIndex();
+    if (teb == 0) {
+        cpu.setGsBase(@intFromPtr(&zdos_core_slots[i]));
+        return;
+    }
+    @as(*volatile u64, @ptrFromInt(teb)).* = i;
+    cpu.setGsBase(teb);
+}
+
 pub fn coreIndex() usize {
     return asm volatile ("mov %%gs:0, %[r]"
         : [r] "=r" (-> usize),
@@ -193,7 +231,7 @@ pub fn kick(i: usize) void {
 
 // A new task's first state: as if interrupted just before
 // entry(arg), on its stack, with interrupts
-// on and the x87 / SSE state as after reset
+// on and the x87 / SSE / AVX state as after reset
 pub fn newContext(top: usize, entry: *const fn (arg: usize) callconv(.c) noreturn, arg: usize) usize {
     const rsp = (top & ~@as(usize, 15)) - 8; // as after a call
     var frame: [*]u64 = @ptrFromInt(rsp - 21 * 8);
@@ -207,9 +245,10 @@ pub fn newContext(top: usize, entry: *const fn (arg: usize) callconv(.c) noretur
     frame[19] = rsp;
     frame[20] = cpu.dataSelector();
     const regs = @intFromPtr(frame);
-    const fx = (regs - 528) & ~@as(usize, 15);
+    const fx = (regs - cpu.zdos_fpu_room) & ~@as(usize, 63);
     const area: [*]u8 = @ptrFromInt(fx);
-    @memset(area[0..512], 0);
+    // xsave header zero: AVX as after reset:
+    @memset(area[0..cpu.fpu_bytes], 0);
     std.mem.writeInt(u16, area[0..2], 0x037F, .little); // FCW
     std.mem.writeInt(u32, area[24..28], 0x1F80, .little); // MXCSR
     const regs_slot: *u64 = @ptrFromInt(fx - 8);

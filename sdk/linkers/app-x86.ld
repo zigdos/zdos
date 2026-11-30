@@ -9,7 +9,8 @@ SECTIONS
         LONG(0x3350415A)    /* magic "ZAP3" */
         LONG(DEFINED(zdos_api_version) ? zdos_api_version : 1)  /* API version needed */
         LONG(DEFINED(zdos_file_version) ? zdos_file_version : 0)  /* major.minor.patch.build */
-        LONG(0)             /* keeps the QUADs aligned */
+        /* abi.ProgramFlags: kind, DPI, monitors, stack */
+        LONG(DEFINED(zdos_program_flags) ? zdos_program_flags : 0)
         QUAD(zdos_entry)
         QUAD(__app_end)
         QUAD(__rela_start)

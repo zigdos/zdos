@@ -1718,7 +1718,8 @@ fn parentOf(v: *Volume, path: []const u8, dir_ino: *u32, dir: *Inode) Error![]co
         parent_end = @intFromPtr(segment.ptr) - @intFromPtr(path.ptr);
         name = segment;
     }
-    if (name.len == 0 or name.len > 255) return error.InvalidName;
+    if (name.len > 255) return error.NameTooLong;
+    if (name.len == 0) return error.InvalidName;
     if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return error.InvalidName;
     if (std.mem.indexOfScalar(u8, name, 0) != null) return error.InvalidName;
 

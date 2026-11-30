@@ -3,6 +3,8 @@
 // firmware's drivers keep running the hardware.
 const std = @import("std");
 const uefi = std.os.uefi;
+const builtin = @import("builtin");
+const x86_cpu = @import("../../arch/x86_cpu.zig");
 
 pub const console = @import("console.zig");
 pub const storage = @import("storage.zig");
@@ -33,6 +35,9 @@ pub const power = struct {
 };
 
 pub fn init() void {
+    // AVX for programs; tasks switch only inside calls, which
+    // keep no AVX registers, so nothing more is saved:
+    if (builtin.cpu.arch == .x86_64) _ = x86_cpu.enableAvx();
     console.init();
     // The firmware resets the machine after 5
     // minutes unless the watchdog is disabled

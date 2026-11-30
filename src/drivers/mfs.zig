@@ -1198,7 +1198,16 @@ fn same(a: []const u8, b: []const u8) bool {
     return std.mem.eql(u8, a, b);
 }
 
-fn lookup(v: *Volume, dir_ino: u32, name: []const u8) Error!u32 {
+// A name as Minix 3 keeps it: its first 60 bytes (MFS search_dir,
+// on create and lookup alike, so a longer name still finds its
+// file); over 255 bytes (its VFS NAME_MAX) refused
+fn stored(name: []const u8) Error![]const u8 {
+    if (name.len > 255) return error.NameTooLong;
+    return name[0..@min(name.len, 60)];
+}
+
+fn lookup(v: *Volume, dir_ino: u32, full: []const u8) Error!u32 {
+    const name = try stored(full);
     const d = try inode(v, dir_ino);
     if (d.mode & 0xf000 != 0x4000) return error.NotADirectory;
     if (name.len <= 60) {
@@ -1247,8 +1256,9 @@ fn finishDirEntryInsert(v: *Volume, dir_ino: u32, d: *Inode, name: []const u8, p
     rememberDirectoryCursor(v, dir_ino, pos);
 }
 
-fn putDirEntry(v: *Volume, dir_ino: u32, name: []const u8, target: u32) Error!void {
-    if (name.len == 0 or name.len > 60 or std.mem.indexOfAny(u8, name, "/\\\x00") != null) return error.InvalidName;
+fn putDirEntry(v: *Volume, dir_ino: u32, full: []const u8, target: u32) Error!void {
+    const name = try stored(full);
+    if (name.len == 0 or std.mem.indexOfAny(u8, name, "/\\\x00") != null) return error.InvalidName;
     var d = try inode(v, dir_ino);
     if (d.mode & 0xf000 != 0x4000) return error.NotADirectory;
     var ent = [_]u8{0} ** 64;
@@ -1329,8 +1339,8 @@ fn trimSeparators(path: []const u8) []const u8 {
 fn parent(v: *Volume, path: []const u8) Error!struct { ino: u32, name: []const u8 } {
     const p = trimSeparators(path);
     const i = std.mem.lastIndexOfAny(u8, p, "/\\");
-    const name = if (i) |at| p[at + 1 ..] else p;
-    if (name.len == 0 or name.len > 60 or same(name, ".") or same(name, "..")) return error.InvalidName;
+    const name = try stored(if (i) |at| p[at + 1 ..] else p);
+    if (name.len == 0 or same(name, ".") or same(name, "..")) return error.InvalidName;
     const parent_path = if (i) |at| p[0..at] else "";
     const pino = if (parent_path.len == 0) 1 else try resolve(v, parent_path);
     const pi = try inode(v, pino);

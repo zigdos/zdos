@@ -30,6 +30,7 @@ pub fn errorCode(err: Error) abi.ErrorCode {
         error.InvalidHandle => .invalid_handle,
         error.OutOfMemory => .out_of_memory,
         error.InvalidName => .invalid_name,
+        error.NameTooLong => .name_too_long,
         error.DeviceError => .device_error,
         error.NotSupported => .not_supported,
         error.NotADirectory => .not_a_directory,

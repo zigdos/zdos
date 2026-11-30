@@ -5,6 +5,7 @@
 // the firmware left (xAPIC or x2APIC).
 const std = @import("std");
 const port = @import("../../arch/x86_port.zig");
+const x86_cpu = @import("../../arch/x86_cpu.zig");
 const mmio = @import("../../arch/mmio.zig");
 const acpi = @import("acpi.zig");
 const clock = @import("clock.zig");
@@ -39,6 +40,13 @@ const InterruptFrame = extern struct {
 
 const Interrupt = std.builtin.CallingConvention{ .x86_64_interrupt = .{} };
 
+// The switch's FPU area (switch_x86_64.zig): xsave's, with
+// x87, SSE and AVX, when the CPU has AVX, else fxsave's; room
+// is what its stub reserves for it
+pub export var zdos_xsave: u8 = 0;
+pub export var zdos_fpu_room: u64 = 528;
+pub var fpu_bytes: usize = 512;
+
 var idt: [256]IdtEntry align(16) = undefined;
 var x2apic = false;
 var lapic_base: usize = 0; // xAPIC: the registers' address
@@ -52,6 +60,12 @@ pub fn init() bool {
         : [p] "r" (&mxcsr),
         : "memory"
     );
+    const avx = x86_cpu.enableAvx();
+    if (avx >= 576) {
+        fpu_bytes = avx;
+        zdos_fpu_room = (avx + 15) & ~@as(u64, 15);
+        zdos_xsave = 1;
+    }
     const cs = asm volatile ("mov %%cs, %[r]"
         : [r] "=r" (-> u16),
     );
@@ -452,9 +466,11 @@ pub fn sendIpi(id: u32, low: u32) void {
     // //if (f & 0x200 != 0) asm volatile ("sti" ::: "memory");
 }
 
-// A started core's local APIC: x2APIC mode as on core 0, then
-// on (its spurious vector); it gets no timer: IPIs wake it
+// A started core's AVX and local APIC: as on core 0 (x2APIC
+// mode), then on (its spurious vector); it gets no timer: IPIs
+// wake it
 pub fn initOtherCore() void {
+    if (zdos_xsave != 0) _ = x86_cpu.enableAvx();
     if (x2apic) wrmsr(apic_base_msr, rdmsr(apic_base_msr) | (1 << 10) | (1 << 11));
     apicWrite(reg_spurious, 0x100 | spurious_vector);
 }
@@ -626,7 +642,10 @@ export fn zdos_metal_fault(stack: *ExceptionStack) callconv(.c) void {
     );
     // Off the stack's end (its guard): the kernel's part runs on the spare
     const overflow = if (v == 14) memory.guardAt(cr2) else null;
-    fault.last = .{ .signal = sig, .what = if (overflow != null) "Stack overflow" else exception_names[v], .pc = stack.frame.rip, .addr = if (v == 14) cr2 else 0 };
+    // the callers read from sp: an overflow's from just above
+    // the guard (not in it):
+    const sp = if (overflow) |g| g + memory.granule() else stack.frame.rsp;
+    fault.last = .{ .signal = sig, .what = if (overflow != null) "Stack overflow" else exception_names[v], .pc = stack.frame.rip, .addr = if (v == 14) cr2 else 0, .sp = sp };
     stack.frame.rip = @intFromPtr(&fault.entry);
     const below = (stack.frame.rsp -% 128 -% fault.gap) & ~@as(u64, 15);
     const top = overflow orelse memory.guardAt(below) orelse below;

@@ -1,6 +1,7 @@
 // USB disks plugged in and pulled out (metal): a task woken by
 // the USB interrupt mounts or lets go of their volumes, gives
-// new ones letters and says so on the console.
+// new ones letters and says so on the console; serial adapters'
+// COM numbers too.
 const std = @import("std");
 const platform = @import("../platform.zig");
 const storage = platform.storage;
@@ -23,6 +24,7 @@ fn taskMain(_: usize) callconv(.c) noreturn {
         const seen = storage.hotplug_news.load(.acquire);
         _ = tasks.enterKernel();
         update();
+        serialNews();
         tasks.leaveKernel();
         _ = tasks.waitObjectSince(storage.hotplug_news, null, storage.hotplug_news, seen);
         // The debounce after a connect; news of a few ports taken together
@@ -49,6 +51,21 @@ fn update() void {
         const info = storage.volumeInfo(c.vol) orelse continue;
         var size_buf: [16]u8 = undefined;
         con.printf("USB: {c}: ({s}, {s})\n", .{ d.letter, info.fs_name, sizeText(info.size, &size_buf) });
+    }
+}
+
+// "USB: COM3 (FT232R USB UART)", "USB: COM3 removed"
+fn serialNews() void {
+    if (comptime !platform.has_usb_serial) return;
+    const us = platform.usb_serial;
+    var news: [8]us.News = undefined;
+    for (news[0..us.news(&news)]) |x| {
+        if (con.getCursor().col != 0) con.print("\n");
+        if (!x.came) {
+            con.printf("USB: COM{d} removed\n", .{x.com + 1});
+            continue;
+        }
+        con.printf("USB: COM{d} ({s})\n", .{ x.com + 1, std.mem.sliceTo(&x.name, 0) });
     }
 }
 

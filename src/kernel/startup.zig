@@ -1,7 +1,7 @@
 // Kernel startup: drives, variables, SYSTEM.CFG, drivers, the
 // network and services, then the command interpreter (SHELL= or
 // COMSPEC=), restarted whenever it ends;
-// LOGIN.APP WITH LOGIN=true.
+// LOGIN.APP with LOGIN=true. GUI=true: ZWIN.APP first.
 const std = @import("std");
 const platform = @import("../platform.zig");
 const con = @import("console.zig");
@@ -74,6 +74,7 @@ pub fn run() noreturn {
     serial.start(); // the serial console by its interrupt (BIOS, metal)
     setPlatform();
     setUser();
+    setPrograms();
     services.start(); // SERVICES.CFG
     // The other cores run tasks too (metal): CORES= says how
     // many in all (1: core 0 alone, as before), default all;
@@ -86,6 +87,10 @@ pub fn run() noreturn {
     var name: []const u8 = config.interpreter() orelse &default_name;
     var restarted = false;
     const login = if (env.get("LOGIN")) |v| std.ascii.eqlIgnoreCase(v, "true") else false;
+    if (if (env.get("GUI")) |v| std.ascii.eqlIgnoreCase(v, "true") else false) {
+        // after AUTOEXEC.CMD the shell skips it:
+        restarted = runGui(locate(name), login);
+    }
     while (true) {
         const path = locate(name);
         var login_buf: [fs.max_path + 2]u8 = undefined;
@@ -104,6 +109,7 @@ pub fn run() noreturn {
                 con.printf(" ({s})\n", .{switch (result) {
                     .not_found => "not found",
                     .not_program, .invalid => "not a ZDOS program",
+                    .too_new => "made for a newer ZDOS",
                     .no_memory, .too_deep => "not enough memory",
                     .failed => |err| fs.message(err),
                     .exited => unreachable,
@@ -113,6 +119,54 @@ pub fn run() noreturn {
                 if (typed.len > 0) name = typed;
             },
         }
+    }
+}
+
+// GUI=true: AUTOEXEC.CMD (with LOGIN=true the logon's),
+// then \SYSTEM\ZWIN.APP, restarted when it ends. Returns
+// for the text console: no true-color screen or ZWIN, or
+// three ends within 30 s. True if AUTOEXEC.CMD ran.
+fn runGui(interp: ?[]const u8, login: bool) bool {
+    var ran = false;
+    if (!login) if (interp) |p| {
+        if (std.ascii.eqlIgnoreCase(std.fs.path.basenameWindows(p), "COMMAND.APP")) {
+            _ = loader.runPath(p, "-a");
+            ran = true;
+        }
+    };
+    const s = platform.graphics.screen();
+    if (s == null or !s.?.true_color) {
+        con.print("GUI=true: no true-color screen; the text console instead\n");
+        return ran;
+    }
+    var path_buf: [32]u8 = undefined;
+    const d = fs.bootDrive() orelse return ran;
+    const zwin = std.fmt.bufPrint(&path_buf, "{c}:\\SYSTEM\\ZWIN.APP", .{d.letter}) catch return ran;
+    var ends = [_]u64{ 0, 0, 0 }; // the last three, oldest first
+    var count: usize = 0;
+    while (true) {
+        switch (loader.runPath(zwin, "")) {
+            .exited => |code| con.printf("\nThe window server ended (exit code {d})\n", .{code}),
+            else => |result| {
+                con.printf("GUI=true: {s}: {s}; the text console instead\n", .{ zwin, switch (result) {
+                    .not_found => "not found",
+                    .not_program, .invalid => "not a ZDOS program",
+                    .too_new => "made for a newer ZDOS",
+                    .no_memory, .too_deep => "not enough memory",
+                    .failed => |err| fs.message(err),
+                    .exited => unreachable,
+                } });
+                return ran;
+            },
+        }
+        std.mem.copyForwards(u64, ends[0..2], ends[1..3]);
+        ends[2] = platform.clock.millis();
+        count += 1;
+        if (count >= 3 and ends[2] - ends[0] <= 30_000) {
+            con.print("It ended three times within 30 seconds; the text console instead\n\n");
+            return ran;
+        }
+        con.print("Starting it again\n");
     }
 }
 
@@ -181,6 +235,29 @@ fn setUser() void {
     var buf: [fs.max_path + 2]u8 = undefined;
     const home = std.fmt.bufPrint(&buf, "{c}:{s}", .{ d.letter, path.slice() }) catch return;
     env.set("HOME", home) catch {};
+}
+
+// Windows' Program Files unless SYSTEM.CFG set it: ProgramFiles
+// and its other names \PROGRAMS on the boot drive (made if
+// missing), CommonProgramFiles and its \PROGRAMS\COMMON
+fn setPrograms() void {
+    const d = fs.bootDrive() orelse return;
+    var path: fs.Path = .{};
+    path.set("\\PROGRAMS");
+    fs.makeDir(d, &path) catch {};
+    var pb: [16]u8 = undefined;
+    const programs = std.fmt.bufPrint(&pb, "{c}:\\PROGRAMS", .{d.letter}) catch return;
+    var cb: [24]u8 = undefined;
+    const common = std.fmt.bufPrint(&cb, "{c}:\\PROGRAMS\\COMMON", .{d.letter}) catch return;
+    const vars = [_][2][]const u8{
+        .{ "ProgramFiles", programs },
+        .{ "ProgramFiles(x86)", programs },
+        .{ "ProgramW6432", programs },
+        .{ "CommonProgramFiles", common },
+        .{ "CommonProgramFiles(x86)", common },
+        .{ "CommonProgramW6432", common },
+    };
+    for (vars) |v| if (env.get(v[0]) == null) env.set(v[0], v[1]) catch {};
 }
 
 // LOGIN.APP in the interpreter's folder, if there

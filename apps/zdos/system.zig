@@ -46,8 +46,18 @@ pub fn termCreate(cols: u32, rows: u32) Error!File {
     return .{ .handle = h };
 }
 
+// Its tasks may show graphics (CONSOLE, TERM)
+pub fn termSetLocal(t: File) Error!void {
+    return zdos.check(api().system.term_set_local(t.handle));
+}
+
 pub fn termResize(t: File, cols: u32, rows: u32) Error!void {
     return zdos.check(api().system.term_resize(t.handle, cols, rows));
+}
+
+// Resized, its lines rewrapped: the cursor now at col, row
+pub fn termResizeAt(t: File, cols: u32, rows: u32, col: u32, row: u32) Error!void {
+    return zdos.check(api().system.term_resize_at(t.handle, cols, rows, col, row));
 }
 
 
@@ -784,6 +794,25 @@ pub fn pipe() Error!struct { read: i32, write: i32 } {
     var h: [2]i32 = undefined;
     try zdos.check(api().files.pipe(&h));
     return .{ .read = h[0], .write = h[1] };
+}
+
+// SERVICES: SERVICES.CFG's programs, run by ZDOS as root apart
+// from any session; start and stop for admins
+
+pub const ServiceInfo = @import("abi").ServiceInfo;
+
+// The index-th of SERVICES.CFG; null past the last
+pub fn serviceInfo(index: u32) ?ServiceInfo {
+    var out: ServiceInfo = .{};
+    return if (api().services.info(index, &out)) out else null;
+}
+
+pub fn serviceStart(name: []const u8) Error!void {
+    return zdos.check(api().services.start(name.ptr, name.len));
+}
+
+pub fn serviceStop(name: []const u8) Error!void {
+    return zdos.check(api().services.stop(name.ptr, name.len));
 }
 
 // KEYBOARD LAYOUTS

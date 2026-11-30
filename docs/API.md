@@ -2,7 +2,7 @@
 
 The functions of the program interface. Writing programs: [DEVELOPER.md](DEVELOPER.md).
 
-All functions are reached through their groups (`src/kernel/abi.zig`, mirrored by `sdk/src/zdos.h`). Names below are the Zig wrappers of `apps/zdos/zdos.zig`, with the C form written with its group: `files->open(...)` is `zdos->files->open(...)`.
+The API's version is 2 (ZDOS 0.3; 1 was 0.2's): a program declares the one it needs ([DEVELOPER.md](DEVELOPER.md#the-app-program-format)), 1 by default. All functions are reached through their groups (`src/kernel/abi.zig`, mirrored by `sdk/src/zdos.h`). Names below are the Zig wrappers of `apps/zdos/zdos.zig`, with the C form written with its group: `files->open(...)` is `zdos->files->open(...)`.
 
 ## Console and keyboard
 
@@ -11,7 +11,7 @@ All functions are reached through their groups (`src/kernel/abi.zig`, mirrored b
 - `readKey()` -> `Key` (C: `console->read_key()` -> `zdos_key`): wait for a key press.
 - `pollKey()` -> `?Key` (C: `console->poll_key(&key)`): a key press if one is waiting, else return at once.
 - `setCtrlC(as_key)` (C: `programs->set_ctrl_c(as_key)`): `true` makes Ctrl+C an ordinary key for this program; `false`, the default, lets it end the program.
-- `editLine(row)` (C: `console->edit_line(row)`): a line editor's line starts at screen row `row` (null / -1: done). Other tasks' output then goes there and `readKey` gives `Scan.redraw`: print the prompt and the line again.
+- `editLine(row)` (C: `console->edit_line(row)`): a line editor's line starts at screen row `row` (null / -1: done). Other tasks' output then goes there and `readKey` gives `Scan.redraw`: print the prompt and the line again. On a terminal resized with `termResizeAt`, `readKey` gives `Scan.resized`: the terminal rewrapped the line, the cursor is where it put it.
 
 **Ctrl+C** ends a program (exit code 255) at its next `print`, `read_key`, `poll_key`, `read_input` or `sleep`, or while it waits in `poll`. After `setCtrlC(true)` `read_key` returns it as character 3, until the program ends (C: `signal(SIGINT, ...)`).
 
@@ -63,8 +63,18 @@ Blocks still allocated when the program ends are freed by zdos.
 - `file.commit()` (C: `files->commit(h)`): write the size and date to the disk now, as closing does, and empty the drive's write cache, so the data survives a reset while the file stays open (`fsync`); an ext2 or Minix volume is marked clean too. Files only (`InvalidHandle` for pipes and folders).
 - `file.close()` (C: `files->close(h)`): close; also for directories. Closing a written file writes its size and date; `file.closeChecked()` / `last_error` say whether that worked.
 - `delete(path)` (C: `files->delete_file(path, len)`): delete a file (a folder: `IsADirectory`, see `deleteTree`).
+- `files->changes()` -> pointer to a counter (C and the API table; null from an older ZDOS): grows with every change to a file or folder on any drive (made, written, resized, deleted, renamed, attributes, times, mode, owner). Wait on it with `futex_wait` while it holds the value read, then look again. `KERNEL.ZDL`'s folder watches and change notifications use it.
 
 Paths work as in the shell, with `/` or `\`, also as `/E:/DOCS/X.TXT`: up to 1024 bytes of UTF-8, names up to 255 characters. Up to 128 files and directories can be open at once.
+
+**COM ports** (x86 BIOS and metal): `open("COM1")` ... `"COM9"` (also `/dev/ttyS0` ...) opens the port, one program's at a time (`AccessDenied` for a second open). COM1 to COM4 are the PC's 16550s. COM1 is free only with `SERIAL=off`, otherwise the serial console keeps it ([CONFIG.md](CONFIG.md)). Reads and writes go through 4 KiB buffers, moved by the port's interrupt.
+
+On metal, USB serial adapters take the lowest COM numbers no 16550 has, usually COM3, and get the same number when plugged in again ([DRIVERS.md](DRIVERS.md#usb-serial)). `/dev/ttyUSB0` and `/dev/ttyACM0` are the first adapter. A write to an adapter returns once its bytes are sent; a read on one that was pulled out returns what came before.
+- `file.serial()` -> `Error!SerialConfig` (C: `files->serial(h, ZDOS_SERIAL_GET, &cfg)`): the speed (50 to 115200 baud, to 3000000 on adapters), data bits, parity, stop bits, the lines (DTR, RTS out; CTS, DSR, RI, DCD in), the bytes waiting either way.
+- `file.setSerial(cfg)` (C: `ZDOS_SERIAL_SET`): sets them, with when a read returns: once `len` bytes came, after `read_total_ms` (0: what is there now), `read_interval_ms` after a byte without another, or with `read_any` as soon as one is there.
+- `file.serialOp(op)` (C: `ZDOS_SERIAL_PURGE_RX`, `PURGE_TX`, `BREAK_ON`, `BREAK_OFF`): drops what is buffered, or holds a break on the line.
+
+The C library maps `termios` onto them (`cfsetospeed`, `CSIZE`, `PARENB`, `CSTOPB`, `VMIN`, `VTIME`, `tcflush`, `tcdrain`, `tcsendbreak`, `TIOCMGET` ...), `KERNEL.ZDL` Windows' comm calls (`SetCommState`, `SetCommTimeouts`, `PurgeComm`, `WaitCommEvent` ...). No hardware or XON/XOFF handshake.
 
 ## Directories and drives
 
@@ -173,7 +183,7 @@ For command interpreters and system tools. Zig programs import `apps/zdos/system
 - `catchCtrlC(on)` (C: `system->catch_ctrl_c(on)`): Ctrl+C neither ends the program nor is a key; ZDOS shows `^C` and remembers it. Programs started meanwhile end on Ctrl+C as usual. `read_key` still returns it when it is the key waited for.
 - `ctrlCPressed(clear)` (C: `system->ctrl_c_pressed(clear)`): whether Ctrl+C was pressed (while caught, or ending a program this one started); `clear` forgets it.
 - `pushVars()`, `popVars()` (C: `system->push_vars()`, `pop_vars()`): variable scopes, as batch files have: `setVar` sets in the top one, `getVar` looks there first. A program drops only scopes it pushed; at most 16.
-- `termCreate(cols, rows)` -> `Error!File` (C: `system->term_create`): a remote console, as SSHD's sessions: reading gives what its tasks print as VT100, writing types keys; tasks started with `SpawnOptions.term` live there. Closing it sends them SIGHUP; `termResize` sends SIGWINCH.
+- `termCreate(cols, rows)` -> `Error!File` (C: `system->term_create`): a remote console, as SSHD's sessions: reading gives what its tasks print as VT100, writing types keys; tasks started with `SpawnOptions.term` live there. Closing it sends them SIGHUP; `termResize` sends SIGWINCH; `termResizeAt(cols, rows, col, row)` (C: `system->term_resize_at`) too, from a terminal that rewrapped its lines, with its cursor's new place (a line editor gets `Scan.resized`).
 - `driveAt(index)` -> `?DriveInfo` (C: `drives->at(index, &info)`): every drive, also those without a letter (letter 0), as `DRIVES` shows them.
 - `assignLetters()` (C: `drives->assign_letters()`): give the drives without a letter one, until restart (`DISKLET`); returns how many. Root only (0 and `AccessDenied`).
 - `eject(letter)` (C: `drives->eject`): writes the drive's disk out and lets it go (metal USB disks); `AccessDenied` for the boot disk or with a file open for writing.
@@ -205,7 +215,7 @@ Programs running at the same time, as tasks (group `tasks`), on every edition; a
 - `cpuTimes()`, `taskInfo(index)` (C: `times`, `info`): the CPU load and the task list, for TOP and PS.
 - `Mutex.create()`, `lock()`, `tryLock()`, `unlock()`, `destroy()` (C: `tasks->mutex_create()` …): with priority inheritance; a program's mutexes go when it ends.
 
-**Threads** (group `threads`): `threadCreate(entry, arg, stack_size, priority)` runs a function of the program as a task of its own; `threadJoin`, `threadDetach`, `threadExit`; `set_local` / `local` keep a value per thread. `Cond` and `Semaphore`, both with an optional timeout. Futexes (C: `threads->futex_wait`, `futex_wake`, `futex_requeue`; Zig `sys.futexWait`, `sys.futexWake`) as Linux's `FUTEX_WAIT_BITSET`, `WAKE_BITSET`, `CMP_REQUEUE`; `futex_wait` returns its error code (and sets `last_error`, which threads share). The C library's pthreads and `syscall(SYS_futex)` are built on them. `exit` in a thread ends the program.
+**Threads** (group `threads`): `threadCreate(entry, arg, stack_size, priority)` runs a function of the program as a task of its own; `threadJoin`, `threadDetach`, `threadExit`; `set_local` / `local` keep a value per thread. `Cond` and `Semaphore`, both with an optional timeout. Futexes (C: `threads->futex_wait`, `futex_wake`, `futex_requeue`; Zig `sys.futexWait`, `sys.futexWake`) as Linux's `FUTEX_WAIT_BITSET`, `WAKE_BITSET`, `CMP_REQUEUE`; `futex_wait` returns its error code (and sets the thread's `last_error`). The C library's pthreads and `syscall(SYS_futex)` are built on them. `exit` in a thread ends the program. `threads->set_windows_block(teb)`: the calling thread's Windows thread block for `KERNEL.ZDL` (x86's FS base, x86-64's GS base; 0 none; false on ARM64 and UEFI); new threads and programs start without one.
 
 **POSIX paths**: exactly `/dev/null`, `/dev/tty`, `/dev/stdin`, `/dev/stdout`, `/dev/stderr` are devices; `/tmp` is the `TEMP` folder. Other paths starting with `/` are on the current drive, and `/C:/DOCS` is `C:\DOCS`.
 
@@ -217,9 +227,13 @@ Programs running at the same time, as tasks (group `tasks`), on every edition; a
 
 **Locks** (group `files`): `lock(handle, offset, length, flags, timeout_ms)` / `unlock(handle, offset, length)`, byte ranges as Windows' `LockFileEx`: shared or `exclusive`, the handle's own (and its `dup` copies'), gone when they close; `length` 0 runs to the end, however far the file grows. Another handle's lock in the way: a wait up to `timeout_ms` (0: `WouldBlock` at once). Advisory: reads and writes don't look at them. C's `flock` is built on them.
 
-**Pipes, dup, poll** (group `files`): `pipe()` gives two ends between tasks (64 KiB; `BrokenPipe` and SIGPIPE with no reader); `dup`, `poll`; `queue_create` / `queue_events`, event queues as epoll, over sockets, pipe ends and `threads->counter_create`'s counters (eventfd).
+**Pipes, dup, poll** (group `files`): `pipe()` gives two ends between tasks (64 KiB; `BrokenPipe` and SIGPIPE with no reader); `dup`, `poll`; `queue_create` / `queue_events`, event queues as epoll, over sockets, pipe ends and `threads->counter_create`'s counters (eventfd); `queue_watch` adds watches that aren't handles: a futex word (ready while it doesn't hold a value, told by `futex_wake`) and a task (ready once it has ended), so one wait covers them all (KERNEL.ZDL's `WaitForMultipleObjects` with processes, WS2.ZDL's event sockets).
 
 **Signals** (group `signals`, POSIX numbers): `signalSend(task, sig)`, to tasks of the same user, any as root; `set_handler`, `mask`, `pending`, `alarm(ms)`, `wait(mask)`. Without a handler SIGCHLD, SIGURG, SIGWINCH and SIGCONT are ignored, SIGSTOP / SIGTSTP stop the task until SIGCONT, the rest end the program with 128 + the signal. A signal ends waits with `Interrupted`.
+
+## Services (system.zig)
+
+`SERVICES.CFG`'s programs (group `services`), run by ZDOS as root, apart from any session: started at boot when their line says `true`, or later by `serviceStart(name)` (C: `services->start`), stopped by `serviceStop(name)` (TERM to its task). Both are for admins (`AccessDenied`); a service running already, or not running, is no error; one not in `SERVICES.CFG` is `NotFound`. `serviceInfo(index)` (C: `services->info`) gives the index-th line's name, whether it starts at boot, and its task while it runs; null past the last. Settings' Services page uses them.
 
 ## Other CPU cores (system.zig)
 
@@ -234,7 +248,7 @@ Jobs on the other cores (group `cores`), sharing the program's memory. A job mus
 `NAME.ZDL`, looked for in the program's folder, then in `\LIBS` on the boot drive (never the current folder). The program format with an export table instead of an entry point (`sdk/linkers/lib-*.ld`): `slots`, then function pointers, which only grow at the end.
 
 - `loadLibrary(name)` -> `Error!*const anyopaque` (C: `programs->load_library`): the export table; `zdos.library(T, name)` gives it as the extern struct `T`, slots an older library lacks failing with `NotSupported`.
-- **Shared** (`export const zdos_library_shared`): one copy for every program, so no changing global state; callers pass their memory. **Per program** (default): a copy each, for libraries with globals.
+- **Shared** (`export const zdos_library_shared`): one copy for every program, so no changing global state; callers pass their memory. **Per program** (default): a copy each, for libraries with globals. A program may hold any number of per-program libraries and up to 256 shared ones; up to 256 shared files are loaded at once (`TooManyOpen`).
 - `zdos_library_init(start)`, if exported, runs once per load.
 - **Import stubs** let C programs call a library's functions by name: `sdk/bin/zdos-stubs`. Making a library, in C or Zig: [ZDL.md](ZDL.md).
 - A C library has its own copy of the C library: its descriptors, `FILE` streams and `atexit` are its own; `malloc` / `free` are the program's. Per program, threads and `errno` are the program's too; a shared one opens files through ZDOS's handles, not `FILE` streams ([ZDL.md](ZDL.md)).
@@ -260,10 +274,12 @@ Each program in graphics has a tab: its own screen, mode, palette and last pictu
 - `end()` (C: `gfx->end()`): back to the text screen as it was. ZDOS does it too when the program ends.
 - `screen()` -> `Error!ScreenInfo` (C: `gfx->screen`): the screen's `width`, `height` and `true_color`; a picture that size is shown 1:1, one half as wide and high doubled. BIOS: the largest true-color VESA mode up to 1024×768 (without VESA 320×200, not true color).
 - `beginRgb(width, height)`, `drawRgb(pixels)` (C: `begin_rgb`, `draw_rgb`): a true-color picture of `0x00RRGGBB` pixels; on BIOS in the smallest true-color VESA mode it fits (`NotSupported` without VESA).
+- `drawRgbRect(pixels, x, y, w, h)` (C: `gfx->draw_rgb_rect`): as `drawRgb`, but only that rectangle of the picture goes to the screen (cut to the picture): double buffering with dirty rectangles.
+- `waitInput(ms)` -> `Error!bool` (C: `gfx->wait_input(ms)`): waits until key events, typed characters or the mouse may wait for this program, at most `ms` (`wait_forever`, C `ZDOS_WAIT_FOREVER`: no limit); false when the time ran out. Unread input wakes it again at once. Where the platform can't tell (UEFI, BIOS), it returns after about 10 ms.
 - `modes(buf)` (C: `gfx->modes(sizes, max)`): the screen modes the firmware offers (`ScreenSize`: width, height), smallest first, as many as fit; C returns how many there are. BIOS: 320 x 200, 640 x 480 and the VESA modes. `SCREEN` lists them.
 - `keyEvent()` -> `Error!?KeyEvent` (C: `gfx->key_event`): the next key going down or up: its set 1 scan code (E0 keys as `0xE000 | code`, the same on every layout), `pressed`, `repeat`, `mods`. Keys read this way no longer reach `readKey`.
 - `mouse()` -> `Error!Mouse` (C: `gfx->mouse`): the movement since the last call (`dx`, `dy`), `wheel` and `buttons`; `NotSupported` without a mouse.
-- `arrow`, `drawArrow(...)`, `small_arrow`, `drawSmallArrow(...)` (Zig): the arrow cursors from `icons/`, drawn into a picture; ZDOS draws no pointer itself.
+- `arrow`, `drawArrow(...)`, `small_arrow`, `drawSmallArrow(...)` (Zig): the arrow cursors from `icons/`, drawn into a picture; `handOf(size)`, `ibeamOf(size)` the hand (links) and the I-beam (text) as rows with their point; ZDOS draws no pointer itself.
 
 ```zig
 const gfx = @import("zdos/gfx.zig");
@@ -282,11 +298,24 @@ gfx.draw(&picture);      // picture: [320 * 200]u8
 | `keyEvent`             | yes                | `NotSupported`          |
 | `mouse`                | PS/2, USB via BIOS | firmware USB, 2 buttons |
 
+### The window server (display.zig)
+
+Group `display`, for the window server (ZWIN): one root program claims it until it ends. Graphics programs' tabs become its spaces.
+
+- `claim()`: this program becomes the window server (`AccessDenied` if not root, `AlreadyExists` if another is). From then on Alt+Tab and Win+Tab bring its tab to the front and send it `switch_key`, or reach it as key events while its tab is in front; Ctrl+Alt+F12 shows the text console; a tab closing in front gives the screen to the server's.
+- `setHold(on)`: while on (locked, logon screen), programs starting graphics stay behind.
+- `publish(data)`: the server's memory for its clients (cleared when it ends); `server()`: what it published, for any program (null: no server); `notify()`: wakes the server's `waitInput`, for any program (a request waits).
+- `tabCount()`, `tabInfo(index)` -> `TabInfo` (`id`, `task`, `width`, `height`, `kind`, `front`, `server`, `title()`): the tabs, in the order they came.
+- `showTab(id)`: a tab to the front; 0 the text console.
+- `tabPicture(id, pixels, width, height)`: a tab's last picture, scaled to `width` x `height` (nearest pixel), for previews.
+- `nextEvent()` -> `?Event` (`kind`, `id`, `arg`): `tab_added`, `tab_removed`, `tab_changed` (title or size), `front_changed` (0: the console), `switch_key` (`arg`: modifiers), `task_ended`, `program_ended` (`id`: its `programId`, `arg`: its task), `lost` (more than 64 waited). They wake `gfx.waitInput`.
+- `programId()`: the calling program's id, never 0 nor reused; any program may ask.
+
 ## Network (net.zig)
 
 TCP/IP over IPv4 (lwIP in the kernel), group `net`, when `SYSTEM.CFG` has `NETWORK=true` ([Network](NETWORK.md)); without it the calls fail with `NetworkDown`. Zig programs import `apps/zdos/net.zig`; C programs use the usual socket functions (`sys/socket.h`, `netdb.h`), or the group directly. Addresses are `NetAddress`: `addr` as written (`.{ 192, 168, 0, 1 }`) and `port`.
 
-- `info()`, `interface(i)`, `route(i)` (C: `net->info`, `interface`, `route`): the interfaces (card, MAC, flags, addresses, DNS, DHCP lease, counters) and routes. `renew(ms)`, `release()`: DHCP again, or give the addresses up.
+- `info()`, `interface(i)`, `route(i)` (C: `net->info`, `interface`, `route`): the interfaces (card, MAC, flags, addresses, DNS, DHCP lease, counters) and routes. `renew(ms)`, `release()`: DHCP again, or give the addresses up. `setAddress(n, dhcp, address, mask, gateway)`, `setDns(servers)` (C: `set_address`, `set_dns`; admins): card n's interface and the DNS servers until the next start.
 - `resolve(name)` -> `[4]u8` (C: `net->resolve(name, len, out)`): an address written out, `localhost`, `HOSTS.CFG`, then DNS; `HostNotFound`.
 - `ping(addr, seq, size, ttl, timeout_ms)` -> `PingReply`: one echo request; `result` reply, unreachable or TTL expired, `rtt_ms`, `ttl`, `from`; `TimedOut` without an answer.
 - `arpEntry(i)`, `arpAdd(addr, mac)`, `arpRemove(addr or null for all)`; `connection(i)`: the ARP table and the TCP/UDP sockets (for `ARP`, `NETSTAT`). Adding and removing ARP entries is for admins.
@@ -304,7 +333,7 @@ Group `sound`. Zig programs import `apps/zdos/sound.zig`; C programs use `zdos->
 Every call that can fail records why, *none* when it works; calls that can't fail leave it alone. Each program has its own code.
 
 - Zig: failed calls return a `zdos.Error`; `zdos.lastErrorCode()` gives the raw code.
-- C: `programs->last_error()` -> `zdos_error`, read right after the failed call, before anything else that can fail (`close` too).
+- C: `programs->last_error()` -> `zdos_error`, the calling thread's, read right after the failed call, before anything else that can fail (`close` too).
 - `zdos.message(err)` (C: `zdos_error_message(code)`): the text the shell shows, `Access denied`, `Disk full` ...
 
 The codes, with their C name, number and the `errno` the SDK and MicroPython translate them into:

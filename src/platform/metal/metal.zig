@@ -47,6 +47,8 @@ const paging = @import("paging.zig");
 const screen_mode = @import("../uefi/screen_mode.zig");
 const early_config = @import("early_config.zig");
 pub const serial = @import("serial.zig");
+// USB serial adapters as COM ports (kernel/comports.zig)
+pub const usb_serial = @import("usbserial.zig");
 
 pub const name = "METAL";
 pub const config = @import("config.zig");

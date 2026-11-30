@@ -97,8 +97,8 @@ pub const cpuName = @import("x86_cpu.zig").name;
 // ZDOS uses neither and runs one program at a time, so
 // only the settings are saved around a program. CR0:
 // EM off, MP and NE on (#MF, vector 16); CR4: OSFXSR and
-// OSXMMEXCPT (#XM, vector 19). fninit and the reset
-// MXCSR mask every error.
+// OSXMMEXCPT (#XM, vector 19), and AVX if the CPU has it.
+// fninit and the reset MXCSR mask every error.
 pub fn enableFpu() void {
     var cr0: u32 = undefined;
     asm volatile ("mov %%cr0, %[r]"
@@ -123,7 +123,18 @@ pub fn enableFpu() void {
         :
         : [r] "r" (cr4),
     );
+    const avx = @import("x86_cpu.zig").enableAvx();
+    if (avx >= 576) {
+        fpu_bytes = avx;
+        zdos_bios_fpu_room = (avx + 15) & ~@as(u32, 15);
+    }
 }
+
+// The switch's FPU area (bios/switching.zig): xsave's when
+// enableFpu turned AVX on (CR4.OSXSAVE), room what its stub
+// reserves for it
+pub export var zdos_bios_fpu_room: u32 = 512;
+pub var fpu_bytes: usize = 512;
 pub const timestamp_is_cpu_clock = true;
 
 // GS: stage 2's GDT entry 0x28 gets the thread
@@ -147,6 +158,60 @@ pub fn setThreadPointer(tp: usize) void {
     reloadThreadPointer();
 }
 
+// FS: a Windows program's thread block (TEB), entry 0x30 as
+// GS's; without one, the flat data segment
+const teb_selector = 0x30;
+var windows_blocks = [_]usize{0} ** max_tls_cores;
+
+pub fn setWindowsBlock(teb: usize) void {
+    const flags = asm volatile ("pushfl; cli; popl %[f]"
+        : [f] "=r" (-> u32),
+        :
+        : "memory"
+    );
+    defer if (flags & 0x200 != 0) asm volatile ("sti" ::: "memory");
+    windows_blocks[coreIndex() % max_tls_cores] = teb;
+    loadSegment(teb_selector, teb, .fs);
+}
+
+// A selector's GDT entry based at b32, loaded into FS or GS
+// (under the lock: cores share the entry); b32 0 for FS:
+// the flat data segment
+fn loadSegment(selector: u16, b32: usize, reg: enum { fs, gs }) void {
+    var gdtr: [6]u8 align(4) = undefined;
+    storeGdtr(&gdtr);
+    const base = std.mem.readInt(u32, gdtr[2..6], .little);
+    const limit = std.mem.readInt(u16, gdtr[0..2], .little);
+    if (limit < selector + 7) return; // an older stage 2 without the entry
+    if (b32 == 0 and reg == .fs) {
+        asm volatile ("mov %[s], %%fs"
+            :
+            : [s] "r" (@as(u16, 0x10)),
+            : "memory"
+        );
+        return;
+    }
+    while (tls_lock.cmpxchgWeak(false, true, .acquire, .monotonic) != null) std.atomic.spinLoopHint();
+    defer tls_lock.store(false, .release);
+    const entry: *align(1) volatile u64 = @ptrFromInt(base + selector);
+    const b: u64 = b32;
+    // 32-bit data, 4 GiB, present, writable;
+    // base split over the entry:
+    entry.* = 0x00CF_9200_0000_FFFF | ((b & 0xFF_FFFF) << 16) | ((b >> 24) << 56);
+    switch (reg) {
+        .fs => asm volatile ("mov %[s], %%fs"
+            :
+            : [s] "r" (selector),
+            : "memory"
+        ),
+        .gs => asm volatile ("mov %[s], %%gs"
+            :
+            : [s] "r" (selector),
+            : "memory"
+        ),
+    }
+}
+
 pub fn reloadThreadPointer() void {
     const flags = asm volatile ("pushfl; cli; popl %[f]"
         : [f] "=r" (-> u32),
@@ -154,25 +219,12 @@ pub fn reloadThreadPointer() void {
         : "memory"
     );
     defer if (flags & 0x200 != 0) asm volatile ("sti" ::: "memory");
-    const tp = thread_pointers[coreIndex() % max_tls_cores];
+    const i = coreIndex() % max_tls_cores;
+    // BIOS calls reset FS too: the thread block's again:
+    if (windows_blocks[i] != 0) loadSegment(teb_selector, windows_blocks[i], .fs);
+    const tp = thread_pointers[i];
     if (tp == 0) return;
-    var gdtr: [6]u8 align(4) = undefined;
-    storeGdtr(&gdtr);
-    const base = std.mem.readInt(u32, gdtr[2..6], .little);
-    const limit = std.mem.readInt(u16, gdtr[0..2], .little);
-    if (limit < tls_selector + 7) return; // an older stage 2 without the entry
-    while (tls_lock.cmpxchgWeak(false, true, .acquire, .monotonic) != null) std.atomic.spinLoopHint();
-    defer tls_lock.store(false, .release);
-    const entry: *align(1) volatile u64 = @ptrFromInt(base + tls_selector);
-    const b: u64 = tp;
-    // 32-bit data, 4 GiB, present, writable;
-    // base split over the entry:
-    entry.* = 0x00CF_9200_0000_FFFF | ((b & 0xFF_FFFF) << 16) | ((b >> 24) << 56);
-    asm volatile ("mov %[s], %%gs"
-        :
-        : [s] "r" (@as(u16, tls_selector)),
-        : "memory"
-    );
+    loadSegment(tls_selector, tp, .gs);
 }
 
 // x86 keeps its I-cache coherent with data writes.

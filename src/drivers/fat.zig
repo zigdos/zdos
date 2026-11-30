@@ -1303,7 +1303,7 @@ fn addEntry(v: *Volume, dir: u32, raw_name: []const u8, template: *const [32]u8)
     const long = !exactShortName(name, &sfn, &flags);
     if (long) {
         unit_count = std.unicode.utf8ToUtf16Le(&units, name) catch return error.InvalidName;
-        if (unit_count > 255) return error.InvalidName;
+        if (unit_count > 255) return error.NameTooLong;
         try makeAlias(v, dir, name, &sfn);
     } else if (try shortNameUsed(v, dir, &sfn)) {
         return error.AlreadyExists;

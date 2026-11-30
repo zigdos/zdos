@@ -9,8 +9,10 @@
 // own code included. UEFI is cooperative: switches only in
 // ZDOS's waits and on leaving it. No periodic tick: each core's
 // timer is armed for its next deadline (core 0 also every 1 ms
-// for the network). Times are nanoseconds. Each task has its
-// own World (program, stdio, env, drive).
+// while the network core's news or polled devices need it; a
+// core running a task every 10 ms, its CPU time).
+// Times are nanoseconds. Each task has its own World
+// (program, stdio, env, drive).
 //
 // Kernel lock ("Giant"): taken on entering ZDOS except by
 // calls that need only the scheduler (time, waits, mutexes,
@@ -24,6 +26,7 @@
 // when ZDOS returns to the program, or before preempted program
 // code resumes (signalEntry).
 const std = @import("std");
+const events = @import("events.zig");
 const platform = @import("../platform.zig");
 const arch = @import("../arch.zig");
 const abi = @import("abi.zig");
@@ -40,8 +43,10 @@ pub const max_tasks = 64;
 pub const priorities = 32;
 pub const default_priority = 16;
 const slice_ns = 10_000_000; // round robin within a priority
-const housekeeping_ns = 1_000_000; // core 0's timer at the latest: the network's news
-const accounting_ns = 10_000_000; // other cores' (not isolated): CPU times stay current
+// core 0's at the latest: the network stack, polled devices
+const housekeeping_ns = 1_000_000;
+// a core running a task (not isolated): its CPU time current
+const accounting_ns = 10_000_000;
 const stack_size = platform.config.stacks.task; // a task's own stack, where it starts its program
 const max_thread_stack = platform.config.stacks.thread_max;
 
@@ -55,6 +60,7 @@ const Sig = abi.Signal;
 // its index and calls back once it
 // is off a task's stack (finish)
 const smp = platform.has_switching and @hasDecl(platform.switching, "coreIndex");
+const win_block = platform.has_switching and @hasDecl(platform.switching, "windows_block") and platform.switching.windows_block;
 
 // Interrupts off and, once other cores run
 // tasks, the scheduler lock: all of this
@@ -196,9 +202,11 @@ pub const Task = struct {
     thread_entry: usize = 0,
     thread_arg: usize = 0,
     thread_result: usize = 0,
+    last_error: abi.ErrorCode = .none, // a thread's own (api.zig's errorSlot)
     stack_bytes: usize = stack_size,
     tls: usize = 0, // the program's per-thread value (the C library's errno and keys)
     thread_pointer: usize = 0, // its thread_local block (arch.setThreadPointer)
+    windows_block: usize = 0, // a Windows program's thread block (TEB), or 0
     // Signals
     sig_pending: u64 = 0,
     sig_mask: u64 = 0,
@@ -344,6 +352,7 @@ pub fn init() void {
             startIrqTask(30); // before devices' interrupts: their deferred work
             platform.storage_lock = &lockStorage;
             platform.storage_unlock = &unlockStorage;
+            platform.fs_changed = &filesChanged;
             platform.core0_enter = &toCoreZero;
             platform.core0_leave = &backFromCoreZero;
             platform.startInterrupts();
@@ -498,7 +507,18 @@ pub fn currentTask() *Task {
 // tasks), and those no task ran in
 // (0 without switching: unknown)
 pub fn times() struct { total: u64, idle: u64 } {
-    return .{ .total = platform.clock.millis() * core_count, .idle = idle_ns / 1_000_000 };
+    // with the idle stretches still going (an idle core has no
+    // tick that would count them):
+    var idle = idle_ns;
+    const now = platform.clock.nanos();
+    for (0..max_cores) |i| {
+        if (!onlineCore(@intCast(i))) continue;
+        const c = coreAt(i);
+        // read without the lock (a moment off at most: TOP's):
+        const since = @as(*volatile u64, &c.accounted).*;
+        if (@as(*volatile *Task, &c.current).* == &c.idle and since != 0 and now > since) idle += now - since;
+    }
+    return .{ .total = platform.clock.millis() * core_count, .idle = idle / 1_000_000 };
 }
 
 fn idleTask() Task {
@@ -863,18 +883,19 @@ fn account(c: *Core, now: u64) void {
 
 // This core's next timer interrupt: the earliest deadline of
 // the tasks that last ran here, the running task's turn if
-// another of its priority waits, core 0's housekeeping, else
-// (an isolated core with nothing due) none
+// another of its priority waits, core 0's housekeeping (only
+// while something needs it), a running task's accounting,
+// else none: an idle core sleeps until something is due
 fn arm(c: *Core, now: u64) void {
     if (comptime !@hasDecl(platform.switching, "armTimer")) return;
     const idx = indexOf(c);
     var at: u64 = std.math.maxInt(u64);
-    if (idx == 0) {
+    const t = c.current;
+    if (idx == 0 and (tick_hook != null or platform.idle.hook != null)) {
         at = now + housekeeping_ns;
-    } else if ((isolated >> @intCast(idx)) & 1 == 0) {
+    } else if (t != &c.idle and (isolated >> @intCast(idx)) & 1 == 0) {
         at = now + accounting_ns;
     }
-    const t = c.current;
     // Not while it holds the kernel lock: its turn ends as
     // it gives the lock back (leaveKernel)
     if (t != &c.idle and t.policy == .rr and kernel.owner != t) {
@@ -924,6 +945,7 @@ fn switchTo(c: *Core, next: *Task, now: u64) void {
     next.last_core = @intCast(indexOf(c));
     c.slice_end = now + slice_ns;
     if (next != &c.idle) arch.setThreadPointer(next.thread_pointer);
+    if (win_block and (next.windows_block != 0 or prev.windows_block != 0)) platform.switching.setWindowsBlock(next.windows_block);
     reapDetached();
 }
 
@@ -1217,6 +1239,16 @@ fn backFromCoreZero(saved: u64) void {
 var storage_m: Mutex = .{ .used = true };
 var storage_depth: u32 = 0;
 
+// CHANGES TO FILES AND FOLDERS (platform.fs_changed): one
+// counter for every drive, its waiters woken (files.changes
+// gives its address)
+pub var fs_change_count: u32 = 0;
+
+fn filesChanged() void {
+    _ = @atomicRmw(u32, &fs_change_count, .Add, 1, .seq_cst);
+    _ = futexWake(&fs_change_count, std.math.maxInt(u32), 0xFFFF_FFFF) catch 0;
+}
+
 fn lockStorage() void {
     if (!running) return;
     if (storage_m.owner == cur()) {
@@ -1492,6 +1524,10 @@ pub const SpawnOptions = struct {
     policy: ?Policy = null, // the caller's
     term: ?*Term = null, // its console (null: the caller's)
     env: ?[]const u8 = null, // its own variables (env.initOwnStack's block); null: the global ones
+    // a service (services.zig): root's, nobody's child
+    // (no session ends it), no console, no folders of
+    // the caller's
+    service: bool = false,
 };
 
 // What a new task or thread gets of its starter's policy: a
@@ -1548,20 +1584,21 @@ pub fn spawn(path: []const u8, args: []const u8, opts: SpawnOptions) SpawnError!
         .policy = opts.policy orelse inheritable(cur()),
         .cores = cur().cores,
         .priority = prio,
-        .parent = cur().id,
+        .parent = if (opts.service) 0 else cur().id,
+        .detached = opts.service,
         .stack = stack,
         .found = found,
         .own_input = opts.input,
         .own_output = opts.output,
         .own_errout = opts.errout,
-        .term = opts.term orelse cur().term,
+        .term = if (opts.service) null else opts.term orelse cur().term,
     };
     if (t.term) |tm| tm.attach();
     stdio.retainInput(opts.input);
     stdio.retainOutput(opts.output);
     stdio.retainOutput(opts.errout);
-    if (world().program) |p| t.cwds.inherit(&p.cwds);
-    t.ids = perm.current().*;
+    if (!opts.service) if (world().program) |p| t.cwds.inherit(&p.cwds);
+    t.ids = if (opts.service) .{} else perm.current().*;
     t.args_len = @min(args.len, t.args_buf.len);
     @memcpy(t.args_buf[0..t.args_len], args[0..t.args_len]);
     const base = std.fs.path.basenameWindows(found.path.slice());
@@ -1600,6 +1637,7 @@ fn exit(code: u8) noreturn {
     if (t.term) |tm| tm.detach();
     t.term = null;
     env.releaseStack(&t.world.env);
+    api.taskEndedForServer(t.id);
     const was = disable();
     t.exit_code = code;
     releaseAll(t);
@@ -1624,6 +1662,7 @@ fn exit(code: u8) noreturn {
         if (w.state == .waiting and (w.waits_for == t.id or (w.waits_for == any_child and w.id == t.parent))) enqueue(w);
     }
     t.state = .zombie;
+    events.notify(t); // the queues watching it
     restore(was);
     while (true) yieldNow();
 }
@@ -1715,6 +1754,12 @@ pub fn byId(id: u32) ?*Task {
         if (t.state != .free and t.id == id) return t;
     }
     return null;
+}
+
+// No such task running (ended, or never was): task watches
+pub fn hasEnded(id: u32) bool {
+    const t = byId(id) orelse return true;
+    return t.state == .zombie;
 }
 
 // The user a task runs as: its running
@@ -1916,6 +1961,10 @@ pub fn isThread() bool {
 // The current thread ends with value (for threadJoin)
 pub fn threadExit(value: usize) noreturn {
     const t = cur();
+    // a thread returning from its entry has no kernel lock:
+    const took = enterKernel();
+    api.taskEndedForServer(t.id);
+    if (took) leaveKernel();
     const was = disable();
     t.thread_result = value;
     releaseAll(t);
@@ -1926,6 +1975,7 @@ pub fn threadExit(value: usize) noreturn {
         }
     }
     t.state = .zombie;
+    events.notify(t); // the queues watching it
     restore(was);
     while (true) yieldNow();
 }
@@ -1933,9 +1983,15 @@ pub fn threadExit(value: usize) noreturn {
 pub const ThreadError = error{ InvalidArgument, Deadlock };
 
 fn threadOfProgram(id: u32) ThreadError!*Task {
+    const t = try ownThread(id);
+    if (t == cur()) return error.Deadlock;
+    return t;
+}
+
+// The calling thread itself too (detach)
+fn ownThread(id: u32) ThreadError!*Task {
     const t = byId(id) orelse return error.InvalidArgument;
     if (!t.thread or t.thread_program != world().program or t.detached) return error.InvalidArgument;
-    if (t == cur()) return error.Deadlock;
     return t;
 }
 
@@ -1956,7 +2012,7 @@ pub fn threadJoin(id: u32) ThreadError!usize {
 
 // Nobody will join it: freed once it ends
 pub fn threadDetach(id: u32) ThreadError!void {
-    const t = try threadOfProgram(id);
+    const t = try ownThread(id);
     const was = disable();
     t.detached = true;
     if (t.state == .zombie and !t.on_cpu) free(t);
@@ -2019,6 +2075,23 @@ pub fn tls() usize {
 pub fn setThreadPointer(tp: usize) void {
     cur().thread_pointer = tp;
     arch.setThreadPointer(tp);
+}
+
+// The running task's Windows thread block;
+// false where the platform has none
+pub fn setWindowsBlock(teb: usize) bool {
+    if (win_block) {
+        const was = platform.switching.disable();
+        defer platform.switching.restore(was);
+        cur().windows_block = teb;
+        platform.switching.setWindowsBlock(teb);
+        return true;
+    }
+    return false;
+}
+
+pub fn windowsBlock() usize {
+    return cur().windows_block;
 }
 
 pub fn threadPointer() usize {
@@ -2371,8 +2444,11 @@ pub fn futexWake(addr: *const u32, count: u32, bits: u32) FutexError!u32 {
     if (bits == 0) return error.InvalidArgument;
     if (!running) return 0;
     const was = disable();
-    defer restore(was);
-    return wakeFutex(obj, count, bits);
+    const n = wakeFutex(obj, count, bits);
+    restore(was);
+    // the queues watching the word (none: nothing done):
+    events.futexWoken(obj);
+    return n;
 }
 
 // If *addr is expected: wakes count of its waiters and moves
@@ -2390,6 +2466,7 @@ pub fn futexRequeue(addr: *const u32, expected: u32, count: u32, addr2: *const u
         const t = futexWaiter(obj, 0xFFFF_FFFF) orelse break;
         t.wait_obj = obj2;
     }
+    events.futexWoken(obj);
     return woken + moved;
 }
 
@@ -2480,6 +2557,18 @@ pub fn kill(id: u32, sig: u32) KillError!void {
     if (t.kernel) return error.AccessDenied;
     // Only to one's own tasks, unless root
     if (!perm.maySignal(idsOf(t))) return error.AccessDenied;
+    const was = disable();
+    post(t, sig);
+    requestSwitch();
+    restore(was);
+}
+
+// sig to task id whoever's it is: a service stopped by an admin
+// (services.zig checks that); not to ZDOS's own tasks
+pub fn signalService(id: u32, sig: u32) KillError!void {
+    const t = byId(id) orelse return;
+    if (t.state == .zombie) return;
+    if (t.kernel) return error.AccessDenied;
     const was = disable();
     post(t, sig);
     requestSwitch();

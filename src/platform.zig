@@ -23,6 +23,7 @@ pub const Error = error{
     InvalidHandle,
     OutOfMemory,
     InvalidName,
+    NameTooLong, // more than the file system's names hold
     DeviceError,
     NotSupported,
     NotADirectory,
@@ -64,6 +65,8 @@ pub const Scan = struct {
     pub const f12 = 0x16;
     pub const esc = 0x17;
     pub const redraw = 0xFE; // not a key: kernel/console.zig's answer to a line editor
+    // not a key: kernel/term.zig's to a line editor:
+    pub const resized = 0xFD;
 };
 
 // As abi.Mod.
@@ -429,10 +432,11 @@ pub const idle = struct {
 // runs its handler.
 // Faults in ZDOS's own code halt with the crash screen.
 pub const Fault = struct {
-    signal: u8, // POSIX number: SIGSEGV, SIGILL, SIGFPE, SIGBUS, SIGTRAP
+    signal: u8, // POSIX: SIGSEGV, SIGILL, SIGFPE, SIGBUS, SIGTRAP, SIGABRT
     what: []const u8, // the CPU's name for it ("Page fault")
     pc: usize, // where the program was
     addr: usize = 0, // the address it used, where the CPU tells (0: none)
+    sp: usize = 0, // the stack where it was (0: not told)
 };
 
 pub const faults = struct {
@@ -470,18 +474,18 @@ pub const storage = struct {
     pub const volumeInfo = Locked(b.volumeInfo).call;
     pub const unixNames = Locked(b.unixNames).call;
     pub const stat = Locked(b.stat).call;
-    pub const openFile = Locked(b.openFile).call;
+    pub const openFile = Changed(Locked(b.openFile).call, .open).call;
     pub const openDir = Locked(b.openDir).call;
-    pub const makeDir = Locked(b.makeDir).call;
-    pub const delete = Locked(b.delete).call;
-    pub const rename = Locked(b.rename).call;
-    pub const setAttributes = Locked(b.setAttributes).call;
-    pub const setModified = Locked(b.setModified).call;
+    pub const makeDir = Changed(Locked(b.makeDir).call, .always).call;
+    pub const delete = Changed(Locked(b.delete).call, .always).call;
+    pub const rename = Changed(Locked(b.rename).call, .always).call;
+    pub const setAttributes = Changed(Locked(b.setAttributes).call, .always).call;
+    pub const setModified = Changed(Locked(b.setModified).call, .always).call;
     pub const setLabel = Locked(b.setLabel).call;
     pub const permissions = Locked(b.permissions).call;
-    pub const setMode = Locked(b.setMode).call;
-    pub const setOwner = Locked(b.setOwner).call;
-    pub const close = Locked(b.close).call;
+    pub const setMode = Changed(Locked(b.setMode).call, .always).call;
+    pub const setOwner = Changed(Locked(b.setOwner).call, .always).call;
+    pub const close = Changed(Locked(b.close).call, .close).call;
     pub const closeDir = Locked(b.closeDir).call;
     pub const commit = Locked(b.commit).call;
     pub const fstat = Locked(b.fstat).call;
@@ -491,10 +495,10 @@ pub const storage = struct {
     pub const read = Locked(b.read).call;
     pub const readDir = Locked(b.readDir).call;
     pub const seek = Locked(b.seek).call;
-    pub const setModifiedOpen = Locked(b.setModifiedOpen).call;
-    pub const setSize = Locked(b.setSize).call;
+    pub const setModifiedOpen = Changed(Locked(b.setModifiedOpen).call, .written).call;
+    pub const setSize = Changed(Locked(b.setSize).call, .written).call;
     pub const size = Locked(b.size).call;
-    pub const write = Locked(b.write).call;
+    pub const write = Changed(Locked(b.write).call, .written).call;
     pub usingnamespace if (@hasDecl(b, "eject")) struct {
         pub const eject = Locked(b.eject).call;
     } else struct {};
@@ -515,6 +519,31 @@ pub const storage = struct {
         pub const HotplugChange = b.HotplugChange;
     } else struct {};
 };
+
+// USB serial adapters as COM ports (metal; kernel/comports.zig),
+// under the storage lock: they share the controllers with USB
+// disks. take, waiting and present don't touch the controller.
+pub const has_usb_serial = @hasDecl(backend, "usb_serial");
+pub const usb_serial = if (has_usb_serial) struct {
+    const b = backend.usb_serial;
+    pub const Ref = b.Ref;
+    pub const News = b.News;
+    pub const find = Locked(b.find).call;
+    pub const nth = Locked(b.nth).call;
+    pub const news = Locked(b.news).call;
+    pub const open = Locked(b.open).call;
+    pub const close = Locked(b.close).call;
+    pub const setLine = Locked(b.setLine).call;
+    pub const setLines = Locked(b.setLines).call;
+    pub const status = Locked(b.status).call;
+    pub const setBreak = Locked(b.setBreak).call;
+    pub const purge = Locked(b.purge).call;
+    pub const write = Locked(b.write).call;
+    pub const take = b.take;
+    pub const waiting = b.waiting;
+    pub const present = b.present;
+    pub const watch = b.watch;
+} else struct {};
 
 // For files ext2 and Minix make: the
 // program's user (perm.zig sets it).
@@ -538,6 +567,99 @@ pub const disk = struct {
 // task moves there and back.
 pub var core0_enter: ?*const fn () u64 = null;
 pub var core0_leave: ?*const fn (saved: u64) void = null;
+
+// CHANGES TO FILES AND FOLDERS: made, written, resized,
+// deleted, renamed, their attributes, times, mode or owner;
+// each tells fs_changed (the kernel's: a counter its
+// waiters wake on). A close tells only if its file was
+// written (handles kept by address; with too many, or
+// handles that aren't addresses, every close tells).
+pub var fs_changed: ?*const fn () void = null;
+
+const ChangeKind = enum { always, open, written, close };
+var written: [64]usize = @splat(0);
+var written_lock = std.atomic.Value(bool).init(false);
+var written_overflow = false;
+
+fn handleKey(h: anytype) ?usize {
+    return if (@typeInfo(@TypeOf(h)) == .pointer) @intFromPtr(h) else null;
+}
+
+fn writtenTake() void {
+    while (written_lock.cmpxchgWeak(false, true, .acquire, .monotonic) != null) std.atomic.spinLoopHint();
+}
+
+fn markWritten(key: usize) void {
+    writtenTake();
+    defer written_lock.store(false, .release);
+    for (written) |x| if (x == key) return;
+    for (&written) |*x| if (x.* == 0) {
+        x.* = key;
+        return;
+    };
+    written_overflow = true;
+}
+
+// Was the handle written (it closes now)?
+fn closingWritten(key: usize) bool {
+    writtenTake();
+    defer written_lock.store(false, .release);
+    for (&written) |*x| if (x.* == key) {
+        x.* = 0;
+        return true;
+    };
+    return written_overflow;
+}
+
+fn noteChange(comptime kind: ChangeKind, first: anytype, mode: ?OpenMode) void {
+    const tell = fs_changed orelse return;
+    switch (kind) {
+        .always => tell(),
+        .open => if (mode != null and mode.? != .read) tell(),
+        .written => {
+            if (handleKey(first)) |k| markWritten(k);
+            tell();
+        },
+        .close => if (handleKey(first)) |k| {
+            if (closingWritten(k)) tell();
+        } else tell(),
+    }
+}
+
+fn Changed(comptime f: anytype, comptime kind: ChangeKind) type {
+    const info_ = @typeInfo(@TypeOf(f)).@"fn";
+    const R = info_.return_type.?;
+    const p = info_.params;
+    return struct {
+        pub const call = switch (p.len) {
+            1 => struct {
+                fn w(a: p[0].type.?) R {
+                    defer noteChange(kind, a, null);
+                    return f(a);
+                }
+            }.w,
+            2 => struct {
+                fn w(a: p[0].type.?, c: p[1].type.?) R {
+                    defer noteChange(kind, a, null);
+                    return f(a, c);
+                }
+            }.w,
+            3 => struct {
+                fn w(a: p[0].type.?, c: p[1].type.?, d: p[2].type.?) R {
+                    defer noteChange(kind, a, if (kind == .open) d else null);
+                    return f(a, c, d);
+                }
+            }.w,
+            4 => struct {
+                fn w(a: p[0].type.?, c: p[1].type.?, d: p[2].type.?, e: p[3].type.?) R {
+                    defer noteChange(kind, a, null);
+                    return f(a, c, d, e);
+                }
+            }.w,
+            else => @compileError("a changing storage function with more than 4 parameters: add a case"),
+        };
+    };
+}
 
 // Set by tasks.zig once tasks switch.
 pub var storage_lock: ?*const fn () void = null;

@@ -144,7 +144,8 @@ fn onException(frame: *const arch.ExceptionFrame) noreturn {
     if (platform.faults.handler) |h| if (in_program and (cores.onCoreZero() or switching.onTaskCore())) if (signalOf(v)) |sig| {
         if (v == 16) asm volatile ("fnclex"); // the x87's pending error
         // On this stack, not a global: another task may fault meanwhile
-        const fault: platform.Fault = .{ .signal = sig, .what = arch.exception_names[v & 31], .pc = frame.eip };
+        // sp: right past the frame (ring 0, no stack switch):
+        const fault: platform.Fault = .{ .signal = sig, .what = arch.exception_names[v & 31], .pc = frame.eip, .sp = @intFromPtr(frame) + @sizeOf(arch.ExceptionFrame) };
         // The gate turned interrupts off; the program had them on
         // (tasks switch preemptively), and
         // its handler and its end run as it

@@ -311,6 +311,17 @@ pub fn feedMouse(dx: i32, dy: i32, wheel: i32, buttons: u8) void {
     }
     // The waiter for keys scrolls back on the wheel:
     if (wheel != 0) if (on_key) |f| f();
+    if (on_mouse) |f| f();
+}
+
+// Called once the mouse moved (console.setMouseWake)
+pub var on_mouse: ?*const fn () void = null;
+
+pub fn pending() bool {
+    const s = take();
+    defer give(s);
+    repeat();
+    return keys_len > 0 or events_len > 0 or mouse_moved;
 }
 
 // Movement and buttons since the last call
