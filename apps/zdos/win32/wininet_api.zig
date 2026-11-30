@@ -1,0 +1,78 @@
+// WININET.ZDL's export table, in libs/wininet/exports.def's order
+// (the library checks it)
+const w = @import("win32.zig");
+const cc = w.cc;
+const B = w.BOOL;
+const D = w.DWORD;
+const CA = ?[*:0]const u8;
+const CW = ?[*:0]const u16;
+const SYSTEMTIME = @import("kernel_api.zig").SYSTEMTIME;
+
+pub const Api = extern struct {
+    slots: usize,
+
+    // WININET
+    DeleteUrlCacheEntry: *const fn (CA) callconv(cc) B,
+    DeleteUrlCacheEntryA: *const fn (CA) callconv(cc) B,
+    DeleteUrlCacheEntryW: *const fn (CW) callconv(cc) B,
+    GetUrlCacheEntryInfoA: *const fn (CA, ?*anyopaque, ?*D) callconv(cc) B,
+    GetUrlCacheEntryInfoW: *const fn (CW, ?*anyopaque, ?*D) callconv(cc) B,
+    HttpAddRequestHeadersA: *const fn (?*anyopaque, ?[*]const u8, D, D) callconv(cc) B,
+    HttpAddRequestHeadersW: *const fn (?*anyopaque, ?[*]const u16, D, D) callconv(cc) B,
+    HttpEndRequestA: *const fn (?*anyopaque, ?*anyopaque, D, usize) callconv(cc) B,
+    HttpEndRequestW: *const fn (?*anyopaque, ?*anyopaque, D, usize) callconv(cc) B,
+    HttpOpenRequestA: *const fn (?*anyopaque, CA, CA, CA, CA, ?[*]const ?[*:0]const u8, D, usize) callconv(cc) ?*anyopaque,
+    HttpOpenRequestW: *const fn (?*anyopaque, CW, CW, CW, CW, ?[*]const ?[*:0]const u16, D, usize) callconv(cc) ?*anyopaque,
+    HttpQueryInfoA: *const fn (?*anyopaque, D, ?*anyopaque, ?*D, ?*D) callconv(cc) B,
+    HttpQueryInfoW: *const fn (?*anyopaque, D, ?*anyopaque, ?*D, ?*D) callconv(cc) B,
+    HttpSendRequestA: *const fn (?*anyopaque, ?[*]const u8, D, ?*const anyopaque, D) callconv(cc) B,
+    HttpSendRequestExA: *const fn (?*anyopaque, ?*const anyopaque, ?*anyopaque, D, usize) callconv(cc) B,
+    HttpSendRequestExW: *const fn (?*anyopaque, ?*const anyopaque, ?*anyopaque, D, usize) callconv(cc) B,
+    HttpSendRequestW: *const fn (?*anyopaque, ?[*]const u16, D, ?*const anyopaque, D) callconv(cc) B,
+    InternetAttemptConnect: *const fn (D) callconv(cc) D,
+    InternetCanonicalizeUrlA: *const fn (CA, ?[*]u8, ?*D, D) callconv(cc) B,
+    InternetCanonicalizeUrlW: *const fn (CW, ?[*]u16, ?*D, D) callconv(cc) B,
+    InternetCheckConnectionA: *const fn (CA, D, D) callconv(cc) B,
+    InternetCheckConnectionW: *const fn (CW, D, D) callconv(cc) B,
+    InternetCloseHandle: *const fn (?*anyopaque) callconv(cc) B,
+    InternetCombineUrlA: *const fn (CA, CA, ?[*]u8, ?*D, D) callconv(cc) B,
+    InternetCombineUrlW: *const fn (CW, CW, ?[*]u16, ?*D, D) callconv(cc) B,
+    InternetConnectA: *const fn (?*anyopaque, CA, u16, CA, CA, D, D, usize) callconv(cc) ?*anyopaque,
+    InternetConnectW: *const fn (?*anyopaque, CW, u16, CW, CW, D, D, usize) callconv(cc) ?*anyopaque,
+    InternetCrackUrlA: *const fn (?[*]const u8, D, D, ?*anyopaque) callconv(cc) B,
+    InternetCrackUrlW: *const fn (?[*]const u16, D, D, ?*anyopaque) callconv(cc) B,
+    InternetCreateUrlA: *const fn (?*anyopaque, D, ?[*]u8, ?*D) callconv(cc) B,
+    InternetCreateUrlW: *const fn (?*anyopaque, D, ?[*]u16, ?*D) callconv(cc) B,
+    InternetGetConnectedState: *const fn (?*D, D) callconv(cc) B,
+    InternetGetConnectedStateEx: *const fn (?*D, ?[*]u8, D, D) callconv(cc) B,
+    InternetGetConnectedStateExA: *const fn (?*D, ?[*]u8, D, D) callconv(cc) B,
+    InternetGetConnectedStateExW: *const fn (?*D, ?[*]u16, D, D) callconv(cc) B,
+    InternetGetCookieA: *const fn (CA, CA, ?[*]u8, ?*D) callconv(cc) B,
+    InternetGetCookieW: *const fn (CW, CW, ?[*]u16, ?*D) callconv(cc) B,
+    InternetGetLastResponseInfoA: *const fn (?*D, ?[*]u8, ?*D) callconv(cc) B,
+    InternetGetLastResponseInfoW: *const fn (?*D, ?[*]u16, ?*D) callconv(cc) B,
+    InternetOpenA: *const fn (CA, D, CA, CA, D) callconv(cc) ?*anyopaque,
+    InternetOpenUrlA: *const fn (?*anyopaque, CA, ?[*]const u8, D, D, usize) callconv(cc) ?*anyopaque,
+    InternetOpenUrlW: *const fn (?*anyopaque, CW, ?[*]const u16, D, D, usize) callconv(cc) ?*anyopaque,
+    InternetOpenW: *const fn (CW, D, CW, CW, D) callconv(cc) ?*anyopaque,
+    InternetQueryDataAvailable: *const fn (?*anyopaque, ?*D, D, usize) callconv(cc) B,
+    InternetQueryOptionA: *const fn (?*anyopaque, D, ?*anyopaque, ?*D) callconv(cc) B,
+    InternetQueryOptionW: *const fn (?*anyopaque, D, ?*anyopaque, ?*D) callconv(cc) B,
+    InternetReadFile: *const fn (?*anyopaque, ?*anyopaque, D, ?*D) callconv(cc) B,
+    InternetReadFileExA: *const fn (?*anyopaque, ?*anyopaque, D, usize) callconv(cc) B,
+    InternetReadFileExW: *const fn (?*anyopaque, ?*anyopaque, D, usize) callconv(cc) B,
+    InternetSetCookieA: *const fn (CA, CA, CA) callconv(cc) B,
+    InternetSetCookieW: *const fn (CW, CW, CW) callconv(cc) B,
+    InternetSetOptionA: *const fn (?*anyopaque, D, ?*anyopaque, D) callconv(cc) B,
+    InternetSetOptionW: *const fn (?*anyopaque, D, ?*anyopaque, D) callconv(cc) B,
+    InternetSetStatusCallback: *const fn (?*anyopaque, ?*const anyopaque) callconv(cc) ?*const anyopaque,
+    InternetSetStatusCallbackA: *const fn (?*anyopaque, ?*const anyopaque) callconv(cc) ?*const anyopaque,
+    InternetSetStatusCallbackW: *const fn (?*anyopaque, ?*const anyopaque) callconv(cc) ?*const anyopaque,
+    InternetTimeFromSystemTime: *const fn (?*const SYSTEMTIME, D, ?[*]u8, D) callconv(cc) B,
+    InternetTimeFromSystemTimeA: *const fn (?*const SYSTEMTIME, D, ?[*]u8, D) callconv(cc) B,
+    InternetTimeFromSystemTimeW: *const fn (?*const SYSTEMTIME, D, ?[*]u16, D) callconv(cc) B,
+    InternetTimeToSystemTime: *const fn (CA, ?*SYSTEMTIME, D) callconv(cc) B,
+    InternetTimeToSystemTimeA: *const fn (CA, ?*SYSTEMTIME, D) callconv(cc) B,
+    InternetTimeToSystemTimeW: *const fn (CW, ?*SYSTEMTIME, D) callconv(cc) B,
+    InternetWriteFile: *const fn (?*anyopaque, ?*const anyopaque, D, ?*D) callconv(cc) B,
+};

@@ -113,7 +113,7 @@ put() {
 
 # TrueType and OpenType fonts for \SYSTEM\TTF (disks.zig's ttfFonts):
 # fonts/TTF's and $ZDOS_PORTS_SRC/TTF's (unset: ../TTF), at any depth;
-# not variable ones.
+# not variable ones, except for some renamed ones.
 ttf_fonts() {
     local d
     for d in fonts/TTF "${ZDOS_PORTS_SRC:-..}/TTF"; do

@@ -2,8 +2,10 @@ Copyright (c) 2009, Mark Simonson (http://www.ms-studio.com, mark@marksimonson.c
 with Reserved Font Name Anonymous Pro.
 Copyright 2026 The Arimo Project Authors (https://github.com/googlefonts/arimo)
 Copyright 2017 The EB Garamond Project Authors (https://github.com/octaviopardo/EBGaramond12)
+Digitized data copyright (c) 2012-2015, The Mozilla Foundation and Telefonica S.A. (Fira Sans)
 Copyright 2022 The Gelasio Project Authors (https://github.com/SorkinType/Gelasio)
 Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
+Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
 Copyright 2019 The Jura Project Authors (https://github.com/ossobuffo/jura)
 Copyright 2011 The Lora Project Authors (https://github.com/cyrealtype/Lora-Cyrillic), with Reserved Font Name "Lora".
 Copyright 2020 The Space Grotesk Project Authors (https://github.com/floriankarsten/space-grotesk)

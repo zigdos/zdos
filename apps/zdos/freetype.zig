@@ -229,6 +229,7 @@ pub const load_default: i32 = 0;
 pub const load_render: i32 = 1 << 2;
 pub const load_force_autohint: i32 = 1 << 5; // FreeType's own hinting
 pub const load_target_mono: i32 = 2 << 16; // drawn 1-bit (pixel_mono)
+pub const load_target_light: i32 = 1 << 16; // vertical hinting only
 pub const pixel_mono: u8 = 1;
 pub const pixel_gray: u8 = 2;
 pub const render_normal: c_uint = 0;
@@ -316,7 +317,38 @@ pub const Library = opaque {
         try check(f(self, buf[0..path.len :0], index, &face));
         return face.?;
     }
+
+    // A face of font data in memory, which must outlive it
+    pub fn memoryFace(self: *Library, data: []const u8, index: c_long) Error!*Face {
+        var face: ?*Face = null;
+        const f = try get("FT_New_Memory_Face", *const fn (*Library, [*]const u8, c_long, c_long, *?*Face) callconv(.c) c_int);
+        try check(f(self, data.ptr, @intCast(data.len), index, &face));
+        return face.?;
+    }
 };
+
+// VARIABLE FONTS (ftmm.h)
+
+pub const VarAxis = extern struct {
+    name: ?[*:0]const u8,
+    minimum: Fixed,
+    def: Fixed,
+    maximum: Fixed,
+    tag: c_ulong,
+    strid: c_uint,
+};
+
+pub const MMVar = extern struct {
+    num_axis: c_uint,
+    num_designs: c_uint,
+    num_namedstyles: c_uint,
+    axis: [*]VarAxis,
+    namedstyle: ?*anyopaque,
+};
+
+pub fn tag(comptime s: *const [4]u8) c_ulong {
+    return @as(c_ulong, s[0]) << 24 | @as(c_ulong, s[1]) << 16 | @as(c_ulong, s[2]) << 8 | s[3];
+}
 
 // A FACE: the font's own fields (FT_FaceRec), and its functions
 
@@ -376,6 +408,30 @@ pub const Face = extern struct {
     // 0 for either: as the other
     pub fn setPixelSizes(self: *Face, width: c_uint, height: c_uint) Error!void {
         try check((try get("FT_Set_Pixel_Sizes", *const fn (*Face, c_uint, c_uint) callconv(.c) c_int))(self, width, height));
+    }
+
+    // In 26.6 pixels (resolution 72: points are pixels)
+    pub fn setCharSize(self: *Face, height: Pos) Error!void {
+        const f = try get("FT_Set_Char_Size", *const fn (*Face, Pos, Pos, c_uint, c_uint) callconv(.c) c_int);
+        try check(f(self, 0, height, 72, 72));
+    }
+
+    // Its axes; free with doneVar
+    pub fn getVar(self: *Face) Error!*MMVar {
+        var mm: ?*MMVar = null;
+        try check((try get("FT_Get_MM_Var", *const fn (*Face, *?*MMVar) callconv(.c) c_int))(self, &mm));
+        return mm.?;
+    }
+
+    pub fn doneVar(self: *Face, mm: *MMVar) void {
+        const f = get("FT_Done_MM_Var", *const fn (*Library, *MMVar) callconv(.c) c_int) catch return;
+        _ = f(self.glyph.library, mm);
+    }
+
+    // 16.16 values, one per axis in the font's order
+    pub fn setVarCoords(self: *Face, coords: []const Fixed) Error!void {
+        const f = try get("FT_Set_Var_Design_Coordinates", *const fn (*Face, c_uint, [*]const Fixed) callconv(.c) c_int);
+        try check(f(self, @intCast(coords.len), coords.ptr));
     }
 
     // 0: the font has no glyph for it

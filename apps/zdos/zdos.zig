@@ -44,9 +44,37 @@ pub const ProgramFlags = abi.ProgramFlags;
 // Libraries reach ZCRYPT.ZDL through this module.
 pub const zcrypt = @import("zcrypt.zig");
 pub const users = @import("users.zig");
+// And the window system (USER.ZDL, GDI.ZDL):
+pub const gdi = @import("gdi/gdi.zig");
+pub const zwin = @import("zwin.zig");
 pub const display = @import("display.zig");
 pub const system = @import("system.zig");
 pub const net = @import("net.zig");
+pub const win32 = @import("win32/win32.zig");
+pub const wsp = @import("win32/wsp.zig");
+pub const gdi_api = @import("win32/gdi_api.zig");
+pub const user_api = @import("win32/user_api.zig");
+pub const comctl_api = @import("win32/comctl_api.zig");
+pub const kernel_api = @import("win32/kernel_api.zig");
+pub const ole_api = @import("win32/ole_api.zig");
+pub const advapi_api = @import("win32/advapi_api.zig");
+pub const shell_api = @import("win32/shell_api.zig");
+pub const comdlg_api = @import("win32/comdlg_api.zig");
+pub const uxtheme_api = @import("win32/uxtheme_api.zig");
+pub const version_api = @import("win32/version_api.zig");
+pub const legacy_api = @import("win32/legacy_api.zig");
+pub const oleaut_api = @import("win32/oleaut_api.zig");
+pub const shlwapi_api = @import("win32/shlwapi_api.zig");
+pub const winmm_api = @import("win32/winmm_api.zig");
+pub const wininet_api = @import("win32/wininet_api.zig");
+pub const gdiplus_api = @import("win32/gdiplus_api.zig");
+pub const dinput_api = @import("win32/dinput_api.zig");
+pub const xinput_api = @import("win32/xinput_api.zig");
+pub const dsound_api = @import("win32/dsound_api.zig");
+pub const ddraw_api = @import("win32/ddraw_api.zig");
+pub const ws2_api = @import("win32/ws2_api.zig");
+pub const assoc = @import("win32/assoc.zig");
+pub const winexec = @import("win32/exec.zig");
 
 // Connected when the program starts (entry).
 var groups: Api = undefined;
