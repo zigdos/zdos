@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # tools/make-html-docs.py: the docs as HTML in docs/html/, one flat
 # folder of lower-case names (README.md is index.html, linked as
-# ./), linked without .html. The look is docs/html/style.css,
-# edited by hand. Needs markdown-it-py; Pygments, if installed,
-# colours the code.
+# ./), linked without .html, as the website's /docs/ folder has
+# them: its header, menu and footer, its /style.css. Needs
+# markdown-it-py; Pygments, if installed, colours the code.
 import html
 import io
 import os
@@ -21,7 +21,7 @@ OUT = os.path.join(ROOT, "docs", "html")
 # code stay out. docs/*.md is added below.
 # Source -> (page, its name in the menu):
 NAMED = {
-    "README.md": ("index", "ZDOS"),
+    "README.md": ("index", "README"),
     "CONTRIBUTING.md": ("contributing", "CONTRIBUTING"),
     "sdk/README.md": ("sdk", "SDK"),
     "ports/README.md": ("ports", "PORTS"),
@@ -236,7 +236,15 @@ STYLE = f"""
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="{FONTS}" rel="stylesheet">
-<link rel="stylesheet" href="style.css">"""
+<link rel="stylesheet" href="/style.css">"""
+ICON = '<link rel="icon" type="image/png" href="/pictures/zdosicon.png">'
+
+# The website's header and footer around every page:
+SITE = ("<nav>\n" + "\n".join(
+    f'<a href="{href}">{name}</a>' for href, name in (
+        ("/", "HOME"), ("/download", "DOWNLOAD"),
+        ("/screens", "SCREENS"), ("/docs/", "DOCS"))) + "\n</nav>")
+FOOTER = "<footer>ZDOS is free software under BSD license.</footer>"
 
 
 
@@ -257,7 +265,7 @@ def render(md, src, pages, missing, wanted):
 def nav(pages):
     links = [f'<a href="{href_of(p)}">{html.escape(label)}</a>'
              for p, label in pages.values()]
-    return "<nav>" + "\n".join(links) + "</nav>"
+    return '<div class="docnav">' + "\n".join(links) + "</div>"
 
 
 def main():
@@ -275,13 +283,13 @@ def main():
         page = (f'<!doctype html>\n<html lang="en">\n<head>\n'
                 f'<meta charset="utf-8">\n<meta name="viewport" '
                 f'content="width=device-width, initial-scale=1">\n'
-                f"<title>{html.escape(titles[src])}</title>{STYLE}\n"
-                f"</head>\n<body>\n{menu}\n{done[src]}</body>\n</html>\n")
+                f"<title>{html.escape(titles[src])}</title>\n{ICON}"
+                f"{STYLE}\n</head>\n<body>\n<header>\n{SITE}\n{menu}\n"
+                f"</header>\n<main>\n{done[src]}</main>\n{FOOTER}\n"
+                f"</body>\n</html>\n")
         with open(os.path.join(OUT, out + ".html"), "w",
                   encoding="utf-8") as f:
             f.write(page)
-    if not os.path.exists(os.path.join(OUT, "style.css")):
-        print("docs/html/style.css is missing: the pages have no style")
     print(f"{len(pages)} pages in {os.path.relpath(OUT, ROOT)}/"
           + ("" if pyg_highlight else " (no Pygments: code not coloured)"))
     # Links that lead nowhere:

@@ -56,3 +56,27 @@
 - [x] Ports: Doom (Freedoom), DOSBox 0.74-3, DGen, ZSNES, SDL 2, a partial SDL 1.2, TinyGL, PortableGL.
 - [x] Ports: FFmpeg, x264, MP3 (LAME), WebP, zlib, SQLite.
 - [x] Apps: PICTVIEW, IRCZ, NETSPEED, TAR, ZIP.
+
+## v0.3
+- [x] GUI: ZWIN window server, logon and lock screen, EXPLORER (desktop, panel, Start menu, file manager), CONSOLE, SETTINGS.
+- [x] Native ZDOS UI: widgets, menus, dialogs, scaling, dark mode.
+- [x] Win32 subsystem: USER, GDI, KERNEL, COMCTL, COMDLG, SHELL, OLE, ADVAPI (registry), Winsock, GDI+, WinINet, DirectSound, DirectDraw, DirectInput; Windows programs built from source.
+- [ ] A PE loader for `.EXE` files.
+- [ ] Direct3D, game controllers.
+- [x] SDL 2 programs in ZWIN windows.
+- [x] Networking: lwIP rewritten in Zig.
+- [x] COM ports and USB serial adapters.
+- [x] Program API 2 (additive): window server group, services, heap checks.
+- [x] Event-driven `poll`, file locks, shared libraries for C programs (ZCRYPT, WebP and the ports below).
+- [x] BIOS: VESA graphics modes; the clock on the CPU counter.
+- [x] SDK: wide characters, fd watches, `exec`, `mprotect`, x87 double precision.
+- [x] Apps: ZC (two-panel file manager), SFTP client, DOCZ (documents), NUMZ (tables), PaintZ.
+- [x] SSH: RSA keys, keys with modifiers.
+- [x] MIDI music; sound in Doom, MIDI in DOSBox,
+- [x] FFmpeg subtitles
+- [x] NetSurf downloads, uploads and SVG.
+- [x] Ports: QuickJS, Python, Tcl/Tk, Redis, Lite XL, MuPDF, Notepad3, Notepad++, 7-Zip with File Manager, the Abuse game.
+- [x] Libraries: FreeType, HarfBuzz, SheenBidi, libass, MIDI, bzip2, xz, zstd, libffi.
+- [ ] Saving command history to disk.
+- [ ] GPT support in FDISK.
+- [ ] Memory protection between programs.

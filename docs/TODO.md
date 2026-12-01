@@ -11,7 +11,7 @@
 - [ ] ACPI power off and restart on Metal and BIOS without APM.
 - [x] Shared library code (partial).
 - [ ] Virtual consoles and terminals (tty).
-- [ ] Serial ports for programs (`COM1`), with the UART's interrupt.
+- [x] Serial ports for programs (`COM1`), with the UART's interrupt.
 - [ ] Event queue filters - under question.
 - [ ] BIOS: Run DOS programs and games on the real CPU - under question.
 - [ ] Run programs compiled for some other OS.
@@ -19,7 +19,7 @@
 - [ ] Real and retro hardware tests: Pentium II / III / IV; ARM64; network cards, HDA codecs, USB hubs.
 
 ## Screen and input
-- [ ] Graphical user interface.
+- [x] Graphical user interface.
 - [x] Freetype fonts.
 - [x] VESA modes on BIOS.
 - [ ] Keyboard layouts: Japanese (input method), Hebrew and Arabic (right-to-left).
@@ -77,10 +77,10 @@
 - [ ] QuickJS-ng: database clients (Mongo, Redis).
 - [x] File manager: GUI; terminal implemented.
 - [ ] MPlayer or other player.
-- [ ] Graphical text editors or word processors.
-- [ ] Spreadsheets app.
-- [ ] Picture editor.
-- [ ] PDF viewer.
+- [x] Graphical text editors or word processors.
+- [x] Spreadsheets app.
+- [x] Picture editor.
+- [x] PDF viewer.
 - [ ] Antivirus.
 
 ## Platforms
