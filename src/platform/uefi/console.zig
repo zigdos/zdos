@@ -154,7 +154,9 @@ fn showCursorNow() void {
     if (!cursor_visible or paused or viewing or drawn != null) return;
     const at: platform.Position = .{ .col = col, .row = row };
     const r = cursorRect(at);
-    var fill = fg_px;
+    // in its cell's text colour, as VGA's, not the current one:
+    const i = @as(usize, row) * grid_cols + col;
+    var fill = if (i < cells.len) pixelOf(@intCast(cells[i] >> 21 & 15)) else fg_px;
     _ = gop_ptr.?.blt(@ptrCast(&fill), .blt_video_fill, 0, 0, r.x, r.y, r.w, r.h, 0);
     drawn = at;
 }

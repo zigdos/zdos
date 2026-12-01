@@ -166,6 +166,12 @@ fn compile(b: *std.Build, e: Edition, binutils: []const u8) *std.Build.Step {
                 // The games get apps/zdos as module "zdos":
                 mod.addImport("abi", abi);
                 if (std.mem.eql(u8, folder[0], "games")) mod.addImport("zdos", zdos);
+                // ZWIN of the UEFI edition makes key releases itself:
+                if (std.mem.eql(u8, stem, "zwin")) {
+                    const edition = b.addOptions();
+                    edition.addOption(bool, "uefi", e.platform == .uefi);
+                    mod.addOptions("edition", edition);
+                }
                 // SYS and FDISK of the BIOS edition embed its boot code:
                 if (boot_code) |code| {
                     if (std.mem.eql(u8, stem, "sys")) {

@@ -2,8 +2,6 @@
 
 ZDOS has a window system in the manner of Windows: programs make windows with `CreateWindowEx`, get messages and paint on `WM_PAINT`, so Win32 programs port with little change. The look is flat, dark by default with a light theme, and scales from 0.75× to 3.0×.
 
-It runs on the metal editions (x86-64, ARM64) and the BIOS edition (x86, in a VESA true-color mode), which have tasks and a framebuffer; the UEFI editions build all of it.
-
 ## Contents
 
 1. [Parts](#parts)
@@ -142,6 +140,8 @@ ZWIN keeps a few keys for itself and sends the rest to the active window (to the
 - Ctrl+Alt+F12 shows the text console; Ctrl+Alt+End ends ZWIN.
 
 While the logon card or the lock screen is shown, the keys of the switcher, Alt+F4, the menu and the spaces do nothing.
+
+On UEFI the firmware gives keystrokes only, no releases: a key counts as held while it repeats, and a modifier for half a second after a keystroke with it. Typed characters are exact; key codes are US positions, and Win alone works only where the firmware reports it (Ctrl+Esc always does).
 
 ### The switcher and spaces
 

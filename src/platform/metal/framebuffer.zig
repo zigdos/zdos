@@ -202,8 +202,11 @@ fn showCursorNow() void {
     const s = screen.?;
     const at: platform.Position = .{ .col = col, .row = row };
     const r = cursorRect(at);
+    // in its cell's text colour, as VGA's, not the current one:
+    const i = @as(usize, row) * grid_cols + col;
+    const px = if (i < cells.len) pixelOf(@intCast(cells[i] >> 21 & 15)) else fg_px;
     for (r.y..r.y + r.h) |y| {
-        for (r.x..r.x + r.w) |x| s.base[y * s.pitch + x] = fg_px;
+        for (r.x..r.x + r.w) |x| s.base[y * s.pitch + x] = px;
     }
     drawn = at;
 }

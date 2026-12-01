@@ -86,7 +86,7 @@ exec qemu-system-x86_64 \
     -drive "if=pflash,format=raw,file=$dir/OVMF_VARS.fd" \
     -drive "file=$disk,if=none,id=nvme0,format=raw" \
     -device nvme,serial=ZDOS0001,drive=nvme0,bootindex=0 \
-    -device qemu-xhci -device usb-mouse \
+    -device qemu-xhci -device usb-kbd -device usb-mouse \
     "${test_disks[@]}" \
     -vga std -display $display \
     -netdev user,id=net0 -device virtio-net-pci,netdev=net0,romfile= \

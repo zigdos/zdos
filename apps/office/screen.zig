@@ -198,6 +198,8 @@ pub fn flush(cursor: ?[2]u32) void {
         }
     }
     stale = false;
+    // the default colours again, which the console's cursor takes:
+    if (out.items.len != 0) setAttr(@intFromEnum(Color.light_gray), @intFromEnum(Color.black));
     const painted = out.items.len != 0;
     if (cursor) |c| moveTo(@min(c[0], cols -| 1), @min(c[1], rows -| 1));
     if (out.items.len == 0) {

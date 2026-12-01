@@ -6,6 +6,9 @@ const display = @import("zdos/display.zig");
 const system = @import("zdos/system.zig");
 const gdi = @import("zdos/gdi/gdi.zig");
 const zwin = @import("zdos/zwin.zig");
+// UEFI's keys (the UEFI edition's ZWIN only):
+const uefi = @import("edition").uefi;
+const keys_uefi = if (uefi) @import("zwin/keys.zig") else struct {};
 
 comptime {
     _ = zdos;
@@ -216,7 +219,8 @@ fn run(args: []const u8) !void {
     compose();
     startPrograms(args);
     while (true) {
-        _ = gfx.waitInput(1000) catch {};
+        const wait: u32 = if (uefi) keys_uefi.waitMs(1000) else 1000;
+        _ = gfx.waitInput(wait) catch {};
         watchClients();
         displayEvents();
         requests();
@@ -1468,7 +1472,7 @@ fn after(e: gfx.KeyEvent) u16 {
 
 fn keys() bool {
     const M = zdos.Mod;
-    while (gfx.keyEvent() catch null) |e| {
+    while (nextKey()) |e| {
         const was = mods;
         mods = after(e);
         // a drag's: Esc ends it, Ctrl, Shift, Alt change it; the
@@ -1529,13 +1533,18 @@ fn keys() bool {
         send(w, .{ .kind = if (e.pressed) zwin.EventKind.key_down else zwin.EventKind.key_up, .a = e.code, .b = e.mods });
     }
     var buf: [64]u8 = undefined;
-    const typed = gfx.textInput(&buf);
+    const typed = if (uefi) keys_uefi.textInput(&buf) else gfx.textInput(&buf);
     if (dnd != null) return true;
     if (secureShown() orelse active) |w| {
         var it = (std.unicode.Utf8View.init(typed) catch return true).iterator();
         while (it.nextCodepoint()) |cp| send(w, .{ .kind = zwin.EventKind.char, .a = cp });
     }
     return true;
+}
+
+fn nextKey() ?gfx.KeyEvent {
+    if (uefi) return keys_uefi.next();
+    return gfx.keyEvent() catch null;
 }
 
 fn startMenu() void {

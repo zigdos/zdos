@@ -1476,7 +1476,11 @@ pub fn end(p: *Program) void {
         _ = con.keyEvents(false);
         key_events_owner = null;
     };
-    con.textInput(false); // characters kept for text_input are the shell's again
+    // characters kept for text_input are the shell's again:
+    if (text_owner) |owner| if (owner == p) {
+        con.textInput(false);
+        text_owner = null;
+    };
     scrollback.programEnded(p); // ended on the alternate screen: the main one back
     tasks.world().program = p.parent;
     // Its current directories go; the drive is its starter's again
@@ -2090,9 +2094,14 @@ fn displayProgramId() callconv(abi.cc) u32 {
     return prog().serial;
 }
 
+// The program that asked for typed characters: only its end
+// gives them back to the shell
+var text_owner: ?*Program = null;
+
 fn textInput(buf: [*]u8, len: usize) callconv(abi.cc) usize {
     checkCtrlC();
     if (!inFront(prog())) return 0;
+    text_owner = prog();
     return con.takeText(buf[0..len]);
 }
 
