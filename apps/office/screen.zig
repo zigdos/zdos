@@ -143,8 +143,9 @@ fn moveTo(x: u32, y: u32) void {
 fn setAttr(fg: u4, bg: u4) void {
     if (attr) |a| if (a[0] == fg and a[1] == bg) return;
     attr = .{ fg, bg };
-    const fg_code: u32 = if (fg >= 8) 90 + @as(u32, ansi[fg - 8]) else 30 + @as(u32, ansi[fg]);
-    const bg_code: u32 = 40 + @as(u32, ansi[bg & 7]);
+    // Light gray on black as the terminal default colors (39, 49):
+    const fg_code: u32 = if (fg == 7 and bg == 0) 39 else if (fg >= 8) 90 + @as(u32, ansi[fg - 8]) else 30 + @as(u32, ansi[fg]);
+    const bg_code: u32 = if (bg == 0) 49 else 40 + @as(u32, ansi[bg & 7]);
     var b: [24]u8 = undefined;
     emit(std.fmt.bufPrint(&b, "\x1b[{d};{d}m", .{ fg_code, bg_code }) catch return);
 }

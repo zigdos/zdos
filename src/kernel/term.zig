@@ -272,13 +272,16 @@ pub const Term = struct {
         return .{ .col = self.cols, .row = self.rows };
     }
 
-    // VGA color numbers as ANSI's
+    // VGA color numbers as ANSI's;
+    // Light gray on black as the terminal default colors (39, 49):
     pub fn setColor(self: *Term, fg: u8, bg: u8) void {
         const ansi_of = [8]u8{ 0, 4, 2, 6, 1, 5, 3, 7 };
         const f = fg & 0x0F;
+        const b = bg & 0x0F;
         var buf: [24]u8 = undefined;
-        const fg_code: u32 = @as(u32, ansi_of[f & 7]) + @as(u32, if (f >= 8) 90 else 30);
-        self.send(std.fmt.bufPrint(&buf, "\x1b[0;{d};{d}m", .{ fg_code, @as(u32, ansi_of[bg & 7]) + 40 }) catch return);
+        const fg_code: u32 = if (f == 7 and b == 0) 39 else @as(u32, ansi_of[f & 7]) + @as(u32, if (f >= 8) 90 else 30);
+        const bg_code: u32 = if (b == 0) 49 else @as(u32, ansi_of[b & 7]) + 40;
+        self.send(std.fmt.bufPrint(&buf, "\x1b[0;{d};{d}m", .{ fg_code, bg_code }) catch return);
     }
 
     pub fn showCursor(self: *Term, visible: bool) void {

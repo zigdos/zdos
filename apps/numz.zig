@@ -10,7 +10,7 @@ comptime {
     _ = zdos;
 }
 
-pub const zdos_file_version = [4]u8{ 0, 6, 1, 0 };
+pub const zdos_file_version = [4]u8{ 0, 6, 2, 0 };
 
 const gpa = zdos.allocator;
 const K = ui.K;

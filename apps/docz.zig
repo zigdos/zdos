@@ -10,7 +10,7 @@ comptime {
     _ = zdos;
 }
 
-pub const zdos_file_version = [4]u8{ 0, 6, 1, 0 };
+pub const zdos_file_version = [4]u8{ 0, 6, 2, 0 };
 
 const gpa = zdos.allocator;
 const K = ui.K;
@@ -34,7 +34,7 @@ const bold_italic_fg: Color = .light_cyan;
 const under_fg: Color = .cyan;
 const strike_fg: Color = .dark_gray;
 const object_fg: Color = .light_magenta;
-const marker_fg: Color = .yellow;
+const marker_fg: Color = .light_green;
 const border_fg: Color = .cyan;
 const sel_fg: Color = .black;
 const sel_bg: Color = .light_gray;
@@ -47,7 +47,7 @@ fn headingFg(kind: docx.StyleKind, level: u8) ?Color {
         .heading => switch (level) {
             1 => .light_red,
             2 => .yellow,
-            else => .light_blue,
+            else => .light_green,
         },
         .normal => null,
     };
@@ -1253,7 +1253,7 @@ const help_lines = [_][]const u8{
     "Ctrl+S  save    F12  save as (.docx, .txt)",
     "Ctrl+N  new     Ctrl+O  open        Ctrl+Q  quit     F10  menu",
     "",
-    "Colours: title magenta, heading 1 red, 2 yellow, 3+ blue; bold",
+    "Colours: title magenta, heading 1 red, 2 yellow, 3+ green; bold",
     "white, italic green, both cyan, underlined dark cyan, struck grey",
 };
 

@@ -88,8 +88,9 @@ const ansi = [8]u8{ 0, 4, 2, 6, 1, 5, 3, 7 };
 fn sgr(buf: []u8, fg: Color, bg: Color) usize {
     const f = @intFromEnum(fg);
     const b = @intFromEnum(bg);
-    const fg_code: u32 = if (f >= 8) 90 + @as(u32, ansi[f - 8]) else 30 + @as(u32, ansi[f]);
-    const bg_code: u32 = 40 + @as(u32, ansi[b & 7]);
+    // Light gray on black as the terminal default colors (39, 49):
+    const fg_code: u32 = if (f == 7 and b == 0) 39 else if (f >= 8) 90 + @as(u32, ansi[f - 8]) else 30 + @as(u32, ansi[f]);
+    const bg_code: u32 = if (b == 0) 49 else 40 + @as(u32, ansi[b & 7]);
     const s = std.fmt.bufPrint(buf, "\x1b[{d};{d}m", .{ fg_code, bg_code }) catch return 0;
     return s.len;
 }

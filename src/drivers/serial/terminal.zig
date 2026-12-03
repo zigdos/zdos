@@ -6,7 +6,6 @@ const platform = @import("../../platform.zig");
 
 pub fn Terminal(comptime Port: type) type {
     return struct {
-
         const cols = 80;
         const rows = 25;
 
@@ -72,8 +71,9 @@ pub fn Terminal(comptime Port: type) type {
         const ansi_color = [8]u8{ 0, 4, 2, 6, 1, 5, 3, 7 };
 
         pub fn setColor(fg: u8, bg: u8) void {
-            const f = @as(u32, ansi_color[fg & 7]) + @as(u32, if (fg & 8 != 0) 90 else 30);
-            const b = @as(u32, ansi_color[bg & 7]) + @as(u32, if (bg & 8 != 0) 100 else 40);
+            // Light gray on black as the terminal default colors (39, 49):
+            const f: u32 = if (fg & 15 == 7 and bg & 15 == 0) 39 else @as(u32, ansi_color[fg & 7]) + @as(u32, if (fg & 8 != 0) 90 else 30);
+            const b: u32 = if (bg & 15 == 0) 49 else @as(u32, ansi_color[bg & 7]) + @as(u32, if (bg & 8 != 0) 100 else 40);
             var buf: [16]u8 = undefined;
             writeRaw(std.fmt.bufPrint(&buf, "\x1b[{d};{d}m", .{ f, b }) catch return);
         }
@@ -114,29 +114,32 @@ pub fn Terminal(comptime Port: type) type {
                 switch (c) {
                     '0'...'9' => number = number *| 10 +| (c - '0'),
                     ';' => number = 0, // modifiers: ignored
-                    else => return .{ .char = 0, .scan = switch (c) {
-                        'A' => S.up,
-                        'B' => S.down,
-                        'C' => S.right,
-                        'D' => S.left,
-                        'H' => S.home,
-                        'F' => S.end,
-                        'P', 'Q', 'R', 'S' => S.f1 + (c - 'P'), // F1-F4 (ESC O P ...)
-                        '~' => switch (number) {
-                            1, 7 => S.home,
-                            2 => S.insert,
-                            3 => S.delete,
-                            4, 8 => S.end,
-                            5 => S.page_up,
-                            6 => S.page_down,
-                            11...15 => S.f1 + (number - 11), // F1-F5
-                            17...21 => S.f1 + 5 + (number - 17), // F6-F10
-                            23 => S.f11,
-                            24 => S.f12,
+                    else => return .{
+                        .char = 0,
+                        .scan = switch (c) {
+                            'A' => S.up,
+                            'B' => S.down,
+                            'C' => S.right,
+                            'D' => S.left,
+                            'H' => S.home,
+                            'F' => S.end,
+                            'P', 'Q', 'R', 'S' => S.f1 + (c - 'P'), // F1-F4 (ESC O P ...)
+                            '~' => switch (number) {
+                                1, 7 => S.home,
+                                2 => S.insert,
+                                3 => S.delete,
+                                4, 8 => S.end,
+                                5 => S.page_up,
+                                6 => S.page_down,
+                                11...15 => S.f1 + (number - 11), // F1-F5
+                                17...21 => S.f1 + 5 + (number - 17), // F6-F10
+                                23 => S.f11,
+                                24 => S.f12,
+                                else => return esc,
+                            },
                             else => return esc,
                         },
-                        else => return esc,
-                    } },
+                    },
                 }
             }
         }
