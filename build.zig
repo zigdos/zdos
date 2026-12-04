@@ -1,6 +1,7 @@
 // Builds ZDOS's editions into build/<edition>/.
 //   zig build [EDITION] [-Dtest-disks]
 //   zig build test-disks | dist [-Dversion=...]
+//   zig build usb-<stick>: build/usb-<stick> for install.sh
 //   zig build test: the libraries' host tests (libs/host_tests.zig)
 // Editions: x86_64, arm64 (metal), uefi-x86_64, uefi-arm64, x86 (BIOS).
 // Needs Zig 0.14, dosfstools and mtools; zip for dist, binutils for x86.
@@ -71,8 +72,10 @@ pub fn build(b: *std.Build) void {
     host_tests.root_module.addImport("zjpeg", b.createModule(.{ .root_source_file = b.path("apps/vendor/zjpeg/src/root.zig"), .target = b.graph.host }));
     b.step("test", "The libraries' host tests").dependOn(&b.addRunArtifact(host_tests).step);
 
-    for (editions) |e| {
+    var images_of: [editions.len]*std.Build.Step = undefined;
+    for (editions, 0..) |e, i| {
         const images = runInSources(b, disks, &.{ "images", e.folder });
+        images_of[i] = &images.step;
         images.step.dependOn(compile(b, e, binutils));
         const edition = b.step(e.name, b.fmt("The {s} edition (build/{s})", .{ e.name, e.folder }));
         edition.dependOn(&images.step);
@@ -85,6 +88,22 @@ pub fn build(b: *std.Build) void {
             edition.dependOn(&edition_test_disks.step);
             b.getInstallStep().dependOn(&edition_test_disks.step);
         }
+    }
+
+    // A stick or card: the folder of its release zip, with its
+    // edition built first
+    for ([_][2][]const u8{
+        .{ "metal-x86_64", "metal-x86_64" },
+        .{ "metal-rpi4u", "metal-arm64" },
+        .{ "uefi-x86_64", "uefi-x86_64" },
+        .{ "uefi-rpi4u", "uefi-arm64" },
+    }) |stick| {
+        const usb = runInSources(b, disks, &.{ "usb", stick[0] });
+        if (rpi4_firmware) |fw| usb.addArg(fw);
+        for (editions, 0..) |e, i| {
+            if (std.mem.eql(u8, e.folder, stick[1])) usb.step.dependOn(images_of[i]);
+        }
+        b.step(b.fmt("usb-{s}", .{stick[0]}), b.fmt("build/usb-{s}, for install.sh", .{stick[0]})).dependOn(&usb.step);
     }
 }
 
@@ -142,7 +161,6 @@ fn compile(b: *std.Build, e: Edition, binutils: []const u8) *std.Build.Step {
         if (e.platform == .metal) kernel.root_module.addAnonymousImport("default_font.zfn", .{ .root_source_file = b.path("fonts/terminal/spleen-12x24.zfn") });
         out.addCopyFileToSource(kernel.getEmittedBin(), b.fmt("{s}/{s}.EFI", .{ dir, name }));
     }
-
 
     // ZIG APPS AND GAMES
     const abi = b.createModule(.{ .root_source_file = b.path("src/kernel/abi.zig"), .target = target, .optimize = .ReleaseSmall });

@@ -24,9 +24,9 @@ The metal edition is built with `zig build arm64` into `build/metal-arm64/`: sta
 ./install.sh uefi-rpi4u /run/media/$USER/ZDOS    # the mounted SD card (or USB drive)
 ```
 
-Build the ARM64 edition first (`zig build uefi-arm64` or `./build.sh uefi-arm64`): `install.sh` copies its drive C: from that build and the sources. `metal-rpi4u` puts the metal edition on the card instead (`zig build arm64`).
+Build the card folder first (`zig build usb-uefi-rpi4u`: the ARM64 edition and `build/usb-uefi-rpi4u`, the folder of its release zip): `install.sh` copies it. `metal-rpi4u` puts the metal edition on the card instead (`zig build usb-metal-rpi4u`).
 
-The firmware ([pftf/RPi4](https://github.com/pftf/RPi4)) comes from `../RPi4_UEFI_Firmware` next to the ZDOS folder, `$ZDOS_PORTS_SRC/RPi4_UEFI_Firmware`, or `build/rpi4u-arm64/` (for the release zip also `-Drpi4-firmware=<folder>`). `install.sh` copies it to the root of the card, with the edition's drive C: beside it.
+The firmware ([pftf/RPi4](https://github.com/pftf/RPi4)) comes from `../RPi4_UEFI_Firmware` next to the ZDOS folder, `$ZDOS_PORTS_SRC/RPi4_UEFI_Firmware`, or `build/rpi4u-arm64/` (also `-Drpi4-firmware=<folder>`). `install.sh` copies it to the root of the card, with the edition's drive C: beside it.
 
 The card needs an MBR and a FAT32 partition first, type `0x0C` (the firmware's Readme suggests `0xEF` if a Pi doesn't start):
 

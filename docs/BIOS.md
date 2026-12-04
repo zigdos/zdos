@@ -55,7 +55,7 @@ QEMU has no Pentium 4 model: `run-bios-x86.sh` makes one from its Pentium III wi
 - `system.img`: the boot disk, an MBR and one active FAT32 partition (C:) with `ZIGDOS.SYS` and the usual folders (see [Building](../README.md#building)).
 - `floppy.img`: a bootable 1.44 MB floppy (FAT12), a showcase: `ZIGDOS.SYS`, `COMMAND.APP` and `SYS.APP`, `\CONF` and `\SCRIPTS\AUTOEXEC.CMD`. Booted from, it is A: and ZDOS sets `PATH=A:\APPS`.
 - `mbr.bin`, `vbr16.bin`, `vbr32.bin`: the boot code, for installing by hand (below).
-- `data.img`, made by `zig build test-disks`, `zig build x86 -Dtest-disks` or `./build.sh x86 --test-disks`: a second disk with an empty ext2 partition (D:) and a hidden FAT16 logical partition (no letter, shown by `DRIVES`).
+- `data.img`, made by `zig build test-disks` or `zig build x86 -Dtest-disks`: a second disk with an empty ext2 partition (D:) and a hidden FAT16 logical partition (no letter, shown by `DRIVES`).
 
 ## Installing on a real PC
 

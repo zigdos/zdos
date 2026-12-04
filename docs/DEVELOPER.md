@@ -310,4 +310,4 @@ Ported games are built by their own scripts into the same folders ([ports](../po
 - `ports/`: programs and libraries from elsewhere ([ports/README.md](../ports/README.md)).
 - `tools/`: the build's tools (`build/`, `disk/`); `tests/`: the tests in QEMU (`tests/win32/`: a suite per Win32 library; `tests/sdk/`: the C library at run time; `run-all.py` runs both with the rest); `zig build test`: the libraries' pure parts on the host (`libs/*/tests.zig`).
 - `conf/`, `scripts/`, `fonts/`, `keyb/`, `icons/`, `data/`: what goes onto drive C:.
-- `build.zig`, `build.sh`, `dist.sh`, `install.sh`, `run-*.sh`: building, releases, installing, running in QEMU.
+- `build.zig`, `install.sh`, `run-*.sh`: building and releases, installing, running in QEMU.

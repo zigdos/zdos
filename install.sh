@@ -2,63 +2,49 @@
 # Installs ZDOS onto a mounted USB stick or SD card (becomes C:). The
 # file systems aren't checked: ZDOS boots from FAT; C: may be FAT, ext2
 # or Minix.
-#   ./install.sh EDITION BOOT_PARTITION [C_PARTITION]
-# Editions: metal-x86_64, metal-rpi4u, uefi-x86_64, uefi-rpi4u.
+#   ./install.sh BOOT_PARTITION [C_PARTITION]            (a release folder)
+#   ./install.sh STICK BOOT_PARTITION [C_PARTITION]      (the sources,
+#       after zig build usb-STICK)
+# Sticks: metal-x86_64, metal-rpi4u, uefi-x86_64, uefi-rpi4u.
 # C: on a second partition, not FAT: its files are made root's, so
 # run it as root.
-# In a release folder the edition can be left out.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
+sticks="metal-x86_64 metal-rpi4u uefi-x86_64 uefi-rpi4u"
 
-# A release folder: edition.txt says the edition (older ones: the files do):
-release=""
-if [ -f "$here/edition.txt" ] && [ -d "$here/files" ]; then
-    release=$(tr -d ' \r\n' < "$here/edition.txt")
-elif [ -f "$here/files/RPI_EFI.fd" ]; then
-    release=uefi-rpi4u
-elif [ -f "$here/files/EFI/BOOT/BOOTX64.EFI" ]; then
-    release=uefi-x86_64
-fi
-# Older releases: x86_64 and rpi4u were the UEFI editions:
-case "$release" in x86_64 | rpi4u) release=uefi-$release ;; esac
-
-if [ -n "$release" ]; then
-    case "$1" in
-        "$release") shift ;;
-        metal-x86_64 | metal-rpi4u | uefi-x86_64 | uefi-rpi4u) echo "This folder holds the $release edition: ./install.sh <folder where the stick or card is mounted>"; exit 1 ;;
-    esac
-    edition=$release
-else
-    case "$1" in
-        metal-x86_64 | metal-rpi4u | uefi-x86_64 | uefi-rpi4u) edition=$1; shift ;;
-        *) echo "Usage: $0 metal-x86_64|metal-rpi4u|uefi-x86_64|uefi-rpi4u <folder where the stick or card is mounted>"; exit 1 ;;
-    esac
-fi
-
-# The source folder, and the Pi's firmware beside it, in $ZDOS_PORTS_SRC
-# or where earlier builds kept a copy:
-if [ -z "$release" ]; then
-    case $edition in
-        metal-x86_64) build=build/metal-x86_64 boot=BOOTX64.EFI step=x86_64 ;;
-        metal-rpi4u) build=build/metal-arm64 boot=BOOTAA64.EFI step=arm64 ;;
-        uefi-x86_64) build=build/uefi-x86_64 boot=BOOTX64.EFI step=uefi-x86_64 ;;
-        uefi-rpi4u) build=build/uefi-arm64 boot=BOOTAA64.EFI step=uefi-arm64 ;;
-    esac
-    [ -f "$here/$build/$boot" ] || { echo "$build/$boot missing: run zig build $step (or ./build.sh $step) first"; exit 1; }
-    firmware=""
-    if [ "${edition%rpi4u}" != "$edition" ]; then
-        for d in "$here/../RPi4_UEFI_Firmware" "$ZDOS_PORTS_SRC/RPi4_UEFI_Firmware" "$here/build/rpi4u-arm64"; do
-            if [ -f "$d/RPI_EFI.fd" ]; then
-                firmware=$d
-                break
-            fi
-        done
-        [ -n "$firmware" ] || { echo "The Raspberry Pi 4 UEFI firmware (RPI_EFI.fd) not found in ../RPi4_UEFI_Firmware"; exit 1; }
+# FILES TO COPY
+# A release folder: edition.txt says the stick (older ones: the files
+# do; x86_64 and rpi4u were the UEFI editions):
+if [ -d "$here/files" ]; then
+    files=$here/files
+    if [ -f "$here/edition.txt" ]; then
+        edition=$(tr -d ' \r\n' < "$here/edition.txt")
+    elif [ -f "$files/RPI_EFI.fd" ]; then
+        edition=uefi-rpi4u
+    else
+        edition=uefi-x86_64
     fi
+    case "$edition" in x86_64 | rpi4u) edition=uefi-$edition ;; esac
+    [ "$1" != "$edition" ] || shift
+    case " $sticks " in *" $1 "*) echo "This folder holds the $edition edition: $0 <folder where the stick or card is mounted>"; exit 1 ;; esac
+else
+    edition=$1
+    case " $sticks " in *" $edition "*) shift ;; *) echo "Usage: $0 metal-x86_64|metal-rpi4u|uefi-x86_64|uefi-rpi4u <folder where the stick or card is mounted> [<folder of drive C:>]"; exit 1 ;; esac
+    files=$here/build/usb-$edition/files
+    case $edition in
+        metal-x86_64) built=metal-x86_64/BOOTX64.EFI ;;
+        metal-rpi4u) built=metal-arm64/BOOTAA64.EFI ;;
+        uefi-x86_64) built=uefi-x86_64/BOOTX64.EFI ;;
+        uefi-rpi4u) built=uefi-arm64/BOOTAA64.EFI ;;
+    esac
+    boot=$files/EFI/BOOT/${built##*/}
+    [ -f "$boot" ] || { echo "build/usb-$edition missing: run zig build usb-$edition first"; exit 1; }
+    [ ! "$here/build/$built" -nt "$boot" ] || { echo "build/usb-$edition is older than the build: run zig build usb-$edition"; exit 1; }
 fi
 
+# TARGETS
 DEST=${1%/}
-[ -n "$DEST" ] || { echo "Usage: $0 $edition <folder where the stick or card is mounted> [<folder of drive C:>]"; exit 1; }
+[ -n "$DEST" ] || { echo "Usage: $0 [$edition] <folder where the stick or card is mounted> [<folder of drive C:>]"; exit 1; }
 [ -d "$DEST" ] || { echo "$DEST is not a folder"; exit 1; }
 DEST=$(cd "$DEST" && pwd)
 SYSTEM=$DEST
@@ -84,32 +70,58 @@ if [ "$SYSTEM" != "$DEST" ] && [ "$(uname)" != Darwin ]; then
     [ -z "$unix_c" ] || [ "$(id -u)" = 0 ] || { echo "Drive C: not on FAT: run it as root (sudo), its files must be root's"; exit 1; }
 fi
 
-# The rest is for the firmware (\EFI, the Pi's files):
-system_dirs="APPS GAMES LIBS SYSTEM DATA SCRIPTS TEMP DOCS CONF"
-is_system() {
-    case " $system_dirs " in *" $1 "*) return 0 ;; esac
-    return 1
+# Drive C: folders; the rest is for the firmware (\EFI, the Pi's files)
+system_dirs="APPS GAMES PROGRAMS LIBS SYSTEM DATA SCRIPTS TEMP DOCS CONF"
+
+# COPYING
+# The files of files/ not there yet (or changed, by size and time),
+# one at a time, else files written together interleave their
+# clusters. The last close of a file (on FAT mounted with "flush", as
+# desktops do, a 0.1 s wait) is left to a sleep that holds it too.
+# copy <target> <top folder or file of files/...>
+copy() {
+    local to=$1 list total n=0 f top
+    shift
+    list=$(mktemp)
+    for top in "$@"; do
+        if command -v rsync >/dev/null; then
+            # times to 2 s on FAT:
+            (cd "$files" && rsync -rt --modify-window=1 --dry-run --out-format='%n' "$top" "$to/") | grep -v '/$' >> "$list" || true
+        else
+            (cd "$files" && find "$top" -type f) >> "$list"
+        fi
+        (cd "$files" && find "$top" -type d) | while IFS= read -r f; do mkdir -p "$to/$f"; done
+    done
+    total=$(wc -l < "$list" | tr -d ' ')
+    echo "Copying to $to ..."
+    while IFS= read -r f; do
+        exec 3> "$to/$f"
+        cat "$files/$f" >&3
+        sleep 1 &
+        exec 3>&-
+        touch -c -r "$files/$f" "$to/$f" # -c: not opened, no wait
+        n=$((n + 1))
+        printf '\r  %d of %d files' $n $total
+    done < "$list"
+    wait
+    printf '\r  %d of %d files copied\n' $total $total
+    rm -f "$list"
 }
 
 if [ "$SYSTEM" = "$DEST" ]; then echo "Installing to $DEST ..."; else echo "Installing to $DEST, drive C: to $SYSTEM ..."; fi
-if [ -n "$release" ]; then
-    for f in "$here/files/"*; do
-        if is_system "$(basename "$f")"; then cp -R "$f" "$SYSTEM/"; else cp -R "$f" "$DEST/"; fi
-    done
+boot_tops=() system_tops=()
+for f in "$files"/*; do
+    f=${f##*/}
+    case " $system_dirs " in
+        *" $f "*) system_tops+=("$f") ;;
+        *) boot_tops+=("$f") ;;
+    esac
+done
+if [ "$SYSTEM" = "$DEST" ]; then
+    copy "$DEST" "${boot_tops[@]}" "${system_tops[@]}"
 else
-    # "files": what earlier builds put on the card
-    if [ -n "$firmware" ]; then
-        for f in "$firmware"/*; do
-            case $(basename "$f") in
-                Readme.md | files) ;;
-                *) cp -R "$f" "$DEST/" ;;
-            esac
-        done
-    fi
-    cd "$here"
-    source ./build.sh   # put() and fill_system()
-    put "$DEST" /EFI/BOOT $build/$boot
-    fill_system "$SYSTEM" $build
+    copy "$DEST" "${boot_tops[@]}"
+    copy "$SYSTEM" "${system_tops[@]}"
 fi
 mkdir -p "$SYSTEM/TEMP" # TEMP= in SYSTEM.CFG; older release folders lack it
 if [ -n "$unix_c" ]; then
@@ -120,9 +132,23 @@ if [ -n "$unix_c" ]; then
         find "$SYSTEM/$d" -type f -exec chmod 644 {} +
         find "$SYSTEM/$d" -type f \( -iname '*.app' \) -exec chmod 755 {} +
     done
-    [ -d "$SYSTEM/TEMP" ] && chmod 1777 "$SYSTEM/TEMP"
+    chmod 1777 "$SYSTEM/TEMP"
 fi
-sync
+
+# Most of it is still in memory: written out now, with what is
+# left shown (Linux: all dirty pages, these among them)
+echo "Writing to the stick or card ..."
+sync &
+sync_pid=$!
+if [ -r /proc/meminfo ]; then
+    while kill -0 $sync_pid 2>/dev/null; do
+        left=$(awk '/^(Dirty|Writeback):/ { k += $2 } END { print int(k / 1024) }' /proc/meminfo)
+        printf '\r  %d MB left   ' "$left"
+        sleep 1
+    done
+    echo
+fi
+wait $sync_pid
 echo "Done. Unmount it before taking it out."
 boot_file=BOOTX64.EFI
 [ "${edition%rpi4u}" = "$edition" ] || boot_file=BOOTAA64.EFI

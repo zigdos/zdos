@@ -61,7 +61,8 @@ pub fn remove(path: []const u8) void {
 // Makes the target folder if missing.
 pub fn copy(from: []const u8, to: []const u8) void {
     if (std.fs.path.dirname(to)) |dir| makeDir(dir);
-    std.fs.cwd().copyFile(from, std.fs.cwd(), to, .{}) catch |err| fail("can't copy {s} to {s}: {s}", .{ from, to, @errorName(err) });
+    // with its time, so copying it again later can skip it:
+    _ = std.fs.cwd().updateFile(from, std.fs.cwd(), to, .{}) catch |err| fail("can't copy {s} to {s}: {s}", .{ from, to, @errorName(err) });
 }
 
 // With subfolders; files there are replaced. Nothing if from is missing.

@@ -68,15 +68,15 @@ To build ZDOS and its disk images you need Linux (macOS should work with the Hom
 - **Zig 0.14**, from [ziglang.org](https://ziglang.org) (Homebrew: `zig@0.14`).
 - **dosfstools** (`mkfs.fat`) and **mtools**, to make the disk images and copy files into them; **e2fsprogs** (`mke2fs`) for the test disks.
 - **binutils** (`as`, `ld`, `objcopy`), for the BIOS/x86 edition's boot loader only. On macOS that is `x86_64-elf-binutils`, used as `x86_64-elf-as` ... (`-Dbinutils-prefix=` changes the prefix).
-- **zip**, for the release zips only (`dist.sh` also `sha256sum`, from coreutils).
+- **zip**, for the release zips only.
 
 ```sh
 sudo dnf install dosfstools mtools e2fsprogs binutils zip             # Fedora / Centos
-sudo apt install dosfstools mtools e2fsprogs binutils zip coreutils   # Debian / Ubuntu
+sudo apt install dosfstools mtools e2fsprogs binutils zip             # Debian / Ubuntu
 brew install zig@0.14 dosfstools mtools e2fsprogs x86_64-elf-binutils # macOS
 ```
 
-`zig build` writes the partition tables and boot sectors itself (`tools/build/`), so it needs no `sfdisk`, `dd` or `truncate` and works on macOS. `./build.sh` does the same with plain commands and needs them (util-linux): Linux only.
+`zig build` writes the partition tables and boot sectors itself (`tools/build/`), so it needs no `sfdisk`, `dd` or `truncate` and works on macOS.
 
 To run ZDOS in an emulator you need QEMU and the UEFI firmware for it (OVMF for x86-64, edk2 for ARM64); the BIOS/x86 edition needs only QEMU:
 
@@ -95,9 +95,7 @@ zig build uefi-x86_64   # one edition: uefi-x86_64, uefi-arm64, x86 (BIOS); x86_
 zig build test-disks    # only the extra disks for testing in QEMU, all editions
 zig build test          # the Win32 libraries' tests on the host (no QEMU)
 zig build x86 -Dtest-disks    # an edition with its test disks
-./build.sh              # the same with plain commands (Linux)
-./build.sh uefi-x86_64  # one edition, the same names
-./build.sh x86 --test-disks   # an edition with its test disks
+zig build usb-metal-x86_64    # build/usb-metal-x86_64, for install.sh (also metal-rpi4u, uefi-x86_64, uefi-rpi4u)
 ```
 The OS building does not include ports.
 To build all ports, download their code and set up [the environment](ports/README.md).
@@ -106,7 +104,7 @@ ports/category/name/build.sh # one port
 for b in ports/*/*/build.sh; do $b || { echo "FAILED: $b"; break; }; done # all ports
 ```
 
-`build.zig` only compiles; `tools/build/disks.zig` then makes the images, step by step. `build.sh` is the whole build as one list of commands; its `fill_system()` (`fillSystem()` in `disks.zig`) says what goes onto drive C:.
+`build.zig` only compiles; `tools/build/disks.zig` then makes the images, step by step. Its `fillSystem()` says what goes onto drive C:.
 
 Each edition has its folder in `build/`: `uefi-x86_64`, `bios-x86`, `uefi-arm64`, `metal-x86_64`, `metal-arm64` (the Raspberry Pi 4 uses the ARM64 one: [ARM64.md](docs/ARM64.md#raspberry-pi-4-also-pi-400-cm4)). In `build/uefi-x86_64/`:
 
@@ -147,7 +145,6 @@ ZDOS's test suites are in `tests/`; each script's header gives its usage. They t
 
 ```sh
 zig build dist -Dversion=0.1     # dist/: the zips and SHA256SUMS-0.1-ZDOS
-./dist.sh 0.1                 # the same with plain commands, from what ./build.sh built (Linux)
 ```
 
 - `zdos-<version>-<platform>-<arch>.zip`: the metal or uefi platform images (`zdos-metal-*.img`, `zdos-uefi-*.img`) for x86_64, arm64 arch, run scripts for QEMU and QEMU's firmware.
@@ -162,7 +159,7 @@ In a release folder the run script runs the image beside it, and `install.sh` in
 
 ZDOS boots from a FAT32 USB stick or partition; drive C: may be FAT, ext2 or Minix (V3). Drive C: can be on that USB or disk. To create the boot media:
 1. Format a USB stick as FAT32 and mount it. Or, to have C: on its own partition, make two: a FAT32 one (a few MB are enough for the boot files) and one with FAT, ext2 (`mkfs.ext2`) or Minix (`mkfs.minix -3`, or `build/host/mkmfs3` from `zig build mkmfs3`), and mount both.
-2. Build the edition (`zig build x86_64` or `./build.sh x86_64`), then run `./install.sh metal-x86_64 /run/media/$USER/ZDOS` (example of a folder where the stick is mounted - use your correct path), or with C: apart `sudo ./install.sh metal-x86_64 /run/media/$USER/EFI /run/media/$USER/ZDOS`. It copies system files and drive C:, replacing files already there. It refuses a boot folder that is not on FAT or is this PC's own EFI System Partition. On ext2 or Minix it makes everything root's, with the modes of the images (it must run as root then); macOS can write FAT only.
+2. Build the stick folder (`zig build usb-metal-x86_64`: the edition and `build/usb-metal-x86_64`, the folder of its release zip), then run `./install.sh metal-x86_64 /run/media/$USER/ZDOS` (example of a folder where the stick is mounted - use your correct path), or with C: apart `sudo ./install.sh metal-x86_64 /run/media/$USER/EFI /run/media/$USER/ZDOS`. It copies system files and drive C:, skipping files already there with the same size and time, and shows its progress. It refuses a boot folder that is not on FAT or is this PC's own EFI System Partition. On ext2 or Minix it makes everything root's, with the modes of the images (it must run as root then); macOS can write FAT only.
 3. In the PC's firmware setup, **disable Secure Boot** (ZDOS is not signed), then boot from the stick, usually via the boot menu key (F12, F11, Esc or F8 depending on the manufacturer).
 4. You can install ZDOS onto an SSD or HDD by calling `SYS` command and copying applications and all other system files of the ZDOS release to the first Minix V3 or ext2 or FAT (non-ESP) partition which will become drive C:.
 

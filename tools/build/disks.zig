@@ -1,7 +1,8 @@
-// The disk images and release zips from build/<edition>/, as
-// build.sh and dist.sh; run by build.zig in the source folder:
+// The disk images and release zips from build/<edition>/; run by
+// build.zig in the source folder:
 //   disks images | test-disks <edition>
 //   disks release <version> [<Pi 4 firmware folder>]
+//   disks usb <stick> [<Pi 4 firmware folder>]: build/usb-<stick>
 //   disks minix-system <edition> <image>
 // Writes partition tables and Minix drives itself, so it works on macOS.
 const std = @import("std");
@@ -34,8 +35,16 @@ pub fn main() void {
         minix.finish();
     } else if ((args.len == 3 or args.len == 4) and eql(args[1], "release")) {
         release(args[2], if (args.len == 4) args[3] else firmware.rpi4());
+    } else if ((args.len == 3 or args.len == 4) and eql(args[1], "usb")) {
+        for (sticks) |st| {
+            if (!eql(st.name, args[2])) continue;
+            const fw: ?[]const u8 = if (!st.pi) null else if (args.len == 4) args[3] else firmware.rpi4();
+            stickFolder(fmt("build/usb-{s}", .{st.name}), st, fw);
+            return;
+        }
+        files.fail("no stick {s}", .{args[2]});
     } else {
-        files.fail("usage: disks images|test-disks <edition>, disks release <version> [<Pi 4 firmware>]", .{});
+        files.fail("usage: disks images|test-disks <edition>, disks release|usb <version|stick> [<Pi 4 firmware>]", .{});
     }
 }
 
@@ -251,26 +260,32 @@ fn release(version: []const u8, rpi4_firmware: []const u8) void {
         zip(dir, &sums);
     }
 
-    // For a stick or card: install.sh, edition.txt and drive C: in files/;
-    // for the Pi also its firmware, without Readme.md:
-    const sticks = [_]struct { name: []const u8, edition: []const u8, boot: []const u8, pi: bool }{
-        .{ .name = "usb-metal-x86_64", .edition = "metal-x86_64", .boot = "BOOTX64.EFI", .pi = false },
-        .{ .name = "usb-metal-rpi4u", .edition = "metal-arm64", .boot = "BOOTAA64.EFI", .pi = true },
-        .{ .name = "usb-uefi-x86_64", .edition = "uefi-x86_64", .boot = "BOOTX64.EFI", .pi = false },
-        .{ .name = "usb-uefi-rpi4u", .edition = "uefi-arm64", .boot = "BOOTAA64.EFI", .pi = true },
-    };
     for (sticks) |st| {
-        const dir = fmt("dist/zdos-{s}-{s}", .{ version, st.name });
-        files.remove(dir);
-        files.copy("install.sh", fmt("{s}/install.sh", .{dir}));
-        files.write(fmt("{s}/edition.txt", .{dir}), fmt("{s}\n", .{st.name["usb-".len..]}));
-        if (st.pi) files.copyTreeExcept(rpi4_firmware, fmt("{s}/files", .{dir}), &.{ "Readme.md", "files" });
-        put(fmt("{s}/files", .{dir}), "/EFI/BOOT", &.{fmt("build/{s}/{s}", .{ st.edition, st.boot })});
-        fillSystem(fmt("{s}/files", .{dir}), st.edition, false);
+        const dir = fmt("dist/zdos-{s}-usb-{s}", .{ version, st.name });
+        stickFolder(dir, st, if (st.pi) rpi4_firmware else null);
         zip(dir, &sums);
     }
 
     files.write(fmt("dist/SHA256SUMS-{s}-ZDOS", .{version}), sums.items);
+}
+
+// For a stick or card (install.sh): edition.txt and drive C: in
+// files/; for the Pi also its firmware, without Readme.md
+const Stick = struct { name: []const u8, edition: []const u8, boot: []const u8, pi: bool };
+const sticks = [_]Stick{
+    .{ .name = "metal-x86_64", .edition = "metal-x86_64", .boot = "BOOTX64.EFI", .pi = false },
+    .{ .name = "metal-rpi4u", .edition = "metal-arm64", .boot = "BOOTAA64.EFI", .pi = true },
+    .{ .name = "uefi-x86_64", .edition = "uefi-x86_64", .boot = "BOOTX64.EFI", .pi = false },
+    .{ .name = "uefi-rpi4u", .edition = "uefi-arm64", .boot = "BOOTAA64.EFI", .pi = true },
+};
+
+fn stickFolder(dir: []const u8, st: Stick, rpi4_firmware: ?[]const u8) void {
+    files.remove(dir);
+    files.copy("install.sh", fmt("{s}/install.sh", .{dir}));
+    files.write(fmt("{s}/edition.txt", .{dir}), fmt("{s}\n", .{st.name}));
+    if (rpi4_firmware) |fw| files.copyTreeExcept(fw, fmt("{s}/files", .{dir}), &.{ "Readme.md", "files" });
+    put(fmt("{s}/files", .{dir}), "/EFI/BOOT", &.{fmt("build/{s}/{s}", .{ st.edition, st.boot })});
+    fillSystem(fmt("{s}/files", .{dir}), st.edition, false);
 }
 
 // Notes the checksum in sums, and removes the folder.

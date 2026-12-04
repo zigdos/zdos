@@ -1,5 +1,5 @@
 // Disk images with MBR or GPT and the volumes in their partitions:
-// what sfdisk and dd do in build.sh.
+// what sfdisk and dd would do.
 const std = @import("std");
 const files = @import("files.zig");
 const fail = files.fail;
