@@ -15,8 +15,10 @@ pub fn start() void {
     storage.hotplugStart(&wake);
 }
 
+var waiters: tasks.WaitQueue = .{}; // the task, for hotplug_news
+
 fn wake() void {
-    tasks.wake(storage.hotplug_news);
+    tasks.wake(&waiters);
 }
 
 fn taskMain(_: usize) callconv(.c) noreturn {
@@ -26,7 +28,7 @@ fn taskMain(_: usize) callconv(.c) noreturn {
         update();
         serialNews();
         tasks.leaveKernel();
-        _ = tasks.waitObjectSince(storage.hotplug_news, null, storage.hotplug_news, seen);
+        _ = tasks.waitObjectSince(&waiters, null, storage.hotplug_news, seen);
         // The debounce after a connect; news of a few ports taken together
         _ = tasks.sleep(100);
     }

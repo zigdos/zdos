@@ -31,8 +31,9 @@ pub fn takeReload() bool {
 pub fn signalRunning(name: []const u8, sig: u32) usize {
     const me = sys.taskId();
     var n: usize = 0;
-    var i: u32 = 0;
-    while (sys.taskInfo(i)) |t| : (i += 1) {
+    const list = sys.taskList() catch return 0;
+    defer list.deinit();
+    for (list.items) |t| {
         const full = std.mem.sliceTo(&t.name, 0);
         const stem = full[0 .. std.mem.indexOfScalar(u8, full, '.') orelse full.len];
         if (t.id == me or t.state == sys.TaskState.ended or !std.ascii.eqlIgnoreCase(stem, name)) continue;

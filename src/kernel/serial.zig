@@ -8,6 +8,7 @@ const tasks = @import("tasks.zig");
 
 const priority = 20;
 var news = std.atomic.Value(u32).init(0);
+var news_waiters: tasks.WaitQueue = .{};
 
 pub fn start() void {
     if (comptime !@hasDecl(platform.serial, "startInterrupts")) return;
@@ -19,13 +20,13 @@ pub fn start() void {
 // From the interrupt (interrupts off)
 fn wake() void {
     _ = news.fetchAdd(1, .release);
-    tasks.wake(&news);
+    tasks.wake(&news_waiters);
 }
 
 fn taskMain(_: usize) callconv(.c) noreturn {
     while (true) {
         const seen = news.load(.acquire);
         platform.serial.service();
-        _ = tasks.waitObjectSince(&news, null, &news, seen);
+        _ = tasks.waitObjectSince(&news_waiters, null, &news, seen);
     }
 }

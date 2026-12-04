@@ -225,12 +225,35 @@ pub fn SwitchToThread() callconv(cc) BOOL {
     return 1;
 }
 
+// Every task in one pass (tasks.list_all; one at a time
+// before ZDOS 0.4), in memory of a; null: out of memory
+fn allTasks() ?[]abi.TaskInfo {
+    var room: u32 = 64;
+    while (true) {
+        const buf = a.alloc(abi.TaskInfo, room) catch return null;
+        var n = kern.api().tasks.list_all(buf.ptr, room);
+        if (n == 0) {
+            // an older ZDOS (the caller is a task, never none):
+            while (n < room) : (n += 1) {
+                if (!kern.api().tasks.info(n, &buf[n])) break;
+            } else n += 1; // full: grow
+        }
+        if (n <= room) {
+            if (a.resize(buf, n)) return buf[0..n];
+            defer a.free(buf);
+            return a.dupe(abi.TaskInfo, buf[0..n]) catch null;
+        }
+        a.free(buf);
+        room = n + n / 4 + 8; // tasks may start meanwhile
+    }
+}
+
 fn cpuTime(user: *k.FILETIME, kernel: *k.FILETIME, id: u32) void {
-    var i: u32 = 0;
-    var info: abi.TaskInfo = undefined;
     user.* = .{};
     kernel.* = .{};
-    while (kern.api().tasks.info(i, &info)) : (i += 1) {
+    const list = allTasks() orelse return;
+    defer a.free(list);
+    for (list) |info| {
         if (info.id == id) {
             user.* = clock.split(info.cpu_ms * 10_000);
             return;
@@ -515,10 +538,7 @@ fn closeSnapshot(p: *anyopaque) void {
 }
 
 pub fn CreateToolhelp32Snapshot(_: DWORD, _: DWORD) callconv(cc) HANDLE {
-    var list: std.ArrayListUnmanaged(abi.TaskInfo) = .empty;
-    var i: u32 = 0;
-    var info: abi.TaskInfo = undefined;
-    while (kern.api().tasks.info(i, &info)) : (i += 1) list.append(a, info) catch break;
+    const list: []abi.TaskInfo = allTasks() orelse &.{};
     var own: std.ArrayListUnmanaged(u32) = .empty;
     own.append(a, processId()) catch {};
     lock.take();
@@ -526,12 +546,12 @@ pub fn CreateToolhelp32Snapshot(_: DWORD, _: DWORD) callconv(cc) HANDLE {
     while (it.next()) |id| if (id.* != processId()) own.append(a, id.*) catch {};
     lock.give();
     const s = a.create(Snapshot) catch {
-        list.deinit(a);
+        a.free(list);
         own.deinit(a);
         kern.setError(E.NOT_ENOUGH_MEMORY);
         return kern.invalid;
     };
-    s.* = .{ .tasks = list.toOwnedSlice(a) catch &.{}, .own = own.toOwnedSlice(a) catch &.{} };
+    s.* = .{ .tasks = list, .own = own.toOwnedSlice(a) catch &.{} };
     const h = kern.newHandle(.snapshot, s, closeSnapshot);
     return if (h == 0) kern.invalid else h;
 }

@@ -1124,7 +1124,12 @@ pub const TasksApi = extern struct {
     set_policy: *const fn (id: u32, policy: u32) callconv(cc) bool,
     // -1 for an unknown task
     policy: *const fn (id: u32) callconv(cc) i32,
-    reserved_tasks: [2]Reserved,
+    // Fills out with every task (programs and their threads)
+    // and returns how many there are. Over max, out holds the
+    // first max, and the caller retries with room for that
+    // many and some spare. 0 on an older ZDOS (not_supported).
+    list_all: *const fn (out: [*]TaskInfo, max: u32) callconv(cc) u32,
+    reserved_tasks: [1]Reserved,
 
     // MUTEXES
 

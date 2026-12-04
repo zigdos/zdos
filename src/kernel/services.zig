@@ -88,11 +88,7 @@ fn slotOf(name: []const u8) ?usize {
 // Its task, while it runs
 fn taskOf(name: []const u8) ?u32 {
     const i = slotOf(name) orelse return null;
-    const t = tasks.byId(started[i].id) orelse {
-        started[i].id = 0;
-        return null;
-    };
-    if (t.state == .zombie) {
+    if (tasks.hasEnded(started[i].id)) {
         started[i].id = 0;
         return null;
     }
@@ -101,7 +97,7 @@ fn taskOf(name: []const u8) ?u32 {
 
 fn remember(name: []const u8, id: u32) void {
     const i = slotOf(name) orelse for (started, 0..) |s, k| {
-        if (s.id == 0 or tasks.byId(s.id) == null) break k;
+        if (s.id == 0 or tasks.hasEnded(s.id)) break k;
     } else return;
     const n = @min(name.len, started[i].name.len);
     @memcpy(started[i].name[0..n], name[0..n]);

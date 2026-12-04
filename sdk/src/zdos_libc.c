@@ -2380,19 +2380,56 @@ static void realtime(struct timespec *ts) {
     ts->tv_nsec = (long)(elapsed % 1000000000ULL);
 }
 
-/* The running task's CPU milliseconds (0 where tasks don't switch) */
-uint64_t zdos_own_cpu_ms(void) {
-    if (zdos == NULL || zdos->tasks->info == NULL || zdos->tasks->id == NULL) {
-        return 0;
-    }
-    uint32_t me = zdos->tasks->id();
-    zdos_task_info info;
-    for (uint32_t i = 0; zdos->tasks->info(i, &info); i++) {
-        if (info.id == me) {
-            return info.cpu_ms;
+static bool find_task(const zdos_task_info *list, uint32_t n, uint32_t id, zdos_task_info *out) {
+    for (uint32_t i = 0; i < n; i++) {
+        if (list[i].id == id) {
+            *out = list[i];
+            return true;
         }
     }
-    return 0;
+    return false;
+}
+
+bool zdos_task_by_id(uint32_t id, zdos_task_info *out) {
+    if (zdos == NULL || zdos->tasks->info == NULL) {
+        return false;
+    }
+    zdos_task_info few[32];
+    uint32_t n = zdos->tasks->list_all(few, 32);
+    if (n == 0) {
+        /* an older ZDOS, one at a time: */
+        for (uint32_t i = 0; zdos->tasks->info(i, out); i++) {
+            if (out->id == id) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (n <= 32) {
+        return find_task(few, n, id, out);
+    }
+    for (;;) {
+        uint32_t room = n + n / 4 + 8; /* tasks may start meanwhile */
+        zdos_task_info *list = malloc(room * sizeof *list);
+        if (list == NULL) {
+            return false;
+        }
+        n = zdos->tasks->list_all(list, room);
+        bool found = n <= room && find_task(list, n, id, out);
+        free(list);
+        if (n <= room) {
+            return found;
+        }
+    }
+}
+
+/* The running task's CPU milliseconds (0 where tasks don't switch) */
+uint64_t zdos_own_cpu_ms(void) {
+    if (zdos == NULL || zdos->tasks->id == NULL) {
+        return 0;
+    }
+    zdos_task_info info;
+    return zdos_task_by_id(zdos->tasks->id(), &info) ? info.cpu_ms : 0;
 }
 
 // CLOCK_REALTIME: the date's seconds at the first call plus the counter;

@@ -343,6 +343,15 @@ pub const IoEvent = struct {
     count: u32 = 0,
     seen_interrupt: bool = false, // the device's interrupts arrive at all
     last_seen: u32 = 0, // the count when its waiter last looked (waitFor)
+    waiters: WaitQueue = .{},
+};
+
+// The tasks waiting for an object, highest priority first;
+// kernel/tasks.zig keeps it, its tasks here opaque pointers.
+// Waitable objects have one as their `waiters`.
+pub const WaitQueue = struct {
+    head: ?*anyopaque = null,
+    tail: ?*anyopaque = null,
 };
 
 // For io.deferWork.

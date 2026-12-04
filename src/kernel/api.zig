@@ -454,6 +454,7 @@ const tasks_group: abi.TasksApi = .{
     .spawn_env = taskSpawnEnv,
     .set_policy = taskSetPolicy,
     .policy = taskPolicy,
+    .list_all = taskListAll,
     .reserved_tasks = @splat(&notSupported),
     .mutex_create = mutexCreate,
     .mutex_lock = mutexLock,
@@ -764,8 +765,8 @@ fn taskSetPolicy(id: u32, policy: u32) callconv(abi.cc) bool {
 }
 
 fn taskPolicy(id: u32) callconv(abi.cc) i32 {
-    const t = tasks.byId(id) orelse return -1;
-    return @intFromEnum(t.policy);
+    const p = tasks.policyOf(id) orelse return -1;
+    return @intFromEnum(p);
 }
 
 fn taskSetDeadline(id: u32, runtime: u64, deadline: u64, period: u64) callconv(abi.cc) bool {
@@ -787,38 +788,48 @@ fn taskDeadline(id: u32, out: *abi.DeadlineSetting) callconv(abi.cc) bool {
 }
 
 fn taskPriority(id: u32) callconv(abi.cc) i32 {
-    const t = tasks.byId(id) orelse return -1;
-    return t.priority;
+    return tasks.priorityOf(id) orelse -1;
 }
 
 fn taskInfo(index: u32, info: *abi.TaskInfo) callconv(abi.cc) bool {
+    var it = tasks.allTasks();
+    defer it.done();
+    it.skip(index);
+    const t = it.next() orelse return false;
+    describeTask(t, info);
+    return true;
+}
+
+fn taskListAll(out: [*]abi.TaskInfo, max: u32) callconv(abi.cc) u32 {
     var n: u32 = 0;
-    for (&tasks.tasks) |*t| {
-        if (t.state == .free) continue;
-        if (n == index) {
-            info.* = .{
-                .id = t.id,
-                .parent = t.parent,
-                .priority = t.priority,
-                .base_priority = t.base_priority,
-                .state = switch (t.state) {
-                    .ready => abi.TaskState.ready,
-                    .running => abi.TaskState.running,
-                    .sleeping => abi.TaskState.sleeping,
-                    .waiting, .mutex, .blocked, .io => abi.TaskState.waiting,
-                    .stopped => abi.TaskState.stopped,
-                    else => abi.TaskState.ended,
-                },
-                .name = [_]u8{0} ** 32,
-                .cpu_ms = t.cpu_ms,
-            };
-            const name = t.name();
-            @memcpy(info.name[0..name.len], name);
-            return true;
-        }
+    var it = tasks.allTasks();
+    defer it.done();
+    while (it.next()) |t| {
+        if (n < max) describeTask(t, &out[n]);
         n += 1;
     }
-    return false;
+    return n;
+}
+
+fn describeTask(t: *const tasks.Task, info: *abi.TaskInfo) void {
+    info.* = .{
+        .id = t.id,
+        .parent = t.parent,
+        .priority = t.priority,
+        .base_priority = t.base_priority,
+        .state = switch (t.state) {
+            .ready => abi.TaskState.ready,
+            .running => abi.TaskState.running,
+            .sleeping => abi.TaskState.sleeping,
+            .waiting, .mutex, .blocked, .io => abi.TaskState.waiting,
+            .stopped => abi.TaskState.stopped,
+            else => abi.TaskState.ended,
+        },
+        .name = [_]u8{0} ** 32,
+        .cpu_ms = t.cpu_ms,
+    };
+    const name = t.name();
+    @memcpy(info.name[0..name.len], name);
 }
 
 fn mutexCreate() callconv(abi.cc) i32 {
@@ -2978,7 +2989,6 @@ fn loadLibrary(name: [*]const u8, len: usize) callconv(abi.cc) ?*const anyopaque
         errorSlot().* = switch (err) {
             error.BadName, error.NotProgram, error.Invalid => .invalid_argument,
             error.TooNew => .not_supported, // for a newer ZDOS
-            error.TooMany => .too_many_open,
             error.NoMemory => .out_of_memory,
             else => |e| fs.errorCode(e),
         };
@@ -3797,10 +3807,10 @@ fn poll(fds: [*]abi.PollFd, count: u32, timeout_ms: i32) callconv(abi.cc) i32 {
     const until: ?u64 = if (timeout_ms > 0) platform.clock.millis() + @as(u64, @intCast(timeout_ms)) else null;
     if (!tasks.active()) return pollEachMs(list, until);
 
-    const slot = (@intFromPtr(tasks.currentTask()) - @intFromPtr(&tasks.tasks)) / @sizeOf(tasks.Task);
-    const q = &poll_queues[slot];
-    if (poll_left[slot]) queues.pollUnwatchAll(q); // its last poller ended inside
-    poll_left[slot] = true;
+    const ps = tasks.pollSlot();
+    const q = ps.queue;
+    if (ps.left.*) queues.pollUnwatchAll(q); // its last poller ended inside
+    ps.left.* = true;
     var n: usize = 0; // watches made
     var each_ms = false; // an object without one
     var keys = prog().ctrl_c == .ends; // Ctrl+C ends the wait too
@@ -3815,15 +3825,13 @@ fn poll(fds: [*]abi.PollFd, count: u32, timeout_ms: i32) callconv(abi.cc) i32 {
     }
     ready = pollWait(list, q, until, each_ms, keys);
     queues.pollUnwatchAll(q);
-    poll_left[slot] = false;
+    ps.left.* = false;
     if (ready == poll_ctrl_c) stopByCtrlC();
     if (ready < 0) return failInt(.interrupted);
     return polled(ready);
 }
 
 const max_poll_watches = 128;
-var poll_queues: [tasks.max_tasks]queues.Queue = @splat(.{});
-var poll_left: [tasks.max_tasks]bool = @splat(false); // watches a poll may have left
 const poll_ctrl_c: i32 = -2;
 
 // The waiting: ready handles, -1 for a signal,
@@ -4038,7 +4046,7 @@ fn queueWatch(queue: i32, list: [*]const abi.QueueWatch, count: u32) callconv(ab
             },
             abi.QueueWatch.task => blk: {
                 const id = std.math.cast(u32, ch.target) orelse return fail(.invalid_argument);
-                break :blk if (tasks.byId(id)) |t| t else &no_task;
+                break :blk tasks.watchKey(id) orelse &no_task;
             },
             else => return fail(.invalid_argument),
         };

@@ -153,6 +153,7 @@ pub const Channel = struct {
     unread: usize = 0,
     readers: u32 = 0,
     writers: u32 = 0,
+    waiters: tasks.WaitQueue = .{}, // readers and writers waiting
 
     pub const capacity = 64 * 1024; // unread bytes before writers wait
 

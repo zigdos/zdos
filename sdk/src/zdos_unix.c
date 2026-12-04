@@ -316,16 +316,10 @@ clock_t times(struct tms *t) {
 
 /* Niceness -20..19 <-> task priority 31..1 (16 = nice 0; higher runs first) */
 static int task_info(id_t who, zdos_task_info *out) {
-    if (zdos == NULL || zdos->tasks->info == NULL || zdos->tasks->id == NULL) {
+    if (zdos == NULL || zdos->tasks->id == NULL) {
         return 0;
     }
-    uint32_t id = who == 0 ? zdos->tasks->id() : who;
-    for (uint32_t i = 0; zdos->tasks->info(i, out); i++) {
-        if (out->id == id) {
-            return 1;
-        }
-    }
-    return 0;
+    return zdos_task_by_id(who == 0 ? zdos->tasks->id() : who, out);
 }
 
 int getpriority(int which, id_t who) {

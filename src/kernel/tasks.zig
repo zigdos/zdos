@@ -1,7 +1,15 @@
 // Tasks: programs running at the same time (metal, BIOS:
 // on all cores; UEFI: core 0) in one address space.
 // Task 1 (slot 0) is the one ZDOS started with; ids are POSIX
-// process IDs, 0 none.
+// process IDs, 0 none. Records come in chunks as needed and
+// stay task records (a walk without the lock may read one).
+// An id is the record slot and the slot generation.
+//
+// No work under the scheduler lock grows with the task count.
+// A waiter is in the queue of the object it waits for, or in
+// a futex word queue in the futex list.
+// A deadline is in the core timer list. Mutex waiters are in
+// the mutex queue, highest priority first.
 //
 // Fixed priorities 0-31 (higher first), round
 // robin per `slice`. Metal and BIOS preempt anywhere outside
@@ -39,7 +47,12 @@ const con = @import("console.zig");
 const loader = @import("loader.zig");
 const Term = @import("term.zig").Term;
 
-pub const max_tasks = 64;
+// Records per chunk (tasks, mutexes, conditions, semaphores),
+// and chunks at most: 65536 of each
+const chunk_len = 64;
+const max_chunks = 1024;
+// Priority inheritance follows a chain of owners this far
+const max_inherit = 64;
 pub const priorities = 32;
 pub const default_priority = 16;
 const slice_ns = 10_000_000; // round robin within a priority
@@ -120,8 +133,10 @@ pub const State = enum(u8) {
     sleeping, // until wake_at
     waiting, // for a task's end (waits_for)
     mutex, // for a mutex (blocked_on), the kernel lock too
-    blocked, // for wait_obj (a pipe, a condition, a semaphore, a thread's end ...), until wake_at if set
-    io, // a driver for its device's interrupt (wait_obj: the IoEvent), until wake_at
+    // in an object queue (a pipe, a condition, a semaphore,
+    // a thread end ...), until wake_at if set
+    blocked,
+    io, // a driver for a device interrupt (IoEvent queue), until wake_at
     stopped, // SIGSTOP, until SIGCONT
     zombie,
 };
@@ -178,15 +193,28 @@ pub const Task = struct {
     base_priority: u8 = default_priority,
     priority: u8 = default_priority, // with what it inherits
     sp: usize = 0, // where its registers are while it doesn't run
-    next: ?*Task = null, // in its ready queue
+    // in its ready queue:
+    next: ?*Task = null,
+    prev: ?*Task = null,
     wake_at: u64 = 0, // nanos(); sleeping: then; blocked, io: the deadline (0: none)
     waits_for: u32 = 0, // waiting: that task's end (any_child: any child's)
     blocked_on: ?*Mutex = null,
-    wait_obj: ?*const anyopaque = null,
+    // The queue it waits in (an object, a mutex or a futex
+    // word queue), and its place there
+    wq: ?*WaitQueue = null,
+    wq_next: ?*Task = null,
+    wq_prev: ?*Task = null,
+    fx: ?*FutexQ = null, // the futex word entry it waits in
+    // Its deadlines in a core timer list: the wait deadline
+    // (wake_at) and the signal timer (timer_at)
+    wake_node: TimerNode = .{},
+    sig_node: TimerNode = .{ .signal = true },
     woke: Wake = .none,
-    futex_bits: u32 = 0, // blocked on a futex (wait_obj: its address): the waiter's bits
-    wait_seq: u64 = 0, // when its futex wait began: equal priorities wake oldest first
+    futex_bits: u32 = 0, // blocked on a futex: the waiter bits
     interruptible: bool = false, // its wait ends for a signal
+    held: ?*Mutex = null, // the mutexes it holds (the kernel lock too)
+    end_waiters: WaitQueue = .{}, // for its end (threadJoin, jobWait); pause waits here too
+    live_children: u32 = 0, // tasks it started that run (waitAny)
     parent: u32 = 0,
     detached: bool = false, // nobody waits for it: freed once it ends
     exit_code: u8 = 0,
@@ -245,21 +273,293 @@ pub const Task = struct {
     term: ?*Term = null,
     world: World = .{},
     stack: ?[*]align(4096) u8 = null,
-    found: loader.Found = undefined, // its program and arguments
-    args_buf: [loader.max_args]u8 = undefined,
-    args_len: usize = 0,
+    found: ?*const loader.Found = null, // its program (at its stack top)
+    args: []const u8 = &.{}, // its arguments: at its stack top
     name_buf: [32]u8 = [_]u8{0} ** 32,
+    // Ended, to be freed once off its core (reapDetached)
+    reap_next: ?*Task = null,
+    reap_queued: bool = false,
+    // What a record keeps from task to task (claim):
+    slot: u32 = 0,
+    gen: u16 = 0, // its slot generation (Side.gens): in its id
+    fx_spare: ?*FutexQ = null, // the futex entry it brings to its next wait
 
     pub fn name(self: *const Task) []const u8 {
         return std.mem.sliceTo(&self.name_buf, 0);
     }
 };
 
-// Set up in init (undefined here:
-// zero-filled memory, not part of the file)
-pub var tasks: [max_tasks]Task = undefined;
-var next_id: u32 = 2;
+// THE TASK RECORDS
+// Chunks of chunk_len records, found by slot through a fixed
+// directory (chunk slot / 64, record slot % 64). A new task
+// takes the lowest free slot. As a task ends and the last two
+// chunks are empty, the last goes; never the first, which is
+// part of the file and holds task 1. Beside each chunk is
+// a side record that stays: the used slots, the generations
+// (old ids never come back), the poll queues (event queues
+// notify them), and futex entries (in use by other waiters
+// of their words).
+
+const PollSlot = struct {
+    queue: events.Queue = .{},
+    left: bool = false, // watches a poll that ended inside left
+};
+
+const TaskChunk = struct {
+    tasks: [chunk_len]Task,
+};
+
+const Side = struct {
+    used: u64 = 0, // bit n: record n holds a task (under the scheduler lock)
+    gens: [chunk_len]u16 = @splat(0),
+    polls: [chunk_len]PollSlot = @splat(.{}),
+    futexes: [chunk_len]FutexQ = @splat(.{}),
+};
+
+var first_chunk: TaskChunk = undefined; // set up in init
+var first_side: Side = .{};
+var task_chunks: [max_chunks]?*TaskChunk = blk: {
+    var a: [max_chunks]?*TaskChunk = @splat(null);
+    a[0] = &first_chunk;
+    break :blk a;
+};
+var sides: [max_chunks]?*Side = blk: {
+    var a: [max_chunks]?*Side = @splat(null);
+    a[0] = &first_side;
+    break :blk a;
+};
+var task_chunk_count: usize = 1; // chunks 0 .. count - 1
+// Bit c: chunk c has a free record (under the scheduler lock)
+var holes = [_]u64{0} ** (max_chunks / 64);
+var spare_futexes: ?*FutexQ = null; // entries of chunks that went
 var idle_ns: u64 = 0; // time nothing ran in, all cores'
+
+// Walks of the records without the scheduler lock (TaskIter).
+// A chunk that went is freed only while there are none; it is
+// out of the directory first, so later walks can't reach it.
+var walkers = std.atomic.Value(u32).init(0);
+// Chunks that went, not freed yet (under the scheduler lock)
+var retired_chunks: [max_chunks]*TaskChunk = undefined;
+var retired_count: usize = 0;
+
+fn slotAt(slot: usize) ?*Task {
+    const c = slot / chunk_len;
+    if (c >= @atomicLoad(usize, &task_chunk_count, .seq_cst)) return null;
+    const chunk = @atomicLoad(?*TaskChunk, &task_chunks[c], .seq_cst) orelse return null;
+    return &chunk.tasks[slot % chunk_len];
+}
+
+// The used records of chunk c, read without the lock (a walk).
+// On 32-bit maybe torn: harmless, as a walk checks the state
+// of each record.
+fn usedOf(c: usize) u64 {
+    return @as(*volatile u64, &sides[c].?.used).*;
+}
+
+fn sideOf(t: *const Task) *Side {
+    return sides[t.slot / chunk_len].?;
+}
+
+// The poll queue of the running task (api.zig)
+pub fn pollSlot() struct { queue: *events.Queue, left: *bool } {
+    const s = cur().slot;
+    const p = &sides[s / chunk_len].?.polls[s % chunk_len];
+    return .{ .queue = &p.queue, .left = &p.left };
+}
+
+// With interrupts off: the records of chunk c, free, each
+// with a futex entry (the entries of a new side, else spare
+// ones of chunks that went)
+fn setUpChunk(chunk: *TaskChunk, c: usize, side: *Side, new_side: bool) void {
+    for (&chunk.tasks, 0..) |*t, i| {
+        t.* = .{};
+        t.slot = @intCast(c * chunk_len + i);
+        if (new_side) {
+            t.fx_spare = &side.futexes[i];
+        } else {
+            const e = spare_futexes.?;
+            spare_futexes = e.next;
+            e.* = .{};
+            t.fx_spare = e;
+        }
+    }
+    side.used = 0;
+    holes[c / 64] |= @as(u64, 1) << @intCast(c % 64);
+}
+
+// The lowest free record, taken (its used bit set); the task
+// memory grows if none is left
+fn newTask() ?*Task {
+    while (true) {
+        const was = disable();
+        const count = task_chunk_count;
+        for (&holes, 0..) |*word, w| {
+            if (w * 64 >= count) break;
+            if (word.* == 0) continue;
+            const c = w * 64 + @ctz(word.*);
+            const side = sides[c].?;
+            const i: u6 = @intCast(@ctz(~side.used));
+            side.used |= @as(u64, 1) << i;
+            if (side.used == ~@as(u64, 0)) word.* &= ~(@as(u64, 1) << @intCast(c % 64));
+            const t = &task_chunks[c].?.tasks[i];
+            restore(was);
+            return t;
+        }
+        restore(was);
+        if (!growTasks()) return null;
+    }
+}
+
+fn growTasks() bool {
+    const pages = (@sizeOf(TaskChunk) + 4095) / 4096;
+    const side_pages = (@sizeOf(Side) + 4095) / 4096;
+    const mem = platform.memory.allocPages(pages, false) orelse return false;
+    const chunk: *TaskChunk = @ptrCast(@alignCast(mem));
+    // A side for the next chunk, unless it has one from before:
+    const next = @atomicLoad(usize, &task_chunk_count, .acquire);
+    var side_mem: ?[*]align(4096) u8 = null;
+    if (next < max_chunks and @atomicLoad(?*Side, &sides[next], .acquire) == null) {
+        side_mem = platform.memory.allocPages(side_pages, false) orelse {
+            platform.memory.freePages(mem, pages);
+            return false;
+        };
+    }
+    const was = disable();
+    const c = task_chunk_count;
+    if (c >= max_chunks or (sides[c] == null and side_mem == null)) {
+        restore(was);
+        platform.memory.freePages(mem, pages);
+        if (side_mem) |m| platform.memory.freePages(m, side_pages);
+        return c < max_chunks; // another core grew it meanwhile: try again
+    }
+    var new_side = false;
+    if (sides[c] == null) {
+        const side: *Side = @ptrCast(@alignCast(side_mem.?));
+        side.* = .{};
+        @atomicStore(?*Side, &sides[c], side, .release);
+        side_mem = null;
+        new_side = true;
+    }
+    setUpChunk(chunk, c, sides[c].?, new_side);
+    @atomicStore(?*TaskChunk, &task_chunks[c], chunk, .seq_cst);
+    @atomicStore(usize, &task_chunk_count, c + 1, .seq_cst);
+    restore(was);
+    if (side_mem) |m| platform.memory.freePages(m, side_pages);
+    return true;
+}
+
+// The record of t free again (the scheduler lock held). The
+// last chunk goes once it and the one before it are empty.
+fn releaseSlot(t: *Task) void {
+    const c = t.slot / chunk_len;
+    const i: u6 = @intCast(t.slot % chunk_len);
+    sides[c].?.used &= ~(@as(u64, 1) << i);
+    holes[c / 64] |= @as(u64, 1) << @intCast(c % 64);
+    while (task_chunk_count > 2 and retired_count < max_chunks) {
+        const last = task_chunk_count - 1;
+        if (sides[last].?.used != 0 or sides[last - 1].?.used != 0) break;
+        retireChunk(last);
+    }
+}
+
+// Chunk c (the last, empty) out of the directory; freed later,
+// with no walk running (freeRetired)
+fn retireChunk(c: usize) void {
+    const chunk = task_chunks[c].?;
+    @atomicStore(?*TaskChunk, &task_chunks[c], null, .seq_cst);
+    @atomicStore(usize, &task_chunk_count, c, .seq_cst);
+    holes[c / 64] &= ~(@as(u64, 1) << @intCast(c % 64));
+    // its futex entries stay, for the next chunks:
+    for (&chunk.tasks) |*t| {
+        const e = t.fx_spare.?;
+        e.next = spare_futexes;
+        spare_futexes = e;
+    }
+    retired_chunks[retired_count] = chunk;
+    retired_count += 1;
+}
+
+// Outside the scheduler, interrupts on (freeEnded): frees the
+// chunks that went, once no walk can still be in them
+fn freeRetired() void {
+    if (@atomicLoad(usize, &retired_count, .monotonic) == 0) return;
+    const pages = (@sizeOf(TaskChunk) + 4095) / 4096;
+    while (true) {
+        // One at a time, out of the list before the walks
+        // are counted (a later chunk may have walks in it):
+        const was = disable();
+        if (retired_count == 0) return restore(was);
+        if (walkers.load(.seq_cst) != 0) return restore(was);
+        retired_count -= 1;
+        const chunk = retired_chunks[retired_count];
+        restore(was);
+        platform.memory.freePages(@ptrCast(@alignCast(chunk)), pages);
+    }
+}
+
+// A record set up for a task: fields, plus what the
+// record keeps (its slot, futex entry; its generation)
+fn claim(t: *Task, fields: Task) void {
+    const slot = t.slot;
+    const spare = t.fx_spare;
+    t.* = fields;
+    t.slot = slot;
+    t.fx_spare = spare;
+    t.gen = sideOf(t).gens[slot % chunk_len];
+    t.id = newId(t);
+    sideOf(t).gens[slot % chunk_len] = t.gen;
+}
+
+// The live tasks (ended ones too, until freed): PS, signals
+// to all, the threads of a program. Without the scheduler
+// lock the records it gives stay records until done.
+pub const TaskIter = struct {
+    c: usize = 0,
+    bits: ?u64 = null, // used records of chunk c not given yet
+
+    pub fn next(it: *TaskIter) ?*Task {
+        while (it.c < @atomicLoad(usize, &task_chunk_count, .seq_cst)) {
+            const chunk = @atomicLoad(?*TaskChunk, &task_chunks[it.c], .seq_cst) orelse return null;
+            const w = it.bits orelse usedOf(it.c);
+            if (w == 0) {
+                it.c += 1;
+                it.bits = null;
+                continue;
+            }
+            it.bits = w & (w - 1);
+            const t = &chunk.tasks[@ctz(w)];
+            if (t.state != .free) return t;
+        }
+        return null;
+    }
+
+    // Past n used records (whole chunks by their counts)
+    pub fn skip(it: *TaskIter, n: u32) void {
+        var left = n;
+        while (left > 0 and it.c < @atomicLoad(usize, &task_chunk_count, .seq_cst)) {
+            var w = it.bits orelse usedOf(it.c);
+            const k = @popCount(w);
+            if (k <= left) {
+                left -= k;
+                it.c += 1;
+                it.bits = null;
+                continue;
+            }
+            while (left > 0) : (left -= 1) w &= w - 1;
+            it.bits = w;
+        }
+    }
+
+    pub fn done(_: *TaskIter) void {
+        _ = walkers.fetchSub(1, .seq_cst);
+    }
+};
+
+// Call done after
+pub fn allTasks() TaskIter {
+    _ = walkers.fetchAdd(1, .seq_cst);
+    return .{};
+}
 
 // What each core runs: its task, its own idle task, its turn
 const max_cores = 64;
@@ -273,9 +573,10 @@ const Core = struct {
     switch_pending: bool = false,
     leaving: ?*Task = null, // switched away from: off this core once finish runs
     online: bool = false, // runs tasks
+    timers: TimerList = .{}, // the deadlines of tasks that waited here
 };
 // Core 0's from the start (before init too); the others' when they join
-var core0: Core = .{ .current = &tasks[0], .idle = .{ .id = 0xFFFF_FFFF, .base_priority = 0, .priority = 0 }, .online = true };
+var core0: Core = .{ .current = &first_chunk.tasks[0], .idle = .{ .id = 0xFFFF_FFFF, .base_priority = 0, .priority = 0 }, .online = true };
 var other_cores: [max_cores - 1]Core = undefined;
 
 fn coreAt(i: usize) *Core {
@@ -330,13 +631,11 @@ var running = false; // switching started
 
 // At startup, after the platform: task 0 is what runs now
 pub fn init() void {
-    for (&tasks) |*x| x.* = .{};
+    setUpChunk(&first_chunk, 0, &first_side, true);
+    first_side.used = 1; // task 1
     for (&ended_list) |*r| r.* = .{};
-    for (&mutexes) |*m| m.* = .{};
-    for (&conds) |*c| c.* = .{};
-    for (&sems) |*s| s.* = .{};
-    const t = &tasks[0];
-    t.* = .{ .id = 1, .state = .running, .on_cpu = true, .world = boot_world };
+    const t = &first_chunk.tasks[0];
+    claim(t, .{ .state = .running, .on_cpu = true, .world = boot_world });
     @memcpy(t.name_buf[0..4], "ZDOS");
     core0.current = t;
     world_ready = true;
@@ -381,6 +680,8 @@ pub fn ownPolicy() Policy {
 }
 
 pub fn setPolicy(id: u32, policy: Policy) bool {
+    const locked = disable(); // the record stays while used
+    defer restore(locked);
     if (policy == .deadline) return false; // setDeadline
     const t = byId(id) orelse return false;
     const was = disable();
@@ -409,6 +710,8 @@ const deadline_priority = priorities - 1;
 pub const DeadlineError = error{ InvalidArgument, NotFound, Overloaded };
 
 pub fn setDeadline(id: u32, runtime: u64, deadline: u64, period_or_0: u64) DeadlineError!void {
+    const locked = disable(); // the record stays while used
+    defer restore(locked);
     const period = if (period_or_0 == 0) deadline else period_or_0;
     if (runtime == 0 or runtime > deadline or deadline > period) return error.InvalidArgument;
     const t = byId(id) orelse return error.NotFound;
@@ -416,8 +719,10 @@ pub fn setDeadline(id: u32, runtime: u64, deadline: u64, period_or_0: u64) Deadl
     defer restore(was);
     // Utilization in millionths of a core: the others' and this one's
     var used: u64 = 0;
-    for (&tasks) |*x| {
-        if (x == t or x.state == .free or x.state == .zombie or x.policy != .deadline) continue;
+    var it = allTasks();
+    defer it.done();
+    while (it.next()) |x| {
+        if (x == t or x.state == .zombie or x.policy != .deadline) continue;
         used += x.dl_runtime * 1_000_000 / x.dl_period;
     }
     used += runtime * 1_000_000 / period;
@@ -439,6 +744,8 @@ pub fn setDeadline(id: u32, runtime: u64, deadline: u64, period_or_0: u64) Deadl
 }
 
 pub fn deadlineOf(id: u32) ?struct { runtime: u64, deadline: u64, period: u64 } {
+    const locked = disable(); // the record stays while used
+    defer restore(locked);
     const t = byId(id) orelse return null;
     if (t.policy != .deadline) return null;
     return .{ .runtime = t.dl_runtime, .deadline = t.dl_deadline, .period = t.dl_period };
@@ -473,6 +780,8 @@ fn earliestReady(c: *Core) u64 {
 // isolated ones aside). False for an unknown task or a set
 // without a core running tasks.
 pub fn setAffinity(id: u32, mask: u64) bool {
+    const locked = disable(); // the record stays while used
+    defer restore(locked);
     const t = byId(id) orelse return false;
     var usable: u64 = 1; // core 0
     for (1..max_cores) |i| {
@@ -487,6 +796,8 @@ pub fn setAffinity(id: u32, mask: u64) bool {
 }
 
 pub fn affinity(id: u32) ?u64 {
+    const locked = disable(); // the record stays while used
+    defer restore(locked);
     const t = byId(id) orelse return null;
     return t.cores;
 }
@@ -655,7 +966,7 @@ pub fn setFront(id: u32) void {
 pub var front_hook: ?*const fn () void = null;
 
 pub fn foreground() bool {
-    const f = if (front_id == 0) tasks[0].id else front_id;
+    const f = if (front_id == 0) first_chunk.tasks[0].id else front_id;
     return cur().id == f or (cur().thread and cur().main_id == f);
 }
 
@@ -672,15 +983,18 @@ fn enqueue(t: *Task) void {
 // first: ahead of its priority's others (the new owner of
 // the kernel or storage lock: everyone waits for it)
 fn enqueueAt(t: *Task, first: bool) void {
+    detachWait(t);
     if (t.policy == .deadline) renewDeadline(t, platform.clock.nanos());
     t.state = .ready;
-    t.next = null;
-    t.wait_obj = null;
     const p = t.priority;
     if (first and heads[p] != null) {
+        t.prev = null;
         t.next = heads[p];
+        heads[p].?.prev = t;
         heads[p] = t;
     } else {
+        t.next = null;
+        t.prev = tails[p];
         if (tails[p]) |tail| tail.next = t else heads[p] = t;
         tails[p] = t;
     }
@@ -703,61 +1017,40 @@ fn dequeueBest(c: *Core) ?*Task {
     while (bits != 0) {
         const p: u5 = @intCast(31 - @clz(bits));
         bits &= ~(@as(u32, 1) << p);
-        var prev: ?*Task = null;
         var at = heads[p];
         if (p == deadline_priority) {
             // The earliest deadline this core may run
             var best: ?*Task = null;
-            var best_prev: ?*Task = null;
             while (at) |t| : (at = t.next) {
                 const pinned_elsewhere = (allowed(t) >> @intCast(indexOf(c))) & 1 == 0;
                 if (!((t.on_cpu and t != c.current) or pinned_elsewhere)) {
-                    if (best == null or edfKey(t) < edfKey(best.?)) {
-                        best = t;
-                        best_prev = prev;
-                    }
+                    if (best == null or edfKey(t) < edfKey(best.?)) best = t;
                 }
-                prev = t;
             }
             if (best) |t| {
-                if (best_prev) |pr| pr.next = t.next else heads[p] = t.next;
-                if (tails[p] == t) tails[p] = best_prev;
-                if (heads[p] == null) ready_bits &= ~(@as(u32, 1) << p);
-                t.next = null;
+                remove(t);
                 return t;
             }
             continue;
         }
         while (at) |t| : (at = t.next) {
             const pinned_elsewhere = (allowed(t) >> @intCast(indexOf(c))) & 1 == 0;
-            if ((t.on_cpu and t != c.current) or pinned_elsewhere) {
-                prev = t;
-                continue;
-            }
-            if (prev) |pr| pr.next = t.next else heads[p] = t.next;
-            if (tails[p] == t) tails[p] = prev;
-            if (heads[p] == null) ready_bits &= ~(@as(u32, 1) << p);
-            t.next = null;
+            if ((t.on_cpu and t != c.current) or pinned_elsewhere) continue;
+            remove(t);
             return t;
         }
     }
     return null;
 }
 
+// Off its ready queue (ready tasks only)
 fn remove(t: *Task) void {
     const p = t.priority;
-    var prev: ?*Task = null;
-    var at = heads[p];
-    while (at) |x| : (at = x.next) {
-        if (x == t) {
-            if (prev) |pr| pr.next = x.next else heads[p] = x.next;
-            if (tails[p] == x) tails[p] = prev;
-            if (heads[p] == null) ready_bits &= ~(@as(u32, 1) << @intCast(p));
-            x.next = null;
-            return;
-        }
-        prev = x;
-    }
+    if (t.prev) |pr| pr.next = t.next else heads[p] = t.next;
+    if (t.next) |nx| nx.prev = t.prev else tails[p] = t.prev;
+    if (heads[p] == null) ready_bits &= ~(@as(u32, 1) << @intCast(p));
+    t.next = null;
+    t.prev = null;
 }
 
 fn bestReadyPriority() ?u8 {
@@ -795,7 +1088,7 @@ fn switchPoint(sp: usize, why: Why, in_program: bool) usize {
     }
     const now = platform.clock.nanos();
     account(c, now);
-    if (cooperative) catchUp(now);
+    if (cooperative) catchUp(c, now);
     // A deadline task out of budget waits for its next period
     // (not while it holds the kernel or storage lock:
     // everyone would wait with it)
@@ -804,6 +1097,7 @@ fn switchPoint(sp: usize, why: Why, in_program: bool) usize {
     {
         prev.state = .sleeping;
         prev.wake_at = prev.dl_start + prev.dl_period;
+        timerLink(&c.timers, &prev.wake_node, prev.wake_at);
         prev.woke = .none;
         prev.preempted_in_program = in_program and why != .yield;
     }
@@ -820,7 +1114,7 @@ fn switchPoint(sp: usize, why: Why, in_program: bool) usize {
         prev.preempted_in_program = in_program;
         if (why == .tick) {
             if (c == &core0) if (tick_hook) |h| h();
-            timerWork(now);
+            timerWork(c, now);
         }
     }
     if (prev.state == .running) {
@@ -904,18 +1198,8 @@ fn arm(c: *Core, now: u64) void {
         }
     }
     if (t != &c.idle and t.policy == .deadline) at = @min(at, now + @as(u64, @intCast(@max(t.dl_left, 0))));
-    for (&tasks) |*x| {
-        if (x.state == .free or x.state == .zombie) continue;
-        const my_core = x.last_core == idx or (allowed(x) == (@as(u64, 1) << @intCast(idx)));
-        if (!my_core and !(idx == 0 and !onlineCore(x.last_core))) continue;
-        switch (x.state) {
-            .sleeping, .blocked, .io => if (x.wake_at != 0) {
-                at = @min(at, x.wake_at);
-            },
-            else => {},
-        }
-        if (x.timer_at != 0) at = @min(at, x.timer_at);
-    }
+    // the earliest wait or signal timer of this core:
+    if (c.timers.head) |n| at = @min(at, n.at);
     platform.switching.armTimer(if (at == std.math.maxInt(u64)) null else at);
 }
 
@@ -973,53 +1257,69 @@ fn signalEntry(saved: usize) callconv(.c) noreturn {
 
 // Cooperative: the time since the last look goes to whoever ran
 // it (account), the timers' work is done at each switch
-fn catchUp(now: u64) void {
+fn catchUp(c: *Core, now: u64) void {
     if (tick_hook) |h| h();
-    timerWork(now);
+    timerWork(c, now);
 }
 
 // Called with the timer's work (interrupts off):
 // the network core's news
 pub var tick_hook: ?*const fn () void = null;
 
-// At a timer interrupt (any core's: each arms for the tasks
-// that last ran there), at each switch (cooperative):
-// sleepers and deadlines, timers
-fn timerWork(now: u64) void {
-    for (&tasks) |*t| {
-        switch (t.state) {
-            .free, .zombie => continue,
-            .sleeping => if (now >= t.wake_at) {
-                t.woke = .timeout;
-                enqueue(t);
-            },
-            .blocked, .io => if (t.wake_at != 0 and now >= t.wake_at) {
-                t.woke = .timeout;
-                enqueue(t);
-            },
-            else => {},
-        }
-        if (t.timer_at != 0 and now >= t.timer_at) {
+// At a timer interrupt (each core has its own list) and at
+// each switch (cooperative): the waits and signal timers due,
+// from the front of the list
+fn timerWork(c: *Core, now: u64) void {
+    while (c.timers.head) |n| {
+        if (n.at > now) break;
+        timerUnlink(n);
+        if (n.signal) {
+            const t: *Task = @fieldParentPtr("sig_node", n);
             if (t.timer_interval == 0) {
                 t.timer_at = 0;
             } else {
                 // Missed periods are one signal, as POSIX's overruns
                 const late = now - t.timer_at;
                 t.timer_at += (late / t.timer_interval + 1) * t.timer_interval;
+                timerLink(&c.timers, &t.sig_node, t.timer_at);
             }
             if (t.timer_sig != 0) post(t, t.timer_sig);
+            continue;
+        }
+        const t: *Task = @fieldParentPtr("wake_node", n);
+        switch (t.state) {
+            .sleeping, .blocked, .io => {
+                t.woke = .timeout;
+                enqueue(t);
+            },
+            else => {},
         }
     }
 }
 
-// Ended tasks, their stacks and slots back; joinable threads
-// stay until joined. Not one still on a core (on_cpu): a core
-// runs it, or the switch away from it still runs on its stack
-// (UEFI's firmware overwrites freed memory at once).
+// Ended tasks, their stacks and records back; joinable
+// threads stay until joined. Not one still on a core (on_cpu):
+// a core runs it, or the switch away from it still runs on its
+// stack (UEFI firmware overwrites freed memory at once).
 // It goes at a later switch.
+var reap_list: ?*Task = null;
+
+fn queueReap(t: *Task) void {
+    if (t.reap_queued) return;
+    t.reap_queued = true;
+    t.reap_next = reap_list;
+    reap_list = t;
+}
+
 fn reapDetached() void {
-    for (&tasks) |*t| {
-        if (t.state == .zombie and !t.on_cpu and (!t.thread or t.detached)) free(t);
+    var link = &reap_list;
+    while (link.*) |t| {
+        if (t.on_cpu) {
+            link = &t.reap_next;
+            continue;
+        }
+        link.* = t.reap_next;
+        free(t);
     }
 }
 
@@ -1084,30 +1384,43 @@ fn parentKeepsRecords(parent: *const Task) bool {
 // scheduler's lock held, and the page allocator's lock may be held
 // long by another core's search: every core's switches would wait
 fn free(t: *Task) void {
+    // a mutex waiter: the owner priority without it:
+    const owner = if (t.state == .mutex and t.blocked_on != null) t.blocked_on.?.owner else null;
+    detachWait(t);
+    if (owner) |o| recompute(o);
+    if (t.sig_node.list != null) timerUnlink(&t.sig_node);
     if (t.stack) |s| {
-        if (ended_count < ended_stacks.len) {
-            ended_stacks[ended_count] = .{ .stack = s, .bytes = t.stack_bytes };
-            ended_count += 1;
-        } else freeStack(s, t.stack_bytes); // none left: at once
+        // the lowest bytes of its stack hold the list link:
+        const e: *EndedStack = @ptrCast(s);
+        e.* = .{ .next = ended_stacks, .bytes = t.stack_bytes };
+        ended_stacks = e;
     }
+    const slot = t.slot;
+    const spare = t.fx_spare;
+    sideOf(t).gens[slot % chunk_len] = (t.gen +% 1) & 0x7FFF; // new ids from this record
     t.* = .{};
+    t.slot = slot;
+    t.fx_spare = spare;
+    releaseSlot(t);
 }
 
-const EndedStack = struct { stack: [*]align(4096) u8, bytes: usize };
-var ended_stacks: [2 * max_tasks]EndedStack = undefined;
-var ended_count: usize = 0; // under the scheduler's lock
+const EndedStack = struct { next: ?*EndedStack, bytes: usize };
+var ended_stacks: ?*EndedStack = null; // under the scheduler lock
 
 // Outside the scheduler, interrupts on (leaving, allocStack): the
 // stacks of tasks freed since
 pub fn freeEnded() void {
-    if (@atomicLoad(usize, &ended_count, .monotonic) == 0) return;
-    var taken: [2 * max_tasks]EndedStack = undefined;
+    freeRetired();
+    if (@atomicLoad(?*EndedStack, &ended_stacks, .monotonic) == null) return;
     const was = disable();
-    const n = ended_count;
-    @memcpy(taken[0..n], ended_stacks[0..n]);
-    ended_count = 0;
+    var at = ended_stacks;
+    ended_stacks = null;
     restore(was);
-    for (taken[0..n]) |e| freeStack(e.stack, e.bytes);
+    while (at) |e| {
+        at = e.next;
+        const s: [*]align(4096) u8 = @ptrCast(@alignCast(e));
+        freeStack(s, e.bytes);
+    }
 }
 
 // A stack with a guard page below where the platform
@@ -1135,7 +1448,7 @@ pub fn leaving() void {
         // Woken sleepers, and the turn of the same priority's next task
         const now = platform.clock.nanos();
         account(c, now);
-        catchUp(now);
+        catchUp(c, now);
         if (bestReadyPriority()) |best| {
             if (best > c.current.priority or (best == c.current.priority and now >= c.slice_end and c.current.policy != .fifo)) c.switch_pending = true;
         }
@@ -1290,26 +1603,27 @@ fn ioWait(ev: *platform.IoEvent, seen: u32, max_us: u32) u32 {
         return 1000;
     }
     const us: u32 = @max(1, max_us);
+    const at = platform.clock.nanos() + @as(u64, us) * 1000;
     const was = disable();
     if (ev.count != seen) {
         restore(was);
         return 0;
     }
     cur().state = .io;
-    cur().wait_obj = ev;
     cur().woke = .none;
-    cur().wake_at = platform.clock.nanos() + @as(u64, us) * 1000;
+    queueInsert(&ev.waiters, cur());
+    setWake(cur(), at);
     // A storage call's wait: the kernel lock goes meanwhile (the
     // storage lock stays, keeping file
     // systems and disks this task's)
-    const drop = kernel.owner == cur() and storage_m.owner == cur();
-    if (drop) {
+    const give_up = kernel.owner == cur() and storage_m.owner == cur();
+    if (give_up) {
         handOver(&kernel);
         recompute(cur());
     }
     restore(was);
     yieldNow();
-    if (drop) lockMutex(&kernel);
+    if (give_up) lockMutex(&kernel);
     return if (cur().woke == .timeout) us else 20;
 }
 
@@ -1319,43 +1633,178 @@ fn ioSignal(ev: *platform.IoEvent) void {
     defer restore(was);
     ev.count +%= 1;
     ev.seen_interrupt = true;
-    for (&tasks) |*t| {
-        if (t.state == .io and t.wait_obj == @as(*const anyopaque, ev)) {
-            t.woke = .object;
-            enqueue(t);
-        }
+    while (queueHead(&ev.waiters)) |t| {
+        t.woke = .object;
+        enqueue(t);
     }
+}
+
+// WAIT QUEUES
+// A waitable object has a WaitQueue as its `waiters`. Wait
+// and wake take the object (or the queue itself), so one
+// without it doesn't build. Highest priority first; first
+// come first among equals.
+
+pub const WaitQueue = platform.WaitQueue;
+
+fn queueHead(q: *const WaitQueue) ?*Task {
+    return @ptrCast(@alignCast(q.head));
+}
+
+fn queueTail(q: *const WaitQueue) ?*Task {
+    return @ptrCast(@alignCast(q.tail));
+}
+
+// t into q, behind every waiter of its priority or higher
+// (from the back: the lowest are there)
+fn queueInsert(q: *WaitQueue, t: *Task) void {
+    var after = queueTail(q);
+    while (after) |a| {
+        if (a.priority >= t.priority) break;
+        after = a.wq_prev;
+    }
+    t.wq = q;
+    t.wq_prev = after;
+    if (after) |a| {
+        t.wq_next = a.wq_next;
+        a.wq_next = t;
+    } else {
+        t.wq_next = queueHead(q);
+        q.head = t;
+    }
+    if (t.wq_next) |n| n.wq_prev = t else q.tail = t;
+}
+
+fn queueRemove(t: *Task) void {
+    const q = t.wq orelse return;
+    if (t.wq_prev) |p| p.wq_next = t.wq_next else q.head = t.wq_next;
+    if (t.wq_next) |n| n.wq_prev = t.wq_prev else q.tail = t.wq_prev;
+    t.wq = null;
+    t.wq_next = null;
+    t.wq_prev = null;
+}
+
+// Out of whatever it waits in (as it becomes ready or goes):
+// its queue or futex word queue, its wait deadline
+fn detachWait(t: *Task) void {
+    if (t.fx != null) futexLeave(t) else queueRemove(t);
+    if (t.wake_node.list != null) timerUnlink(&t.wake_node);
+}
+
+// A new priority for t, its place in a ready or wait queue too
+fn setPriorityOf(t: *Task, p: u8) void {
+    if (t.state == .ready) {
+        remove(t);
+        t.priority = p;
+        enqueue(t);
+    } else if (t.wq) |q| {
+        const fx = t.fx;
+        queueRemove(t);
+        t.priority = p;
+        queueInsert(q, t);
+        t.fx = fx;
+    } else t.priority = p;
+}
+
+// The queue of obj: its `waiters`, or obj itself if it is one
+fn queueOf(obj: anytype) *WaitQueue {
+    const child = @typeInfo(@TypeOf(obj)).pointer.child;
+    if (child == WaitQueue) return @constCast(obj);
+    return @constCast(&obj.waiters);
+}
+
+// TIMER LISTS
+// The deadlines of each core in order (head: the earliest),
+// doubly linked: the earliest and a removal are at once.
+// A new deadline goes in front if it is the earliest, else
+// finds its place from the back (new ones are mostly the
+// latest), under the scheduler lock.
+
+pub const TimerNode = struct {
+    at: u64 = 0,
+    prev: ?*TimerNode = null,
+    next: ?*TimerNode = null,
+    list: ?*TimerList = null,
+    signal: bool = false, // a signal timer (sig_node), else a wait (wake_node)
+};
+
+pub const TimerList = struct {
+    head: ?*TimerNode = null,
+    tail: ?*TimerNode = null,
+};
+
+// n into l at `at` (the scheduler lock held)
+fn timerLink(l: *TimerList, n: *TimerNode, at: u64) void {
+    if (n.list != null) timerUnlink(n);
+    n.at = at;
+    var after = if (l.head) |h| (if (at < h.at) null else l.tail) else null;
+    while (after) |a| {
+        if (a.at <= at) break;
+        after = a.prev;
+    }
+    n.list = l;
+    n.prev = after;
+    if (after) |a| {
+        n.next = a.next;
+        a.next = n;
+    } else {
+        n.next = l.head;
+        l.head = n;
+    }
+    if (n.next) |nx| nx.prev = n else l.tail = n;
+}
+
+fn timerUnlink(n: *TimerNode) void {
+    const l = n.list orelse return;
+    if (n.prev) |p| p.next = n.next else l.head = n.next;
+    if (n.next) |nx| nx.prev = n.prev else l.tail = n.prev;
+    n.list = null;
+    n.next = null;
+}
+
+// The wait of t ends at `at` (0: none): into this core list
+fn setWake(t: *Task, at: u64) void {
+    t.wake_at = at;
+    if (at != 0) timerLink(&me().timers, &t.wake_node, at);
 }
 
 // WAITING FOR OBJECTS
 
-// Waits for obj (wake/wakeOne), until ms (null: no deadline);
+// Waits in q (wake/wakeOne), until `at` (0: no deadline);
 // interrupts are off since `was`. With interruptible, a signal
 // ends it too. Why it ended.
-fn waitFor(was: usize, obj: *const anyopaque, ms: ?u32, interruptible: bool) Wake {
+fn waitFor(was: usize, q: *WaitQueue, at: u64, interruptible: bool) Wake {
     if (interruptible and deliverable(cur())) {
         restore(was);
         return .signal;
     }
     cur().state = .blocked;
-    cur().wait_obj = obj;
     cur().woke = .none;
     cur().interruptible = interruptible;
-    cur().wake_at = if (ms) |m| deadlineIn(m) else 0;
+    queueInsert(q, cur());
+    setWake(cur(), at);
     blockNow(was);
     cur().interruptible = false;
     return cur().woke;
 }
 
-// Wakes every task waiting for obj
-pub fn wake(obj: *const anyopaque) void {
+// The deadline ms from now (null: none, 0)
+fn waitDeadline(ms: ?u32) u64 {
+    const m = ms orelse return 0;
+    return deadlineIn(m);
+}
+
+// Wakes every task waiting for obj (its queue)
+pub fn wake(obj: anytype) void {
+    wakeQueue(queueOf(obj));
+}
+
+pub fn wakeQueue(q: *WaitQueue) void {
     if (!running) return;
     const was = disable();
-    for (&tasks) |*t| {
-        if (t.state == .blocked and t.wait_obj == obj) {
-            t.woke = .object;
-            enqueue(t);
-        }
+    while (queueHead(q)) |t| {
+        t.woke = .object;
+        enqueue(t);
     }
     requestSwitch();
     restore(was);
@@ -1365,16 +1814,18 @@ pub fn wake(obj: *const anyopaque) void {
 // it has no current task to switch from, so an idle core is
 // told, else core 0 looks at once (as at its tick: a higher
 // priority runs there now)
-pub fn wakeFromOutside(obj: *const anyopaque) void {
+pub fn wakeFromOutside(obj: anytype) void {
+    wakeQueueFromOutside(queueOf(obj));
+}
+
+pub fn wakeQueueFromOutside(q: *WaitQueue) void {
     if (!running) return;
     const was = disable();
     var woke = false;
-    for (&tasks) |*t| {
-        if (t.state == .blocked and t.wait_obj == obj) {
-            t.woke = .object;
-            enqueue(t);
-            woke = true;
-        }
+    while (queueHead(q)) |t| {
+        t.woke = .object;
+        enqueue(t);
+        woke = true;
     }
     const pinned = kick_pinned;
     const mask = kick_mask;
@@ -1391,51 +1842,35 @@ pub fn wakeFromOutside(obj: *const anyopaque) void {
     }
 }
 
-// Wakes the highest of the tasks waiting for obj; false if none waits
-fn wakeOne(obj: *const anyopaque) bool {
-    var best: ?*Task = null;
-    for (&tasks) |*t| {
-        if (t.state == .blocked and t.wait_obj == obj and (best == null or t.priority > best.?.priority)) best = t;
-    }
-    const b = best orelse return false;
-    b.woke = .object;
-    enqueue(b);
+// Wakes the first (highest) waiter of q; false if none
+fn wakeOne(q: *WaitQueue) bool {
+    const t = queueHead(q) orelse return false;
+    t.woke = .object;
+    enqueue(t);
     requestSwitch();
     return true;
 }
 
 // For pipes and the like (stdio.zig): waits until wake(obj), a
 // signal, or ms (null: none). False if a signal ended it.
-pub fn waitObject(obj: *const anyopaque, ms: ?u32) bool {
+pub fn waitObject(obj: anytype, ms: ?u32) bool {
     if (!running) return true;
-    return waitFor(disable(), obj, ms, true) != .signal;
+    const d = waitDeadline(ms);
+    return waitFor(disable(), queueOf(obj), d, true) != .signal;
 }
 
 // waitObject, unless counter has moved on from seen: another
 // core's news since the caller looked (it wakes obj from an
 // interrupt here, maybe before the wait began)
-pub fn waitObjectSince(obj: *const anyopaque, ms: ?u32, counter: *const std.atomic.Value(u32), seen: u32) bool {
+pub fn waitObjectSince(obj: anytype, ms: ?u32, counter: *const std.atomic.Value(u32), seen: u32) bool {
     if (!running) return true;
+    const d = waitDeadline(ms);
     const was = disable();
     if (counter.load(.acquire) != seen) {
         restore(was);
         return true;
     }
-    return waitFor(was, obj, ms, true) != .signal;
-}
-
-// Wakes every task waiting for an object `is` says yes to
-pub fn wakeWhere(is: *const fn (obj: *const anyopaque) bool) void {
-    if (!running) return;
-    const was = disable();
-    for (&tasks) |*t| {
-        if (t.state == .blocked and t.wait_obj != null and is(t.wait_obj.?)) {
-            t.woke = .object;
-            enqueue(t);
-        }
-    }
-    requestSwitch();
-    restore(was);
+    return waitFor(was, queueOf(obj), d, true) != .signal;
 }
 
 // WHAT TASKS DO
@@ -1475,9 +1910,9 @@ pub fn sleepUntil(at: u64) bool {
         return true;
     }
     cur().state = .sleeping;
-    cur().wake_at = at;
     cur().interruptible = true;
     cur().woke = .none;
+    setWake(cur(), at);
     blockNow(was);
     cur().interruptible = false;
     return cur().woke != .signal;
@@ -1499,10 +1934,11 @@ pub fn handleSignals() void {
 // (ZDOS's own polling: the keyboard)
 pub fn nap(ms: u32) void {
     if (!running) return platform.clock.sleep(ms);
+    const at = deadlineIn(ms);
     const was = disable();
     cur().state = .sleeping;
-    cur().wake_at = deadlineIn(ms);
     cur().interruptible = false;
+    setWake(cur(), at);
     blockNow(was);
 }
 
@@ -1541,20 +1977,14 @@ fn startPriority(t: *const Task) u8 {
     return if (t.policy == .deadline) t.dl_saved_prio else t.base_priority;
 }
 
-fn freeTask() ?*Task {
-    for (&tasks) |*t| {
-        if (t.state == .free) return t;
-    }
-    return null;
-}
-
-// A number no task and no record has (after the counter wrapped around)
-fn newId() u32 {
+// The id of t: its slot and the slot generation, plus 1;
+// task 1 is slot 0, generation 0. A later generation is
+// taken while the record of an ended task still has it.
+fn newId(t: *Task) u32 {
     while (true) {
-        const id = next_id;
-        next_id +%= 1;
-        if (next_id == 0 or next_id == any_child) next_id = 2;
-        if (byId(id) == null and recordOf(id) == null) return id;
+        const id = ((@as(u32, t.gen) << 16) | t.slot) + 1;
+        if (recordOf(id) == null) return id;
+        t.gen = (t.gen +% 1) & 0x7FFF;
     }
 }
 
@@ -1575,11 +2005,21 @@ pub fn spawn(path: []const u8, args: []const u8, opts: SpawnOptions) SpawnError!
         else => error.InvalidArgument,
     };
     errdefer env.releaseStack(&vars);
-    const t = freeTask() orelse return error.TooMany;
     const stack = allocStack(stack_size) orelse return error.OutOfMemory;
+    const t = newTask() orelse {
+        freeStack(stack, stack_size);
+        return error.TooMany;
+    };
     const prio = opts.priority orelse startPriority(cur());
-    t.* = .{
-        .id = newId(),
+    // args and program at the stack top, the stack below:
+    const arg_len = @min(args.len, loader.max_args);
+    const args_top = @intFromPtr(stack) + stack_size - arg_len;
+    const arg_at: [*]u8 = @ptrFromInt(args_top);
+    @memcpy(arg_at[0..arg_len], args[0..arg_len]);
+    const found_at: *loader.Found = @ptrFromInt(std.mem.alignBackward(usize, args_top - @sizeOf(loader.Found), @alignOf(loader.Found)));
+    found_at.* = found;
+    const top = std.mem.alignBackward(usize, @intFromPtr(found_at), 16);
+    claim(t, .{
         .base_priority = prio,
         .policy = opts.policy orelse inheritable(cur()),
         .cores = cur().cores,
@@ -1587,26 +2027,26 @@ pub fn spawn(path: []const u8, args: []const u8, opts: SpawnOptions) SpawnError!
         .parent = if (opts.service) 0 else cur().id,
         .detached = opts.service,
         .stack = stack,
-        .found = found,
+        .found = found_at,
         .own_input = opts.input,
         .own_output = opts.output,
         .own_errout = opts.errout,
         .term = if (opts.service) null else opts.term orelse cur().term,
-    };
+        .args = arg_at[0..arg_len],
+    });
     if (t.term) |tm| tm.attach();
     stdio.retainInput(opts.input);
     stdio.retainOutput(opts.output);
     stdio.retainOutput(opts.errout);
     if (!opts.service) if (world().program) |p| t.cwds.inherit(&p.cwds);
     t.ids = if (opts.service) .{} else perm.current().*;
-    t.args_len = @min(args.len, t.args_buf.len);
-    @memcpy(t.args_buf[0..t.args_len], args[0..t.args_len]);
     const base = std.fs.path.basenameWindows(found.path.slice());
     const n = @min(base.len, t.name_buf.len - 1);
     @memcpy(t.name_buf[0..n], base[0..n]);
     t.world = .{ .drive = world().drive, .input = opts.input, .output = opts.output, .errout = opts.errout, .env = vars };
-    t.sp = platform.switching.newContext(@intFromPtr(stack) + stack_size, &taskEntry, @intFromPtr(t));
+    t.sp = platform.switching.newContext(top, &taskEntry, @intFromPtr(t));
     const was = disable();
+    if (!opts.service) cur().live_children += 1;
     enqueue(t);
     requestSwitch();
     restore(was);
@@ -1616,7 +2056,7 @@ pub fn spawn(path: []const u8, args: []const u8, opts: SpawnOptions) SpawnError!
 fn taskEntry(arg: usize) callconv(.c) noreturn {
     const t: *Task = @ptrFromInt(arg);
     _ = enterKernel();
-    const code: u8 = switch (loader.runFound(&t.found, t.args_buf[0..t.args_len])) {
+    const code: u8 = switch (loader.runFound(t.found.?, t.args)) {
         .exited => |c| c,
         else => 255,
     };
@@ -1638,30 +2078,37 @@ fn exit(code: u8) noreturn {
     t.term = null;
     env.releaseStack(&t.world.env);
     api.taskEndedForServer(t.id);
+    // nobody waits for its children now: they get no records.
+    // Under the kernel lock alone (exits and spawns hold it),
+    // not the scheduler lock: this walks all tasks:
+    if (t.live_children > 0) {
+        var it = allTasks();
+        defer it.done();
+        while (it.next()) |c| {
+            if (c.parent == t.id and c != t and !c.thread) {
+                c.detached = true;
+                c.parent = 0;
+            }
+        }
+    }
     const was = disable();
     t.exit_code = code;
     releaseAll(t);
-    // Its children have nobody to wait for them now: no records
-    for (&tasks) |*c| {
-        if (c.state != .free and c.parent == t.id and c != t and !c.thread) {
-            c.detached = true;
-            c.parent = 0;
-        }
-    }
     for (&ended_list) |*r| {
         if (r.used and r.parent == t.id) r.used = false;
     }
     // Its own record, for its parent; the task itself goes (reapDetached)
-    if (!t.detached) {
-        if (byId(t.parent)) |p| {
+    if (byId(t.parent)) |p| {
+        p.live_children -|= 1;
+        if (!t.detached) {
             if (parentKeepsRecords(p)) keepEnded(t);
             post(p, Sig.chld);
         }
-    }
-    for (&tasks) |*w| {
-        if (w.state == .waiting and (w.waits_for == t.id or (w.waits_for == any_child and w.id == t.parent))) enqueue(w);
+        // only its parent waits for it (waitEnded, waitAny):
+        if (p.state == .waiting and (p.waits_for == t.id or p.waits_for == any_child)) enqueue(p);
     }
     t.state = .zombie;
+    queueReap(t);
     events.notify(t); // the queues watching it
     restore(was);
     while (true) yieldNow();
@@ -1725,12 +2172,7 @@ pub fn waitAny(hang: bool) WaitError!?Ended {
             restore(was);
             return e;
         }
-        var children = false;
-        for (&tasks) |*t| {
-            if (t.state == .free or t.state == .zombie or t.thread or t.parent != cur().id or t == cur()) continue;
-            children = true;
-        }
-        if (!children) {
+        if (cur().live_children == 0) {
             restore(was);
             return error.NoChild;
         }
@@ -1749,15 +2191,40 @@ pub fn ended(id: u32) ?u8 {
     return r.code;
 }
 
-pub fn byId(id: u32) ?*Task {
-    for (&tasks) |*t| {
-        if (t.state != .free and t.id == id) return t;
-    }
-    return null;
+// The task with this id: its slot is in the id (newId), and
+// the record id tells a later task in that slot apart. With
+// the scheduler lock held (a chunk may go once it is let go).
+fn byId(id: u32) ?*Task {
+    if (id == 0 or id > 0x8000_0000) return null;
+    const t = slotAt((id - 1) & 0xFFFF) orelse return null;
+    if (t.state == .free or t.id != id) return null;
+    return t;
+}
+
+// The record of task id as an event watch key (never read
+// through), or null
+pub fn watchKey(id: u32) ?*const anyopaque {
+    const was = disable();
+    defer restore(was);
+    return byId(id);
+}
+
+pub fn priorityOf(id: u32) ?u8 {
+    const was = disable();
+    defer restore(was);
+    return if (byId(id)) |t| t.priority else null;
+}
+
+pub fn policyOf(id: u32) ?Policy {
+    const was = disable();
+    defer restore(was);
+    return if (byId(id)) |t| t.policy else null;
 }
 
 // No such task running (ended, or never was): task watches
 pub fn hasEnded(id: u32) bool {
+    const locked = disable(); // the record stays while used
+    defer restore(locked);
     const t = byId(id) orelse return true;
     return t.state == .zombie;
 }
@@ -1772,12 +2239,16 @@ fn idsOf(t: *Task) *const perm.Ids {
 // Its own tasks, or any as root, as with signals; null if
 // there is no such task
 pub fn mayControl(id: u32) ?bool {
+    const locked = disable(); // the record stays while used
+    defer restore(locked);
     const t = byId(id) orelse return null;
     return perm.maySignal(idsOf(t));
 }
 
 // A task's own priority (0-31); what it inherits stays on top
 pub fn setPriority(id: u32, prio: u8) bool {
+    const locked = disable(); // the record stays while used
+    defer restore(locked);
     if (prio >= priorities) return false;
     const t = byId(id) orelse return false;
     const was = disable();
@@ -1806,11 +2277,13 @@ fn threadCreateOn(entry: usize, arg: usize, stack_bytes: usize, prio: ?u8, core:
     const program = w.program orelse return error.NotSupported;
     const bytes = std.mem.alignForward(usize, if (stack_bytes == 0) platform.config.stacks.thread else @max(stack_bytes, 16 * 1024), 4096);
     if (bytes > max_thread_stack) return error.OutOfMemory;
-    const t = freeTask() orelse return error.TooMany;
     const stack = allocStack(bytes) orelse return error.OutOfMemory;
+    const t = newTask() orelse {
+        freeStack(stack, bytes);
+        return error.TooMany;
+    };
     const p = prio orelse startPriority(cur());
-    t.* = .{
-        .id = newId(),
+    claim(t, .{
         .base_priority = p,
         .priority = p,
         .parent = cur().id,
@@ -1826,7 +2299,7 @@ fn threadCreateOn(entry: usize, arg: usize, stack_bytes: usize, prio: ?u8, core:
         .sig_mask = cur().sig_mask,
         .policy = inheritable(cur()),
         .term = cur().term,
-    };
+    });
     t.name_buf = cur().name_buf;
     t.world = .{
         .program = program,
@@ -1850,9 +2323,12 @@ fn threadCreateOn(entry: usize, arg: usize, stack_bytes: usize, prio: ?u8, core:
 // Its id, or null.
 pub fn kernelTask(entry: *const fn (arg: usize) callconv(.c) noreturn, arg: usize, name: []const u8, prio: u8) ?u32 {
     if (!platform.has_switching or !running) return null;
-    const t = freeTask() orelse return null;
     const stack = allocStack(stack_size) orelse return null;
-    t.* = .{ .id = newId(), .base_priority = prio, .priority = prio, .stack = stack, .kernel = true };
+    const t = newTask() orelse {
+        freeStack(stack, stack_size);
+        return null;
+    };
+    claim(t, .{ .base_priority = prio, .priority = prio, .stack = stack, .kernel = true });
     const n = @min(name.len, t.name_buf.len - 1);
     @memcpy(t.name_buf[0..n], name[0..n]);
     t.world = .{ .drive = world().drive };
@@ -1877,7 +2353,7 @@ fn threadStart(arg: usize) callconv(.c) noreturn {
 // its own priority (IRQPRIO=), FIFO.
 
 var work_head: ?*platform.Work = null;
-var work_signal: u8 = 0; // IRQ waits for it
+var work_signal: WaitQueue = .{}; // IRQ waits in it
 
 fn deferWork(w: *platform.Work) void {
     if (w.queued.swap(true, .acq_rel)) return; // queued already
@@ -1894,7 +2370,7 @@ fn workTask(_: usize) callconv(.c) noreturn {
         var at = work_head;
         work_head = null;
         if (at == null) {
-            _ = waitFor(was, &work_signal, null, false);
+            _ = waitFor(was, &work_signal, 0, false);
             continue;
         }
         restore(was);
@@ -1913,7 +2389,9 @@ var irq_task: u32 = 0;
 
 pub fn startIrqTask(prio: u8) void {
     const id = kernelTask(&workTask, 0, "IRQ", @min(prio, priorities - 1)) orelse return;
+    const was = disable();
     if (byId(id)) |t| t.policy = .fifo;
+    restore(was);
     irq_task = id;
     platform.io.deferWork = &deferWork;
 }
@@ -1939,6 +2417,8 @@ pub fn jobStart(core: usize, job: usize, arg: usize) bool {
 }
 
 pub fn jobBusy(core: usize) bool {
+    const locked = disable(); // the record stays while used
+    defer restore(locked);
     if (core >= max_cores or job_ids[core] == 0) return false;
     const t = byId(job_ids[core]) orelse return false;
     return t.state != .zombie;
@@ -1950,7 +2430,7 @@ pub fn jobWait(core: usize) void {
         const was = disable();
         const t = byId(job_ids[core]) orelse return restore(was);
         if (t.state == .zombie) return restore(was);
-        _ = waitFor(was, t, null, false);
+        _ = waitFor(was, &t.end_waiters, 0, false);
     }
 }
 
@@ -1968,13 +2448,12 @@ pub fn threadExit(value: usize) noreturn {
     const was = disable();
     t.thread_result = value;
     releaseAll(t);
-    for (&tasks) |*w| {
-        if (w.state == .blocked and w.wait_obj == @as(*const anyopaque, t)) {
-            w.woke = .object;
-            enqueue(w);
-        }
+    while (queueHead(&t.end_waiters)) |w| {
+        w.woke = .object;
+        enqueue(w);
     }
     t.state = .zombie;
+    if (t.detached) queueReap(t);
     events.notify(t); // the queues watching it
     restore(was);
     while (true) yieldNow();
@@ -1997,25 +2476,37 @@ fn ownThread(id: u32) ThreadError!*Task {
 
 // Until thread id (of this program) has ended; what it returned
 pub fn threadJoin(id: u32) ThreadError!usize {
-    const t = try threadOfProgram(id);
     while (true) {
         const was = disable();
+        const t = threadOfProgram(id) catch |err| {
+            restore(was);
+            return err;
+        };
         if (t.state == .zombie) {
             const v = t.thread_result;
-            if (t.on_cpu) t.detached = true else free(t); // still on its core: reaped later
+            if (t.on_cpu) {
+                // still on its core: reaped later:
+                t.detached = true;
+                queueReap(t);
+            } else free(t);
             restore(was);
             return v;
         }
-        _ = waitFor(was, t, null, false);
+        _ = waitFor(was, &t.end_waiters, 0, false);
     }
 }
 
 // Nobody will join it: freed once it ends
 pub fn threadDetach(id: u32) ThreadError!void {
-    const t = try ownThread(id);
     const was = disable();
+    const t = ownThread(id) catch |err| {
+        restore(was);
+        return err;
+    };
     t.detached = true;
-    if (t.state == .zombie and !t.on_cpu) free(t);
+    if (t.state == .zombie) {
+        if (t.on_cpu) queueReap(t) else if (!t.reap_queued) free(t);
+    }
     restore(was);
 }
 
@@ -2023,6 +2514,8 @@ pub fn threadDetach(id: u32) ThreadError!void {
 // task ends it as for a fatal signal,
 // with this code (api.deliverSignals)
 pub fn requestProgramExit(program: *api.Program, code: u8) void {
+    const locked = disable(); // the record stays while used
+    defer restore(locked);
     program.pending_exit = code;
     const main = byId(cur().main_id) orelse return;
     const was = disable();
@@ -2036,14 +2529,18 @@ pub fn requestProgramExit(program: *api.Program, code: u8) void {
 // true while there are such.
 fn endThreads(program: *const api.Program) bool {
     var running_elsewhere = false;
-    for (&tasks) |*t| {
-        if (!t.thread or t.thread_program != program or t == cur() or t.state == .free) continue;
+    var it = allTasks();
+    defer it.done();
+    while (it.next()) |t| {
+        if (!t.thread or t.thread_program != program or t == cur()) continue;
+        if (t.reap_queued) continue; // ended and detached: reapDetached frees it
         // One core (BIOS, UEFI, CORES=1): its on_cpu may be stale (no
         // finish step after a switch), and
         // nothing else runs it: freed at once
         if (smp_on and t.on_cpu) {
             if (t.state == .zombie) {
                 t.detached = true; // reaped once off its core
+                queueReap(t);
                 continue;
             }
             t.doomed = true;
@@ -2098,26 +2595,112 @@ pub fn threadPointer() usize {
     return cur().thread_pointer;
 }
 
-// MUTEXES WITH PRIORITY INHERITANCE
+// TABLES OF MUTEXES, CONDITIONS, SEMAPHORES
+// Programs know them by index. Chunks of chunk_len, added as
+// needed, never given back; free entries on a list.
+// Lookups by index take no lock; a chunk counts once set up.
 
-pub const max_mutexes = 64;
+fn Table(comptime T: type) type {
+    return struct {
+        chunks: [max_chunks]?*[chunk_len]T = @splat(null),
+        count: usize = 0, // chunks in use
+        free: ?u32 = null, // under the scheduler lock
+
+        const Self = @This();
+
+        fn at(self: *Self, index: usize) ?*T {
+            const c = index / chunk_len;
+            if (c >= @atomicLoad(usize, &self.count, .acquire)) return null;
+            return &self.chunks[c].?[index % chunk_len];
+        }
+
+        // A free entry index (contents set by the caller)
+        fn take(self: *Self) ?usize {
+            while (true) {
+                const was = disable();
+                if (self.free) |i| {
+                    self.free = self.at(i).?.free_next;
+                    restore(was);
+                    return i;
+                }
+                restore(was);
+                if (!self.grow()) return null;
+            }
+        }
+
+        fn give(self: *Self, index: usize) void {
+            const e = self.at(index) orelse return;
+            e.* = .{};
+            e.free_next = self.free;
+            self.free = @intCast(index);
+        }
+
+        fn grow(self: *Self) bool {
+            const pages = (@sizeOf([chunk_len]T) + 4095) / 4096;
+            const mem = platform.memory.allocPages(pages, false) orelse return false;
+            const chunk: *[chunk_len]T = @ptrCast(@alignCast(mem));
+            const was = disable();
+            defer restore(was);
+            const c = self.count;
+            if (c >= max_chunks) {
+                platform.memory.freePages(mem, pages);
+                return false;
+            }
+            var i: usize = chunk_len;
+            while (i > 0) {
+                i -= 1;
+                chunk[i] = .{};
+                chunk[i].free_next = self.free;
+                self.free = @intCast(c * chunk_len + i);
+            }
+            self.chunks[c] = chunk;
+            @atomicStore(usize, &self.count, c + 1, .release);
+            return true;
+        }
+    };
+}
+
+// MUTEXES WITH PRIORITY INHERITANCE
+// The waiters of a mutex are in its own queue, highest first.
+// Each task has a list of the mutexes it holds. Its priority
+// is its own or that of the highest first waiter (recompute).
 
 pub const Mutex = struct {
     used: bool = false,
     owner: ?*Task = null,
     program: ?*const anyopaque = null, // the program that made it (api.Program)
+    waiters: WaitQueue = .{},
+    held_next: ?*Mutex = null, // in the list of its owner
+    free_next: ?u32 = null,
 };
 
-pub var mutexes: [max_mutexes]Mutex = undefined;
+var mutexes: Table(Mutex) = .{};
 
 pub fn mutexCreate(program: *const anyopaque) ?usize {
-    for (&mutexes, 0..) |*m, i| {
-        if (!m.used) {
-            m.* = .{ .used = true, .program = program };
-            return i;
+    const i = mutexes.take() orelse return null;
+    mutexes.at(i).?.* = .{ .used = true, .program = program };
+    return i;
+}
+
+// m now belongs to t: into its list (interrupts off)
+fn take(m: *Mutex, t: *Task) void {
+    m.owner = t;
+    m.held_next = t.held;
+    t.held = m;
+}
+
+// m out of the list of its owner (interrupts off)
+fn drop(m: *Mutex) void {
+    const o = m.owner orelse return;
+    var link = &o.held;
+    while (link.*) |x| : (link = &x.held_next) {
+        if (x == m) {
+            link.* = m.held_next;
+            break;
         }
     }
-    return null;
+    m.held_next = null;
+    m.owner = null;
 }
 
 // A program ended: its mutexes, conditions and semaphores go (a
@@ -2129,25 +2712,42 @@ pub fn programEnded(program: *api.Program) void {
         nap(1);
         was = disable();
     }
-    for (&mutexes) |*m| {
-        if (!m.used or m.program != @as(*const anyopaque, program)) continue;
+    const mine = @as(*const anyopaque, program);
+    var i: usize = 0;
+    while (mutexes.at(i)) |m| : (i += 1) {
+        if (!m.used or m.program != mine) continue;
         if (m.owner != null) handOver(m);
-        if (m.owner == null) m.* = .{} else m.program = null;
+        if (m.owner == null) mutexes.give(i) else m.program = null;
     }
-    for (&conds) |*c| {
-        if (c.used and c.program == @as(*const anyopaque, program)) c.* = .{};
+    i = 0;
+    while (conds.at(i)) |c| : (i += 1) {
+        if (!c.used or c.program != mine) continue;
+        wakeAll(&c.waiters);
+        conds.give(i);
     }
-    for (&sems) |*s| {
-        if (s.used and s.program == @as(*const anyopaque, program)) s.* = .{};
+    i = 0;
+    while (sems.at(i)) |s| : (i += 1) {
+        if (!s.used or s.program != mine) continue;
+        wakeAll(&s.waiters);
+        sems.give(i);
     }
     restore(was);
+}
+
+// Every waiter of q made ready (interrupts off)
+fn wakeAll(q: *WaitQueue) void {
+    while (queueHead(q)) |t| {
+        t.woke = .object;
+        enqueue(t);
+    }
 }
 
 pub const MutexError = error{ InvalidArgument, Deadlock, Busy };
 
 fn mutexAt(index: usize) MutexError!*Mutex {
-    if (index >= max_mutexes or !mutexes[index].used) return error.InvalidArgument;
-    return &mutexes[index];
+    const m = mutexes.at(index) orelse return error.InvalidArgument;
+    if (!m.used) return error.InvalidArgument;
+    return m;
 }
 
 pub fn mutexLock(index: usize) MutexError!void {
@@ -2162,7 +2762,7 @@ pub fn mutexTryLock(index: usize) MutexError!void {
     defer restore(was);
     if (m.owner == cur()) return error.Deadlock;
     if (m.owner != null) return error.Busy;
-    m.owner = cur();
+    take(m, cur());
 }
 
 // Until m is the current task's; the owner (and whoever it
@@ -2172,7 +2772,7 @@ fn lockMutex(m: *Mutex) void {
     var was = disable();
     while (true) {
         if (m.owner == null or !running) {
-            m.owner = cur();
+            take(m, cur());
             restore(was);
             return;
         }
@@ -2193,6 +2793,7 @@ fn lockMutex(m: *Mutex) void {
     }
     cur().blocked_on = m;
     cur().state = .mutex;
+    queueInsert(&m.waiters, cur());
     recompute(m.owner.?);
     if (m == &kernel) {
         restore(was);
@@ -2216,150 +2817,150 @@ pub fn mutexUnlock(index: usize) MutexError!void {
 }
 
 pub fn mutexDestroy(index: usize) void {
-    if (index >= max_mutexes) return;
-    const m = &mutexes[index];
+    const was = disable();
+    defer restore(was);
+    const m = mutexes.at(index) orelse return;
     if (!m.used or m.owner != null) return;
-    m.* = .{};
+    mutexes.give(index);
 }
 
-// To the highest waiter, or free
+// To its first waiter (the highest), or free
 fn handOver(m: *Mutex) void {
-    var best: ?*Task = null;
-    for (&tasks) |*t| {
-        if (t.state == .mutex and t.blocked_on == m and (best == null or t.priority > best.?.priority)) best = t;
-    }
-    m.owner = best;
-    if (best) |b| {
-        b.blocked_on = null;
-        recompute(b);
-        // A program's mutex: in turn. The kernel's: the others
-        // of its priority would each run a slice first, the
-        // waiters behind it too (a convoy):
-        enqueueAt(b, m == &kernel or m == &storage_m);
-    }
+    drop(m);
+    const best = queueHead(&m.waiters) orelse return;
+    queueRemove(best);
+    take(m, best);
+    best.blocked_on = null;
+    recompute(best);
+    // A program mutex: in turn. A kernel mutex: first, as
+    // the others of its priority would each run a slice
+    // first, the waiters behind it too (a convoy):
+    enqueueAt(best, m == &kernel or m == &storage_m);
 }
 
-// A task's priority: its own, or the highest of those waiting
-// for its mutexes (the kernel lock too). Following the chain
-// (the owner may itself wait for a mutex).
+// The priority of t: its own, or the highest first waiter of
+// its mutexes (the kernel lock too). Up to max_inherit owners
+// down the chain, as an owner may itself wait for a mutex.
 fn recompute(t: *Task) void {
     var at: ?*Task = t;
     var hops: usize = 0;
     while (at) |x| : (hops += 1) {
-        if (hops > max_tasks) break;
+        if (hops > max_inherit) break;
         var p = x.base_priority;
-        for (&tasks) |*w| {
-            if (w.state != .mutex) continue;
-            const m = w.blocked_on orelse continue;
-            if (m.owner == x) p = @max(p, w.priority);
+        var m = x.held;
+        while (m) |mm| : (m = mm.held_next) {
+            if (queueHead(&mm.waiters)) |w| p = @max(p, w.priority);
         }
         if (p == x.priority) break;
-        if (x.state == .ready) {
-            remove(x);
-            x.priority = p;
-            enqueue(x);
-        } else x.priority = p;
+        setPriorityOf(x, p);
         at = if (x.state == .mutex and x.blocked_on != null) x.blocked_on.?.owner else null;
     }
 }
 
 // A task that ends lets go of the mutexes it holds, and the kernel lock
 fn releaseAll(t: *Task) void {
-    for (&mutexes) |*m| {
-        if (m.used and m.owner == t) handOver(m);
-    }
-    if (kernel.owner == t) handOver(&kernel);
-    if (storage_m.owner == t) {
-        storage_depth = 0;
-        handOver(&storage_m);
-    }
+    if (storage_m.owner == t) storage_depth = 0;
+    while (t.held) |m| handOver(m);
 }
 
 // CONDITION VARIABLES
 
-pub const max_conds = 64;
-
 const Cond = struct {
     used: bool = false,
     program: ?*const anyopaque = null,
+    waiters: WaitQueue = .{},
+    free_next: ?u32 = null,
 };
 
-var conds: [max_conds]Cond = undefined;
+var conds: Table(Cond) = .{};
 
 pub fn condCreate(program: *const anyopaque) ?usize {
-    for (&conds, 0..) |*c, i| {
-        if (!c.used) {
-            c.* = .{ .used = true, .program = program };
-            return i;
-        }
-    }
-    return null;
+    const i = conds.take() orelse return null;
+    conds.at(i).?.* = .{ .used = true, .program = program };
+    return i;
 }
 
 pub fn condDestroy(index: usize) void {
-    if (index < max_conds) conds[index] = .{};
+    const was = disable();
+    defer restore(was);
+    const c = conds.at(index) orelse return;
+    if (!c.used) return;
+    wakeAll(&c.waiters); // as a spurious wakeup
+    conds.give(index);
 }
 
 pub const CondError = error{ InvalidArgument, TimedOut };
+
+fn condAt(index: usize) ?*Cond {
+    const c = conds.at(index) orelse return null;
+    return if (c.used) c else null;
+}
 
 // Gives the mutex up and waits for a signal or broadcast
 // of the condition (or ms passing: TimedOut), then takes
 // the mutex again. A POSIX signal may end the wait early
 // (as a spurious wakeup).
 pub fn condWait(index: usize, mutex: usize, ms: ?u32) CondError!void {
-    if (index >= max_conds or !conds[index].used) return error.InvalidArgument;
+    const c = condAt(index) orelse return error.InvalidArgument;
     const m = mutexAt(mutex) catch return error.InvalidArgument;
     if (m.owner != cur()) return error.InvalidArgument;
     if (!running) return if (ms != null) error.TimedOut else error.InvalidArgument; // nobody else could signal
+    const d = waitDeadline(ms);
     const was = disable();
     handOver(m);
     recompute(cur());
-    const w = waitFor(was, &conds[index], ms, true);
+    const w = waitFor(was, &c.waiters, d, true);
     lockMutex(m);
     if (w == .timeout) return error.TimedOut;
 }
 
 pub fn condSignal(index: usize, all: bool) void {
-    if (index >= max_conds or !conds[index].used) return;
-    if (all) return wake(&conds[index]);
+    const c = condAt(index) orelse return;
+    if (all) return wakeQueue(&c.waiters);
     const was = disable();
-    _ = wakeOne(&conds[index]);
+    _ = wakeOne(&c.waiters);
     restore(was);
 }
 
 // SEMAPHORES
 
-pub const max_sems = 64;
-
 const Sem = struct {
     used: bool = false,
     value: u32 = 0,
     program: ?*const anyopaque = null,
+    waiters: WaitQueue = .{},
+    free_next: ?u32 = null,
 };
 
-var sems: [max_sems]Sem = undefined;
+var sems: Table(Sem) = .{};
 
 pub fn semCreate(program: *const anyopaque, value: u32) ?usize {
-    for (&sems, 0..) |*s, i| {
-        if (!s.used) {
-            s.* = .{ .used = true, .value = value, .program = program };
-            return i;
-        }
-    }
-    return null;
+    const i = sems.take() orelse return null;
+    sems.at(i).?.* = .{ .used = true, .value = value, .program = program };
+    return i;
 }
 
 pub fn semDestroy(index: usize) void {
-    if (index < max_sems) sems[index] = .{};
+    const was = disable();
+    defer restore(was);
+    const s = sems.at(index) orelse return;
+    if (!s.used) return;
+    wakeAll(&s.waiters);
+    sems.give(index);
 }
 
 pub const SemError = error{ InvalidArgument, TimedOut, Interrupted, WouldBlock };
 
+fn semAt(index: usize) ?*Sem {
+    const s = sems.at(index) orelse return null;
+    return if (s.used) s else null;
+}
+
 // Takes one (waiting until there is one, up to ms; 0: not at all)
 pub fn semWait(index: usize, ms: ?u32) SemError!void {
-    if (index >= max_sems or !sems[index].used) return error.InvalidArgument;
-    const s = &sems[index];
+    const s = semAt(index) orelse return error.InvalidArgument;
     while (true) {
+        const d = waitDeadline(if (ms) |m| (if (m == 0) null else m) else null);
         const was = disable();
         if (s.value > 0) {
             s.value -= 1;
@@ -2370,7 +2971,7 @@ pub fn semWait(index: usize, ms: ?u32) SemError!void {
             restore(was);
             return error.WouldBlock; // without switching nobody else could post
         }
-        switch (waitFor(was, s, ms, true)) {
+        switch (waitFor(was, &s.waiters, d, true)) {
             .timeout => return error.TimedOut,
             .signal => return error.Interrupted,
             else => {},
@@ -2379,40 +2980,107 @@ pub fn semWait(index: usize, ms: ?u32) SemError!void {
 }
 
 pub fn semPost(index: usize) SemError!void {
-    if (index >= max_sems or !sems[index].used) return error.InvalidArgument;
-    const s = &sems[index];
+    const s = semAt(index) orelse return error.InvalidArgument;
     const was = disable();
     defer restore(was);
     s.value +|= 1;
-    _ = wakeOne(s);
+    _ = wakeOne(&s.waiters);
 }
 
 pub fn semValue(index: usize) ?u32 {
-    if (index >= max_sems or !sems[index].used) return null;
-    return sems[index].value;
+    const s = semAt(index) orelse return null;
+    return s.value;
 }
 
 // FUTEXES
-// A waiter is blocked with wait_obj its word's
-// address and futex_bits set. The word is checked
-// under the scheduler lock, which wakes take too:
-// a wake after the waker's store can't come between
-// the check and the wait.
+// A futex word has no object of its own. The words waited on
+// are in lists, picked by address; each word has a queue of
+// its waiters, highest priority first, then oldest.
+// Every task brings one entry. The first waiter of a word
+// makes its entry the word entry; the others leave theirs
+// with it, and whoever leaves takes one back.
+// The word is checked under the scheduler lock, which wakes
+// take too, so a wake after the waker stores can't come
+// between the check and the wait.
+
+pub const FutexQ = struct {
+    addr: usize = 0,
+    waiters: WaitQueue = .{},
+    next: ?*FutexQ = null, // in the list of words waited on
+    prev: ?*FutexQ = null,
+    spares: ?*FutexQ = null, // entries its later waiters brought
+};
+
+// Lists of the words waited on (under the scheduler lock)
+var futex_words = [_]?*FutexQ{null} ** 64;
+
+// The list for the word at addr: addresses mixed, as words at
+// the same offset in aligned blocks would share one
+fn futexList(addr: usize) *?*FutexQ {
+    const h = @as(u64, addr) *% 0x9E3779B97F4A7C15;
+    return &futex_words[@intCast(h >> 58)];
+}
 
 pub const FutexError = error{ InvalidArgument, WouldBlock, TimedOut, Interrupted };
 
-var futex_seq: u64 = 0;
-
-fn futexAddr(addr: *const u32) FutexError!*const anyopaque {
+fn futexAddr(addr: *const u32) FutexError!usize {
     if (@intFromPtr(addr) == 0 or @intFromPtr(addr) % 4 != 0) return error.InvalidArgument;
-    return addr;
+    return @intFromPtr(addr);
+}
+
+fn futexFind(addr: usize) ?*FutexQ {
+    var at = futexList(addr).*;
+    while (at) |q| : (at = q.next) {
+        if (q.addr == addr) return q;
+    }
+    return null;
+}
+
+// t waits on the word at addr (interrupts off)
+fn futexJoin(t: *Task, addr: usize) void {
+    const own = t.fx_spare.?;
+    t.fx_spare = null;
+    const q = futexFind(addr) orelse blk: {
+        const list = futexList(addr);
+        own.* = .{ .addr = addr, .next = list.* };
+        if (list.*) |f| f.prev = own;
+        list.* = own;
+        break :blk own;
+    };
+    if (q != own) {
+        own.next = q.spares;
+        q.spares = own;
+    }
+    queueInsert(&q.waiters, t);
+    t.fx = q;
+}
+
+// t leaves its futex word: out of the queue, an entry back
+fn futexLeave(t: *Task) void {
+    const q = t.fx orelse return;
+    queueRemove(t);
+    t.fx = null;
+    if (queueHead(&q.waiters) == null) {
+        // the last: the word entry goes back with it:
+        if (q.prev) |p| p.next = q.next else futexList(q.addr).* = q.next;
+        if (q.next) |n| n.prev = q.prev;
+        q.next = null;
+        q.prev = null;
+        t.fx_spare = q;
+    } else {
+        const e = q.spares.?;
+        q.spares = e.next;
+        e.next = null;
+        t.fx_spare = e;
+    }
 }
 
 // While *addr is expected: until futexWake /
 // futexRequeue, ms (null: no limit) or a signal
 pub fn futexWait(addr: *const u32, expected: u32, ms: ?u32, bits: u32) FutexError!void {
-    const obj = try futexAddr(addr);
+    const at = try futexAddr(addr);
     if (bits == 0) return error.InvalidArgument;
+    const d = waitDeadline(if (ms) |m| (if (m == 0) null else m) else null);
     const was = disable();
     if (@atomicLoad(u32, addr, .seq_cst) != expected) {
         restore(was);
@@ -2427,12 +3095,20 @@ pub fn futexWait(addr: *const u32, expected: u32, ms: ?u32, bits: u32) FutexErro
         _ = sleep(ms orelse return error.InvalidArgument); // nobody else could wake it
         return error.TimedOut;
     }
+    if (deliverable(cur())) {
+        restore(was);
+        return error.Interrupted;
+    }
     cur().futex_bits = bits;
-    cur().wait_seq = futex_seq;
-    futex_seq +%= 1;
-    const w = waitFor(was, obj, ms, true);
+    cur().state = .blocked;
+    cur().woke = .none;
+    cur().interruptible = true;
+    futexJoin(cur(), at);
+    setWake(cur(), d);
+    blockNow(was);
+    cur().interruptible = false;
     cur().futex_bits = 0;
-    return switch (w) {
+    return switch (cur().woke) {
         .timeout => error.TimedOut,
         .signal => error.Interrupted,
         else => {},
@@ -2440,57 +3116,57 @@ pub fn futexWait(addr: *const u32, expected: u32, ms: ?u32, bits: u32) FutexErro
 }
 
 pub fn futexWake(addr: *const u32, count: u32, bits: u32) FutexError!u32 {
-    const obj = try futexAddr(addr);
+    const at = try futexAddr(addr);
     if (bits == 0) return error.InvalidArgument;
     if (!running) return 0;
     const was = disable();
-    const n = wakeFutex(obj, count, bits);
+    const n = wakeFutex(at, count, bits);
     restore(was);
     // the queues watching the word (none: nothing done):
-    events.futexWoken(obj);
+    events.futexWoken(addr);
     return n;
 }
 
 // If *addr is expected: wakes count of its waiters and moves
 // move_count more to addr2; how many in all
 pub fn futexRequeue(addr: *const u32, expected: u32, count: u32, addr2: *const u32, move_count: u32) FutexError!u32 {
-    const obj = try futexAddr(addr);
-    const obj2 = try futexAddr(addr2);
+    const at = try futexAddr(addr);
+    const at2 = try futexAddr(addr2);
     const was = disable();
     defer restore(was);
     if (@atomicLoad(u32, addr, .seq_cst) != expected) return error.WouldBlock;
     if (!running) return 0;
-    const woken = wakeFutex(obj, count, 0xFFFF_FFFF);
+    const woken = wakeFutex(at, count, 0xFFFF_FFFF);
     var moved: u32 = 0;
-    while (moved < move_count) : (moved += 1) {
-        const t = futexWaiter(obj, 0xFFFF_FFFF) orelse break;
-        t.wait_obj = obj2;
+    if (at != at2) {
+        while (moved < move_count) : (moved += 1) {
+            const q = futexFind(at) orelse break;
+            const t = queueHead(&q.waiters) orelse break;
+            futexLeave(t);
+            futexJoin(t, at2);
+        }
     }
-    events.futexWoken(obj);
+    events.futexWoken(addr);
     return woken + moved;
 }
 
-// The waiter on obj to wake first: the
-// highest priority, then the oldest
-fn futexWaiter(obj: *const anyopaque, bits: u32) ?*Task {
-    var best: ?*Task = null;
-    for (&tasks) |*t| {
-        if (t.state != .blocked or t.wait_obj != obj or t.futex_bits & bits == 0) continue;
-        const b = best orelse {
-            best = t;
-            continue;
-        };
-        if (t.priority > b.priority or (t.priority == b.priority and t.wait_seq < b.wait_seq)) best = t;
-    }
-    return best;
-}
-
-fn wakeFutex(obj: *const anyopaque, count: u32, bits: u32) u32 {
+// Up to count waiters of the word whose bits match, the
+// highest (then oldest) first
+fn wakeFutex(addr: usize, count: u32, bits: u32) u32 {
+    const q = futexFind(addr) orelse return 0;
     var n: u32 = 0;
-    while (n < count) : (n += 1) {
-        const t = futexWaiter(obj, bits) orelse break;
-        t.woke = .object;
-        enqueue(t);
+    var at = queueHead(&q.waiters);
+    while (at) |t| {
+        if (n >= count) break;
+        const next = t.wq_next;
+        if (t.futex_bits & bits != 0) {
+            // next read first, as the last one out may hand
+            // the q entry back:
+            t.woke = .object;
+            enqueue(t);
+            n += 1;
+        }
+        at = next;
     }
     if (n > 0) requestSwitch();
     return n;
@@ -2548,6 +3224,8 @@ pub const KillError = error{ NotFound, InvalidArgument, AccessDenied };
 
 // Sends sig (1-63; 0: only whether the task exists) to task id
 pub fn kill(id: u32, sig: u32) KillError!void {
+    const locked = disable(); // the record stays while used
+    defer restore(locked);
     if (sig >= 64) return error.InvalidArgument;
     const t = byId(id) orelse {
         if (recordOf(id) != null) return; // ended, not collected yet: it still counts
@@ -2566,6 +3244,8 @@ pub fn kill(id: u32, sig: u32) KillError!void {
 // sig to task id whoever's it is: a service stopped by an admin
 // (services.zig checks that); not to ZDOS's own tasks
 pub fn signalService(id: u32, sig: u32) KillError!void {
+    const locked = disable(); // the record stays while used
+    defer restore(locked);
     const t = byId(id) orelse return;
     if (t.state == .zombie) return;
     if (t.kernel) return error.AccessDenied;
@@ -2620,7 +3300,9 @@ pub fn setTimer(sig: u32, first: u64, interval: u64) TimerSetting {
     t.timer_sig = @intCast(sig & 63);
     t.timer_at = if (first == 0) 0 else now +| first;
     t.timer_interval = if (first == 0) 0 else interval;
-    // A sooner deadline than this core's timer has: armed now
+    // into this core list (or out); a deadline sooner than
+    // the core timer has is armed now:
+    if (t.timer_at == 0) timerUnlink(&t.sig_node) else timerLink(&me().timers, &t.sig_node, t.timer_at);
     if (running) arm(me(), now);
     return old;
 }
@@ -2634,7 +3316,7 @@ pub fn timer() TimerSetting {
 // Waits until a signal comes (pause)
 pub fn waitSignal() void {
     if (!running) return;
-    _ = waitFor(disable(), cur(), null, true);
+    _ = waitFor(disable(), &cur().end_waiters, 0, true);
 }
 
 // SIGSTOP and its kind: the task stops until SIGCONT

@@ -8,9 +8,13 @@ comptime {
 
 pub fn main(args: []const u8) u8 {
     _ = args;
+    const list = system.taskList() catch {
+        zdos.printError("PS: out of memory\n");
+        return 1;
+    };
+    defer list.deinit();
     zdos.print("TASK PARENT PRIORITY  STATE          TIME PROGRAM\n");
-    var i: u32 = 0;
-    while (system.taskInfo(i)) |t| : (i += 1) {
+    for (list.items) |t| {
         const state = switch (t.state) {
             system.TaskState.ready => "ready",
             system.TaskState.running => "running",

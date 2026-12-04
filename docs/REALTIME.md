@@ -21,7 +21,7 @@ How to measure: `ASH C:\SCRIPTS\realtime.sh [THREADS] [SECONDS] [PRIORITY] [FOLD
 - **Threaded interrupts:** a handler acknowledges its device and leaves the rest to the task IRQ (FIFO, `IRQPRIO=`, default 30). The network runs on a core of its own (the last, or `NETCPU=`'s), or as the task NET with `NETCORE=false` (`NETPRIO=`, default 20; pinned with `NETCPU=`).
 - **Memory:** `RTHEAP=16M` takes a pool at startup from which programs' memory comes first, in constant time.
 - **Drivers:** every wait for NVMe, AHCI, xHCI, e1000 and IDE has a timeout; completion and receive loops are bounded by their rings. File systems, sound and the framebuffer run preemptible.
-- **Interrupts-off sections** are short and bounded: the scheduler (64 task slots, priority inheritance at most 64 deep), event queues, the real-time heap, the page allocator, device handlers; on BIOS also BIOS calls, which take the BIOS's own time.
+- **Interrupts-off sections** are short and bounded: the scheduler (work for the waiters and deadlines involved, never for every task; priority inheritance at most 64 deep), event queues, the real-time heap, the page allocator, device handlers; on BIOS also BIOS calls, which take the BIOS's own time.
 
 ## The BIOS edition
 

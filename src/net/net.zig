@@ -244,14 +244,27 @@ fn takeNews() void {
     var out = ring_out.load(.monotonic);
     const in = ring_in.load(.acquire);
     while (out != in) : (out +%= 1) {
-        tasks.wake(ring[out % ring_size]);
+        wakeTasks(ring[out % ring_size]);
         queues.notify(ring[out % ring_size]);
     }
     ring_out.store(out, .release);
     if (overflow.swap(false, .acq_rel)) {
-        tasks.wakeWhere(&isNetObject);
+        stack.eachQueue(&tasks.wakeQueue);
         queues.notifyWhere(&isNetObject);
     }
+}
+
+// The queue in stack.zig of the tasks waiting for obj: a
+// socket, a query, a ping, or an interface
+fn wakeTasks(obj: *const anyopaque) void {
+    if (stack.queueOf(obj)) |q| tasks.wakeQueue(q);
+}
+
+// A wait for something that is none of those: only its time
+var orphan_waiters: tasks.WaitQueue = .{};
+
+fn queueFor(obj: *const anyopaque) *tasks.WaitQueue {
+    return stack.queueOf(obj) orelse &orphan_waiters;
 }
 
 fn isNetObject(obj: *const anyopaque) bool {
@@ -271,13 +284,13 @@ fn kick() void {
 
 pub fn wake(obj: *const anyopaque) void {
     if (!core_holds) {
-        tasks.wake(obj);
+        wakeTasks(obj);
         return queues.notify(obj);
     }
     if (!direct) return post(obj);
     // The network core wakes them itself; the count first (waitOn compares)
     _ = news_count.fetchAdd(1, .acq_rel);
-    tasks.wakeFromOutside(obj);
+    if (stack.queueOf(obj)) |q| tasks.wakeQueueFromOutside(q);
     queues.notifyFromOutside(obj);
 }
 
@@ -913,9 +926,9 @@ fn releaseLock() void {
 fn waitOn(obj: *const anyopaque, ms: u32, seen: u32) Error!void {
     if (stop_wanted()) return error.Interrupted;
     if (on_core) {
-        if (!tasks.waitObjectSince(obj, @max(ms, 1), &news_count, seen)) return error.Interrupted;
+        if (!tasks.waitObjectSince(queueFor(obj), @max(ms, 1), &news_count, seen)) return error.Interrupted;
     } else if (tasks.active()) {
-        if (!tasks.waitObject(obj, @max(ms, 1))) return error.Interrupted;
+        if (!tasks.waitObject(queueFor(obj), @max(ms, 1))) return error.Interrupted;
     } else {
         pollNow();
         if (ms > 0) platform.clock.sleep(1);

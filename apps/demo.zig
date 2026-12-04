@@ -2,7 +2,7 @@
 // the groups; with a group's name, that group:
 //   DEMO api [SECTION...]   the API's tests; exit code: failures
 //   DEMO colors | keyboard | keys | mouse | tree | gfx | rgb [1] |
-//        sound | tasks | cores [N]
+//        sound | tasks | cores [N] | burst
 // For its own tests: DEMO child | exit | upper | var NAME | task ...
 // api works in DEMOTEST (made and deleted in the current folder).
 const std = @import("std");
@@ -37,6 +37,7 @@ const groups = [_]Group{
     .{ .name = "sound", .title = "Sound", .run = soundGroup },
     .{ .name = "tasks", .title = "Tasks", .run = tasksGroup },
     .{ .name = "cores", .title = "Cores", .run = coresGroup },
+    .{ .name = "burst", .title = "Bursts of threads", .run = burstGroup },
 };
 
 pub fn main(args: []const u8) u8 {
@@ -110,6 +111,146 @@ fn tasksGroup(_: []const u8, _: bool) u8 {
 
 fn coresGroup(args: []const u8, _: bool) u8 {
     return coresDemo(args);
+}
+
+// BURSTS: thousands of threads alive at once, then ended, three times.
+// Nothing may leak (free memory the same after each burst). Two threads
+// started during the first burst keep running through the others.
+// Task walk times are shown before and after.
+const burst_threads = 2000;
+const burst_rounds = 3;
+var burst_gate = std.atomic.Value(u32).init(0); // 1: the burst threads end
+var burst_started = std.atomic.Value(u32).init(0);
+var survivor_stop = std.atomic.Value(u32).init(0);
+var survivor_ticks = [2]std.atomic.Value(u32){ .init(0), .init(0) };
+
+fn burstThread(arg: ?*anyopaque) callconv(zdos.cc) usize {
+    _ = burst_started.fetchAdd(1, .acq_rel);
+    while (burst_gate.load(.acquire) == 0) sys.futexWait(&burst_gate.raw, 0, null) catch {};
+    return @intFromPtr(arg);
+}
+
+fn survivorThread(arg: ?*anyopaque) callconv(zdos.cc) usize {
+    const i = @intFromPtr(arg);
+    while (survivor_stop.load(.acquire) == 0) {
+        _ = survivor_ticks[i].fetchAdd(1, .acq_rel);
+        zdos.sleep(5);
+    }
+    return 1000 + i;
+}
+
+fn taskCount() usize {
+    const list = sys.taskList() catch return 0;
+    defer list.deinit();
+    return list.items.len;
+}
+
+fn freeKb() u64 {
+    return zdos.systemInfo().free_memory / 1024;
+}
+
+// Microseconds for one tasks.list_all over all tasks, averaged
+fn listAllUs() u64 {
+    const list = sys.taskList() catch return 0;
+    list.deinit();
+    const runs = 50;
+    const start = zdos.nanos();
+    for (0..runs) |_| {
+        const l = sys.taskList() catch return 0;
+        l.deinit();
+    }
+    return (zdos.nanos() - start) / runs / 1000;
+}
+
+// Microseconds for reading every task by taskInfo(index)
+fn taskInfoAllUs() u64 {
+    const start = zdos.nanos();
+    var i: u32 = 0;
+    while (sys.taskInfo(i)) |_| i += 1;
+    return (zdos.nanos() - start) / 1000;
+}
+
+fn burstGroup(_: []const u8, _: bool) u8 {
+    failures = 0;
+    section("Bursts of threads");
+    const ids = zdos.allocator.alloc(u32, burst_threads) catch {
+        check(false, "memory for the ids", .{});
+        return 1;
+    };
+    defer zdos.allocator.free(ids);
+    zdos.sleep(200); // what ended before settles
+    const before_kb = freeKb();
+    const before_tasks = taskCount();
+    zdos.printf("  before: {d} tasks, {d} KB free; list_all {d} us, taskInfo all {d} us\n", .{ before_tasks, before_kb, listAllUs(), taskInfoAllUs() });
+
+    var survivors: [2]u32 = .{ 0, 0 };
+    var after_kb: [burst_rounds]u64 = undefined;
+    for (0..burst_rounds) |round| {
+        burst_gate.store(0, .release);
+        burst_started.store(0, .release);
+        const t0 = zdos.nanos();
+        var made: usize = 0;
+        while (made < burst_threads) : (made += 1) {
+            ids[made] = sys.threadCreate(&burstThread, @ptrFromInt(made + 1), 16 * 1024, null) catch |err| {
+                check(false, "round {d}: thread {d}: {s}", .{ round + 1, made, @errorName(err) });
+                break;
+            };
+        }
+        // In high slots, through the later bursts:
+        if (round == 0) for (&survivors, 0..) |*s, i| {
+            s.* = sys.threadCreate(&survivorThread, @ptrFromInt(i), 16 * 1024, null) catch 0;
+        };
+        while (burst_started.load(.acquire) < made) zdos.sleep(1);
+        const create_us = (zdos.nanos() - t0) / 1000;
+        const live_count = taskCount();
+        const full_list_us = listAllUs();
+
+        const t1 = zdos.nanos();
+        burst_gate.store(1, .release);
+        _ = sys.futexWake(&burst_gate.raw, std.math.maxInt(u32)) catch 0;
+        var joined: usize = 0;
+        for (ids[0..made], 1..) |id, want| {
+            const r = sys.threadJoin(id) catch continue;
+            if (r == want) joined += 1;
+        }
+        const end_us = (zdos.nanos() - t1) / 1000;
+        zdos.sleep(100); // ended stacks freed
+        after_kb[round] = freeKb();
+        check(made == burst_threads and joined == made and live_count >= before_tasks + made, "round {d}: {d} threads made, {d} joined, {d} tasks at once", .{ round + 1, made, joined, live_count });
+        zdos.printf("    {d} us a thread made, {d} us ended; list_all {d} us with all, {d} us after; taskInfo all {d} us; {d} KB free\n", .{
+            create_us / @max(made, 1), end_us / @max(made, 1), full_list_us, listAllUs(), taskInfoAllUs(), after_kb[round],
+        });
+    }
+
+    // no leak, each burst ends where the first one did:
+    const drift = @max(after_kb[0], after_kb[burst_rounds - 1]) - @min(after_kb[0], after_kb[burst_rounds - 1]);
+    check(drift <= 256, "no leak: {d} KB free after the first burst, {d} KB after the last ({d} KB apart)", .{ after_kb[0], after_kb[burst_rounds - 1], drift });
+
+    // the survivors kept running, and their records are theirs:
+    const ticks0 = [2]u32{ survivor_ticks[0].load(.acquire), survivor_ticks[1].load(.acquire) };
+    zdos.sleep(200);
+    var alive = true;
+    for (survivors, 0..) |id, i| {
+        if (id == 0 or survivor_ticks[i].load(.acquire) <= ticks0[i] or sys.taskPriority(id) == null) alive = false;
+    }
+    check(alive, "threads started in the first burst still run: {d} and {d}", .{ survivors[0], survivors[1] });
+    survivor_stop.store(1, .release);
+    var results_ok = true;
+    for (survivors, 0..) |id, i| {
+        if (id == 0) continue;
+        const r = sys.threadJoin(id) catch 0;
+        if (r != 1000 + i) results_ok = false;
+    }
+    check(results_ok, "the survivors joined with their own results", .{});
+    zdos.sleep(200);
+    const end_kb = freeKb();
+    const end_tasks = taskCount();
+    check(end_tasks == before_tasks, "tasks after: {d} (before: {d})", .{ end_tasks, before_tasks });
+    zdos.printf("  after all: {d} KB free; list_all {d} us, taskInfo all {d} us\n", .{ end_kb, listAllUs(), taskInfoAllUs() });
+    // The task table gives its memory back (one spare chunk and
+    // the small side records stay):
+    check(before_kb -| end_kb <= 1024, "memory given back: {d} KB kept of the {d} KB the bursts took", .{ before_kb -| end_kb, before_kb -| @min(after_kb[0], before_kb) });
+    return failures;
 }
 
 fn deepExit(depth: u32) u8 {
@@ -1220,6 +1361,7 @@ fn testTasks() void {
     const t = sys.cpuTimes();
     check(t.total_ms > 0 and t.idle_ms <= t.total_ms, "cpuTimes: {d} ms in all, {d} idle", .{ t.total_ms, t.idle_ms });
     testCpuTimes();
+    testTaskList();
 }
 
 // This task's milliseconds of CPU (TaskInfo.cpu_ms)
@@ -1258,6 +1400,24 @@ fn testCpuTimes() void {
     const bidle = b1.idle_ms - b0.idle_ms;
     check(own * 10 >= spun * 8 and own <= spun + 20, "a busy task's time: {d} ms counted for {d} ms spun", .{ own, spun });
     check(bidle + spun * 8 / 10 <= btotal + 20, "idle beside a busy core: {d} of {d} ms ({d} ms busy)", .{ bidle, btotal, spun });
+}
+
+// tasks.list_all: the same tasks as info one at a time, with this
+// one among them; a short buffer gets the first ones and the count
+fn testTaskList() void {
+    const list = sys.taskList() catch {
+        check(false, "taskList: out of memory", .{});
+        return;
+    };
+    defer list.deinit();
+    var one_by_one: u32 = 0;
+    while (sys.taskInfo(one_by_one)) |_| one_by_one += 1;
+    var mine = false;
+    for (list.items) |t| mine = mine or t.id == sys.taskId();
+    check(list.items.len == one_by_one and mine, "taskList: {d} tasks ({d} by taskInfo), this one among them: {}", .{ list.items.len, one_by_one, mine });
+    var short: [1]sys.TaskInfo = undefined;
+    const n = zdos.table().tasks.list_all(&short, short.len);
+    check(n == one_by_one and short[0].id == list.items[0].id, "list_all into 1 record: {d} tasks, the first {d}", .{ n, short[0].id });
 }
 
 fn spawnTask(args: []const u8) ?u32 {

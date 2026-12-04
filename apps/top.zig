@@ -9,23 +9,36 @@ comptime {
     _ = zdos;
 }
 
-const max_tasks = 64;
-
 const Row = struct {
     info: system.TaskInfo,
     used_ms: u64, // since the last screen
 };
 
-// At the last screen, to tell what each used since.
-var last_ids: [max_tasks]u32 = undefined;
-var last_ms: [max_tasks]u64 = undefined;
-var last_count: usize = 0;
+// At the last screen, by id, to tell what each used since
+const Seen = struct { id: u32, ms: u64 };
+var last: []Seen = &.{};
 
 fn previous(id: u32) ?u64 {
-    for (last_ids[0..last_count], last_ms[0..last_count]) |i, ms| {
-        if (i == id) return ms;
+    var lo: usize = 0;
+    var hi = last.len;
+    while (lo < hi) {
+        const mid = (lo + hi) / 2;
+        if (last[mid].id < id) lo = mid + 1 else hi = mid;
     }
-    return null;
+    return if (lo < last.len and last[lo].id == id) last[lo].ms else null;
+}
+
+// Remembered for the next screen, sorted by id
+fn remember(list: []const system.TaskInfo) void {
+    const seen = zdos.allocator.alloc(Seen, list.len) catch return;
+    for (list, seen) |t, *s| s.* = .{ .id = t.id, .ms = t.cpu_ms };
+    std.mem.sort(Seen, seen, {}, struct {
+        fn less(_: void, a: Seen, b: Seen) bool {
+            return a.id < b.id;
+        }
+    }.less);
+    if (last.len > 0) zdos.allocator.free(last);
+    last = seen;
 }
 
 fn stateName(s: u8) []const u8 {
@@ -92,15 +105,16 @@ pub fn main(args: []const u8) u8 {
 
 fn draw(times: zdos.CpuTimes, span: u64, idle: u64, measured: bool) void {
     const size = zdos.screenSize();
-    var rows: [max_tasks]Row = undefined;
-    var n: usize = 0;
-    var i: u32 = 0;
-    while (system.taskInfo(i)) |t| : (i += 1) {
-        if (n == rows.len) break;
+    const list = system.taskList() catch return;
+    defer list.deinit();
+    const rows = zdos.allocator.alloc(Row, list.items.len) catch return;
+    defer zdos.allocator.free(rows);
+    const n = rows.len;
+    for (list.items, rows) |t, *r| {
         const before = previous(t.id) orelse t.cpu_ms;
-        rows[n] = .{ .info = t, .used_ms = t.cpu_ms -| before };
-        n += 1;
+        r.* = .{ .info = t, .used_ms = t.cpu_ms -| before };
     }
+    remember(list.items);
     // The busiest first:
     std.mem.sort(Row, rows[0..n], {}, struct {
         fn more(_: void, a: Row, b: Row) bool {
@@ -108,11 +122,6 @@ fn draw(times: zdos.CpuTimes, span: u64, idle: u64, measured: bool) void {
             return a.info.id < b.info.id;
         }
     }.more);
-    last_count = n;
-    for (rows[0..n], 0..) |r, k| {
-        last_ids[k] = r.info.id;
-        last_ms[k] = r.info.cpu_ms;
-    }
 
     const up = times.total_ms / 1000;
     if (measured and span > 0) {

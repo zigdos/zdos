@@ -143,8 +143,9 @@ fn collect(tree: *std.AutoHashMapUnmanaged(u32, void)) void {
     var grew = true;
     while (grew) {
         grew = false;
-        var i: u32 = 0;
-        while (sys.taskInfo(i)) |t| : (i += 1) {
+        const tasks = sys.taskList() catch return;
+        defer tasks.deinit();
+        for (tasks.items) |t| {
             if (tree.contains(t.parent) and !tree.contains(t.id)) {
                 tree.put(a, t.id, {}) catch return;
                 grew = true;

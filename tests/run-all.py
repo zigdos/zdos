@@ -83,6 +83,9 @@ DEMO_GROUPS = [
     ("cores", 180, []),
 ]
 TESTS += [("demo", "demo-" + n, "once", secs, f"DEMO {n}", keys) for n, secs, keys in DEMO_GROUPS]
+# Thousands of threads at once, three times: no leaks, the task table
+# grows and shrinks around threads that live on
+TESTS += [("burst", "burst", "once", 300, "DEMO burst")]
 
 # Tests left out on an edition: BIOS has no true color (DEMO gfx
 # tests its 320 x 200)

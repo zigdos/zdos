@@ -3,7 +3,8 @@
 // current folder, so a library put there can't slip in).
 // A shared one is loaded once per file and counted, others
 // are copied per program. Each copy's record follows its
-// image in the same pages: only shared ones are in a table.
+// image in the same pages: shared ones are in one list, and
+// a program holds them through its own list of holds.
 const std = @import("std");
 const platform = @import("../platform.zig");
 const abi = @import("abi.zig");
@@ -13,7 +14,6 @@ const api = @import("api.zig");
 const tasks = @import("tasks.zig");
 
 pub const max_name = 8;
-pub const max_shared = 256; // shared files loaded at once
 
 // Header fields after loader.Header (byte offsets in the image)
 const at_flags = 64;
@@ -31,7 +31,9 @@ const Record = struct {
     image: loader.Image,
     table: *const anyopaque,
     users: u32, // programs holding it (one, unless shared)
-    next: ?*Record = null, // a program's private copies
+    // The shared list, or the private copies of a program:
+    next: ?*Record = null,
+    prev: ?*Record = null, // in the shared list only
 
     fn path(self: *Record) []u8 {
         const at: [*]u8 = @ptrCast(self);
@@ -43,17 +45,25 @@ const Record = struct {
     }
 };
 
-var shared_table = [_]?*Record{null} ** max_shared;
+// The shared libraries loaded (under the kernel lock, which
+// is a mutex: walks stay preemptible)
+var shared_list: ?*Record = null;
+
+// A hold of a program on a shared library
+const Hold = struct {
+    lib: *Record,
+    next: ?*Hold,
+};
 
 // A program's libraries, released when it ends
 pub const Held = struct {
-    shared: [max_shared]u8 = undefined, // shared_table indexes
-    shared_count: usize = 0,
+    shared: ?*Hold = null,
     private: ?*Record = null,
 
     fn find(self: *const Held, name: []const u8) ?*Record {
-        for (self.shared[0..self.shared_count]) |i| {
-            if (shared_table[i].?.named(name)) return shared_table[i];
+        var h = self.shared;
+        while (h) |x| : (h = x.next) {
+            if (x.lib.named(name)) return x.lib;
         }
         var r = self.private;
         while (r) |l| : (r = l.next) {
@@ -61,9 +71,23 @@ pub const Held = struct {
         }
         return null;
     }
+
+    fn hold(self: *Held, l: *Record, h: *Hold) void {
+        h.* = .{ .lib = l, .next = self.shared };
+        self.shared = h;
+    }
 };
 
-pub const Error = error{ BadName, TooMany } || loader.LoadError;
+pub const Error = error{BadName} || loader.LoadError;
+
+fn newHold() Error!*Hold {
+    const mem = platform.memory.alloc(@sizeOf(Hold)) orelse return error.NoMemory;
+    return @ptrCast(mem);
+}
+
+fn freeHold(h: *Hold) void {
+    platform.memory.free(@ptrCast(@alignCast(h)));
+}
 
 // The library's export table for program p (holding it until p ends)
 pub fn load(p: *api.Program, name_in: []const u8) Error!*const anyopaque {
@@ -95,14 +119,11 @@ pub fn load(p: *api.Program, name_in: []const u8) Error!*const anyopaque {
 // loaded from there already, else loaded now; null if
 // there is no such file
 fn loadFrom(held: *Held, name: []const u8, full: []const u8) Error!?*const anyopaque {
-    const full_list = held.shared_count == max_shared;
-    for (shared_table, 0..) |slot, i| {
-        const l = slot orelse continue;
+    var s = shared_list;
+    while (s) |l| : (s = l.next) {
         if (!std.ascii.eqlIgnoreCase(l.path(), full)) continue;
-        if (full_list) return error.TooMany;
+        held.hold(l, try newHold());
         l.users += 1;
-        held.shared[held.shared_count] = @intCast(i);
-        held.shared_count += 1;
         return l.table;
     }
     const d = fs.driveByLetter(full[0]) orelse return null;
@@ -114,13 +135,9 @@ fn loadFrom(held: *Held, name: []const u8, full: []const u8) Error!?*const anyop
     errdefer img.free();
     if (img.header.end < at_init + 8) return error.Invalid;
     const shared = img.field(at_flags) & flag_shared != 0;
-    var slot: ?usize = null;
-    if (shared) {
-        if (full_list) return error.TooMany;
-        slot = for (shared_table, 0..) |s, i| {
-            if (s == null) break i;
-        } else return error.TooMany;
-    }
+    // before its start-up runs, so nothing fails after it:
+    const new_hold: ?*Hold = if (shared) try newHold() else null;
+    errdefer if (new_hold) |h| freeHold(h);
     const init_at = img.field(at_init);
     if (init_at >= img.header.end) return error.Invalid;
     if (init_at != 0) {
@@ -141,10 +158,11 @@ fn loadFrom(held: *Held, name: []const u8, full: []const u8) Error!?*const anyop
     };
     @memcpy(l.name[0..name.len], name);
     @memcpy(l.path(), full);
-    if (slot) |i| {
-        shared_table[i] = l;
-        held.shared[held.shared_count] = @intCast(i);
-        held.shared_count += 1;
+    if (new_hold) |h| {
+        l.next = shared_list;
+        if (shared_list) |first| first.prev = l;
+        shared_list = l;
+        held.hold(l, h);
     } else {
         l.next = held.private;
         held.private = l;
@@ -155,8 +173,9 @@ fn loadFrom(held: *Held, name: []const u8, full: []const u8) Error!?*const anyop
 // The library of p's that holds addr, and addr's offset in it
 pub fn holding(p: *const api.Program, addr: usize) ?struct { name: []const u8, offset: usize } {
     const held = &p.libraries;
-    for (held.shared[0..held.shared_count]) |i| {
-        const l = shared_table[i].?;
+    var h = held.shared;
+    while (h) |x| : (h = x.next) {
+        const l = x.lib;
         if (addr >= l.image.base() and addr < l.image.base() + l.image.pages * 4096)
             return .{ .name = l.name[0..l.name_len], .offset = addr - l.image.base() };
     }
@@ -171,13 +190,17 @@ pub fn holding(p: *const api.Program, addr: usize) ?struct { name: []const u8, o
 // p ended: its libraries go, a shared one when its last user has
 pub fn programEnded(p: *api.Program) void {
     const held = &p.libraries;
-    for (held.shared[0..held.shared_count]) |i| {
-        const l = shared_table[i].?;
+    var h = held.shared;
+    while (h) |x| {
+        h = x.next;
+        const l = x.lib;
+        freeHold(x);
         l.users -= 1;
-        if (l.users == 0) {
-            shared_table[i] = null;
-            l.image.free();
-        }
+        if (l.users > 0) continue;
+        if (l.prev) |b| b.next = l.next else shared_list = l.next;
+        if (l.next) |a| a.prev = l.prev;
+        const img = l.image;
+        img.free();
     }
     var r = held.private;
     while (r) |l| {

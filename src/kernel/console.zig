@@ -364,9 +364,9 @@ fn nextRaw() Key {
 }
 
 const input_wakes = @hasDecl(platform.console, "setInputWake");
-var key_waiters: u8 = 0;
+var key_waiters: tasks.WaitQueue = .{};
 // wait_input's: keys, the mouse, the front, server events
-var input_waiters: u8 = 0;
+var input_waiters: tasks.WaitQueue = .{};
 
 // From the keyboard's interrupt (BIOS, metal's USB) or the idle
 // task (UEFI); outside the scheduler
@@ -388,7 +388,7 @@ pub fn dropKeys() void {
     queue_len = 0;
 }
 
-pub fn inputWaitObject() *const anyopaque {
+pub fn inputWaitObject() *tasks.WaitQueue {
     return &input_waiters;
 }
 

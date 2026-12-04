@@ -8,6 +8,7 @@
 // waiters of an object through net.wake.
 const std = @import("std");
 const net = @import("net.zig");
+const platform = @import("../platform.zig");
 const nat_z = @import("nat.zig");
 const opt_z = @import("lwip/opt.zig");
 const arch_z = @import("lwip/arch.zig");
@@ -1185,15 +1186,44 @@ pub fn flush() void {
 
 // Whether p is something net.wake wakes waiters of
 pub fn isObject(p: *const anyopaque) bool {
+    return queueOf(p) != null;
+}
+
+// The tasks waiting for each object, beside the objects (they
+// are zeroed as they are reused, waiters or not)
+var socket_waiters: [SOCKETS]platform.WaitQueue = @splat(.{});
+var query_waiters: [DNS_QUERIES]platform.WaitQueue = @splat(.{});
+var ping_waiters: [PINGS]platform.WaitQueue = @splat(.{});
+var iface_waiters: [max_cards]platform.WaitQueue = @splat(.{});
+
+// The wait queue of an object, from its address (an element
+// of sockets, queries, pings, or an interface), or null
+pub fn queueOf(p: *const anyopaque) ?*platform.WaitQueue {
     const c = @intFromPtr(p);
-    if (c >= @intFromPtr(&sockets) and c < @intFromPtr(&sockets) + @sizeOf(@TypeOf(sockets))) return true;
-    if (c >= @intFromPtr(&queries) and c < @intFromPtr(&queries) + @sizeOf(@TypeOf(queries))) return true;
-    if (c >= @intFromPtr(&pings) and c < @intFromPtr(&pings) + @sizeOf(@TypeOf(pings))) return true;
+    if (indexIn(&sockets, c)) |i| return &socket_waiters[i];
+    if (indexIn(&queries, c)) |i| return &query_waiters[i];
+    if (indexIn(&pings, c)) |i| return &ping_waiters[i];
     var i: i32 = 0;
     while (i < iface_count) : (i += 1) {
-        if (c == @intFromPtr(&ifaces[ix(i)].n)) return true;
+        if (c == @intFromPtr(&ifaces[ix(i)].n)) return &iface_waiters[ix(i)];
     }
-    return false;
+    return null;
+}
+
+fn indexIn(array: anytype, c: usize) ?usize {
+    const E = @typeInfo(@TypeOf(array)).pointer.child;
+    const elem = @typeInfo(E).array.child;
+    const base = @intFromPtr(array);
+    if (c < base or c >= base + @sizeOf(E)) return null;
+    return (c - base) / @sizeOf(elem);
+}
+
+// The queues of all objects (the wake-up ring overflowed)
+pub fn eachQueue(f: *const fn (q: *platform.WaitQueue) void) void {
+    for (&socket_waiters) |*q| f(q);
+    for (&query_waiters) |*q| f(q);
+    for (&ping_waiters) |*q| f(q);
+    for (&iface_waiters) |*q| f(q);
 }
 
 // UDP: one datagram (cut to len), its sender in *ip, *port

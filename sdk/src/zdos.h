@@ -973,7 +973,12 @@ typedef struct {
     bool (ZDOS_CALL *set_policy)(uint32_t id, uint32_t policy);
     /* -1 for an unknown task */
     int32_t (ZDOS_CALL *policy)(uint32_t id);
-    zdos_reserved reserved_tasks[2];
+    /* Fills out with every task (programs and their threads) and returns
+       how many there are. Over max, out holds the first max, and the caller
+       retries with room for that many and some spare.
+       0 on an older ZDOS (NOT_SUPPORTED). */
+    uint32_t (ZDOS_CALL *list_all)(zdos_task_info *out, uint32_t max);
+    zdos_reserved reserved_tasks[1];
 
     /* Mutexes */
     /* A new mutex's number, or -1 */

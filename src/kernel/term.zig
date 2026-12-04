@@ -18,6 +18,7 @@ pub const Term = struct {
     holders: u32 = 1, // handles of the other side
     attached: u32 = 0, // tasks using it as their console
     hung_up: bool = false, // no holder left
+    waiters: tasks.WaitQueue = .{}, // its tasks waiting for keys, resizes
     // Local (CONSOLE, TERM): its tasks may show graphics
     local: bool = false,
     cols: u32,
@@ -132,8 +133,10 @@ pub const Term = struct {
     }
 
     fn signalAll(self: *Term, sig: u32) void {
-        for (&tasks.tasks) |*x| {
-            if (x.state != .free and x.state != .zombie and x.term == self) tasks.kill(x.id, sig) catch {};
+        var it = tasks.allTasks();
+        defer it.done();
+        while (it.next()) |x| {
+            if (x.state != .zombie and x.term == self) tasks.kill(x.id, sig) catch {};
         }
     }
 

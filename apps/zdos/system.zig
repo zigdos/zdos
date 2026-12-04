@@ -60,7 +60,6 @@ pub fn termResizeAt(t: File, cols: u32, rows: u32, col: u32, row: u32) Error!voi
     return zdos.check(api().system.term_resize_at(t.handle, cols, rows, col, row));
 }
 
-
 // Local time (DATE, TIME).
 pub fn setTime(time: Time) Error!void {
     return zdos.check(api().time.set(&time));
@@ -610,6 +609,34 @@ pub fn taskPriority(id: u32) ?u32 {
 pub fn taskInfo(index: u32) ?TaskInfo {
     var info: TaskInfo = undefined;
     return if (api().tasks.info(index, &info)) info else null;
+}
+
+// Every task, read in one pass (tasks.list_all; before ZDOS 0.4
+// one at a time), in memory of zdos.allocator: deinit frees it
+pub const TaskList = struct {
+    items: []TaskInfo,
+    memory: []TaskInfo,
+
+    pub fn deinit(self: TaskList) void {
+        zdos.allocator.free(self.memory);
+    }
+};
+
+pub fn taskList() Error!TaskList {
+    var room: u32 = 64;
+    while (true) {
+        const memory = zdos.allocator.alloc(TaskInfo, room) catch return error.OutOfMemory;
+        var n = api().tasks.list_all(memory.ptr, room);
+        if (n == 0) {
+            // an older ZDOS (the caller is a task, never none):
+            while (n < room) : (n += 1) {
+                if (!api().tasks.info(n, &memory[n])) break;
+            } else n += 1; // full: grow
+        }
+        if (n <= room) return .{ .items = memory[0..n], .memory = memory };
+        zdos.allocator.free(memory);
+        room = n + n / 4 + 8; // tasks may start meanwhile
+    }
 }
 
 // Its holder inherits the priority of the tasks waiting for it.

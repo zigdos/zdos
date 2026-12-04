@@ -24,6 +24,7 @@ var volume: u32 = 80;
 var task_started = false;
 // Counts opens: the task waits on it while nothing plays
 var starts = std.atomic.Value(u32).init(0);
+var start_waiters: tasks.WaitQueue = .{};
 
 // A frame split across writes, and the resampler's state
 var partial: [4]u8 = undefined;
@@ -56,7 +57,7 @@ pub fn open(program: *const anyopaque, rate: u32, channels: u32, bits: u32) Erro
     have_last = false;
     if (!task_started) task_started = tasks.kernelTask(&pollMain, 0, "SOUND", 20) != null;
     _ = starts.fetchAdd(1, .acq_rel);
-    tasks.wake(&starts);
+    tasks.wake(&start_waiters);
     return handle_id;
 }
 
@@ -239,7 +240,7 @@ fn pollMain(_: usize) callconv(.c) noreturn {
         // Until a program opens the card (no wake-up lost: the
         // count is checked again before sleeping):
         if (!playing) {
-            _ = tasks.waitObjectSince(&starts, null, &starts, seen);
+            _ = tasks.waitObjectSince(&start_waiters, null, &starts, seen);
             continue;
         }
         _ = tasks.sleep(10);

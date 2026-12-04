@@ -18,6 +18,7 @@ pub const Queue = struct {
     refs: u32 = 1,
     news: std.atomic.Value(u32) = .init(0), // bumped when a watch fires (waitObjectSince)
     next: usize = 0, // where the next look starts: level watches take turns
+    waiters: tasks.WaitQueue = .{},
 };
 
 // The events lock guards obj, queue, next and the chains
@@ -381,6 +382,7 @@ pub const Counter = struct {
     value: u64,
     semaphore: bool,
     nonblock: bool,
+    waiters: tasks.WaitQueue = .{},
 
     const max = std.math.maxInt(u64) - 1;
 

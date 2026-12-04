@@ -182,5 +182,8 @@ extern bool (*zdos_sigwait_hook)(int sig);
 
 /* The running task's CPU milliseconds (clock_gettime, getrusage) */
 uint64_t zdos_own_cpu_ms(void);
+/* The record of task id (tasks->list_all, one at a time before ZDOS 0.4);
+   false if there is no such task */
+bool zdos_task_by_id(uint32_t id, zdos_task_info *out);
 
 #endif

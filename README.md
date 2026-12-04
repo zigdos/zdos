@@ -54,7 +54,7 @@ The editions share the kernel, the shell and the program API:
 
 ### System requirements
 - **CPU:** BIOS edition: Pentium Pro or later (i686). Metal and UEFI: an x86-64 or 64-bit ARM (ARMv8-A) CPU; machine with UEFI firmware.
-- **Cores:** up to 64 (BIOS edition: up to 16); up to 64 tasks and threads together.
+- **Cores:** up to 64 (BIOS edition: up to 16); tasks and threads as many as memory allows (up to 65,536).
 - **RAM:** 32 MB or more for the BIOS edition; 64 MB or more for the others.
 - **Disk:** 256 MB or more (hard disk, SSD, USB stick, CompactFlash or SD card); the BIOS edition also boots from a 1.44 MB floppy.
 

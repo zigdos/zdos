@@ -32,8 +32,9 @@ pub const Port = struct {
     refs: u32 = 1,
     cfg: abi.SerialConfig = .{},
     open: bool = false,
-    // grows as the task brings bytes in; readers wait on it
+    // grows as the task brings bytes in; readers wait for it
     rx_seq: std.atomic.Value(u32) = .init(0),
+    rx_waiters: tasks.WaitQueue = .{},
 };
 
 const max_ports = 9; // COM1-COM9
@@ -42,6 +43,7 @@ var used: [max_ports]bool = @splat(false);
 var routed: [2]bool = .{ false, false }; // lines 3, 4
 var task_on = false;
 var news = std.atomic.Value(u32).init(0);
+var news_waiters: tasks.WaitQueue = .{}; // the task, for news
 
 pub const Error = error{ NotFound, AccessDenied, NotSupported };
 
@@ -143,7 +145,7 @@ fn lineIrq(line: u4) bool {
 
 fn wake() void {
     _ = news.fetchAdd(1, .release);
-    tasks.wake(&news);
+    tasks.wake(&news_waiters);
 }
 
 fn taskMain(_: usize) callconv(.c) noreturn {
@@ -157,7 +159,7 @@ fn taskMain(_: usize) callconv(.c) noreturn {
                 if (now == p.usb_seen and usbs.present(p.usb)) continue;
                 p.usb_seen = now;
                 _ = p.rx_seq.fetchAdd(1, .release);
-                tasks.wake(&p.rx_seq);
+                tasks.wake(&p.rx_waiters);
                 events.notify(p);
                 continue;
             }
@@ -167,11 +169,11 @@ fn taskMain(_: usize) callconv(.c) noreturn {
             p.com.service();
             if (p.com.waiting().rx != before) {
                 _ = p.rx_seq.fetchAdd(1, .release);
-                tasks.wake(&p.rx_seq);
+                tasks.wake(&p.rx_waiters);
                 events.notify(p); // poll's and event queues' waits
             }
         }
-        _ = tasks.waitObjectSince(&news, null, &news, seen);
+        _ = tasks.waitObjectSince(&news_waiters, null, &news, seen);
     }
 }
 
@@ -335,7 +337,7 @@ pub fn read(p: *Port, out: []u8) ReadError!usize {
             wait = if (wait) |x| @min(x, left) else left;
         }
         if (byIrq(p)) {
-            if (!tasks.waitObjectSince(&p.rx_seq, wait, &p.rx_seq, seen)) return error.Interrupted;
+            if (!tasks.waitObjectSince(&p.rx_waiters, wait, &p.rx_seq, seen)) return error.Interrupted;
         } else {
             // polled: a millisecond at a time (a 16-byte FIFO holds
             // about 1.4 ms at 115200 baud)
