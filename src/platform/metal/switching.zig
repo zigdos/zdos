@@ -43,6 +43,20 @@ pub const yield = impl.yield;
 pub const disable = impl.disable;
 pub const restore = impl.restore;
 pub const idle = impl.idle;
+// How idle cores wait (/dev/latmode): hlt, mwait or poll on
+// x86; wfi, wfe or poll on ARM64
+pub const idle_modes = @hasDecl(impl, "setIdleMode");
+pub const IdleMode = if (idle_modes) impl.IdleMode else enum(u8) { hlt };
+pub const idleMode = if (idle_modes) impl.idleMode else struct {
+    fn none() IdleMode {
+        return .hlt;
+    }
+}.none;
+pub const setIdleMode = if (idle_modes) impl.setIdleMode else struct {
+    fn none(_: IdleMode) IdleMode {
+        return .hlt;
+    }
+}.none;
 // This core's next timer interrupt at a nanos() value (null:
 // none), set after each switch:
 // deadlines instead of a periodic tick

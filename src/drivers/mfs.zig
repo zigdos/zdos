@@ -505,7 +505,7 @@ pub const Dir = struct {
 };
 
 fn directoryCursor(v: *const Volume, ino: u32) u64 {
-    for (v.dir_cursors) |cursor| {
+    for (&v.dir_cursors) |*cursor| {
         if (cursor.in_use and cursor.ino == ino) return cursor.pos;
     }
     return 0;

@@ -1,6 +1,6 @@
 // RTLAT: how late periodic wake-ups run, as Linux's cyclictest.
 //   RTLAT [-t THREADS] [-i INTERVAL_US] [-l LOOPS] [-p PRIORITY] [-r]
-//         [-a CORE] [-h BUCKET_US] [-q]
+//         [-a CORE] [-h BUCKET_US] [-q] [-N]
 const std = @import("std");
 const zdos = @import("zdos/zdos.zig");
 const system = @import("zdos/system.zig");
@@ -11,11 +11,12 @@ comptime {
 
 const usage =
     \\Usage: RTLAT [-t THREADS] [-i INTERVAL_US] [-l LOOPS] [-p PRIORITY] [-r]
-    \\             [-a CORE] [-h BUCKET_US] [-q]
+    \\             [-a CORE] [-h BUCKET_US] [-q] [-N]
     \\  -t threads (1), -i period in microseconds (1000), -l wake-ups each
     \\  (10000; 0: until Ctrl+C), -p priority 0-31 (28), -r RR instead of FIFO,
     \\  -a thread n on core CORE+n, -h a histogram of BUCKET_US-wide buckets,
-    \\  -q only the summary. Times in microseconds.
+    \\  -q only the summary, -N times in nanoseconds (else microseconds;
+    \\  the histogram stays in microseconds).
     \\
 ;
 
@@ -43,6 +44,7 @@ var cfg = struct {
     core: ?u32 = null,
     bucket_ns: u64 = 0,
     quiet: bool = false,
+    unit_ns: u64 = 1000, // of the times shown: 1 with -N
 }{};
 var stop = std.atomic.Value(bool).init(false);
 
@@ -51,8 +53,9 @@ pub fn main(args: []const u8) u8 {
         zdos.printError(usage);
         return 2;
     }
-    zdos.printf("RTLAT: {d} thread(s), period {d} us, priority {d} {s}, clock step {d} ns\n", .{
-        cfg.threads, cfg.interval_ns / 1000, cfg.priority, if (cfg.fifo) "FIFO" else "RR", zdos.clockResolution(),
+    zdos.printf("RTLAT: {d} threads, period {d} us, priority {d} {s}, clock {d} ns, unit {s}\n", .{
+        cfg.threads,                    cfg.interval_ns / 1000, cfg.priority,
+        if (cfg.fifo) "FIFO" else "RR", zdos.clockResolution(), if (cfg.unit_ns == 1) "ns" else "us",
     });
     system.catchCtrlC(true);
     defer system.catchCtrlC(false);
@@ -121,8 +124,9 @@ fn line(n: usize, s: *const Stats) void {
         zdos.printf("T{d}: no wake-ups yet\n", .{n});
         return;
     }
+    const u = cfg.unit_ns;
     zdos.printf("T{d}: C:{d:>7} Min:{d:>6} Act:{d:>6} Avg:{d:>6} Max:{d:>6} Overruns:{d}\n", .{
-        n, s.count, s.min / 1000, s.last / 1000, s.sum / s.count / 1000, s.max / 1000, s.overruns,
+        n, s.count, s.min / u, s.last / u, s.sum / s.count / u, s.max / u, s.overruns,
     });
 }
 
@@ -144,6 +148,7 @@ fn parse(args: []const u8) bool {
         switch (w[1]) {
             'r' => cfg.fifo = false,
             'q' => cfg.quiet = true,
+            'N' => cfg.unit_ns = 1,
             't', 'i', 'l', 'p', 'a', 'h' => {
                 const v = std.fmt.parseInt(u64, it.next() orelse return false, 10) catch return false;
                 switch (w[1]) {

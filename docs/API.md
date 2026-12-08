@@ -217,7 +217,7 @@ Programs running at the same time, as tasks (group `tasks`), on every edition; a
 
 **Threads** (group `threads`): `threadCreate(entry, arg, stack_size, priority)` runs a function of the program as a task of its own; `threadJoin`, `threadDetach`, `threadExit`; `set_local` / `local` keep a value per thread. `Cond` and `Semaphore`, both with an optional timeout. Futexes (C: `threads->futex_wait`, `futex_wake`, `futex_requeue`; Zig `sys.futexWait`, `sys.futexWake`) as Linux's `FUTEX_WAIT_BITSET`, `WAKE_BITSET`, `CMP_REQUEUE`; `futex_wait` returns its error code (and sets the thread's `last_error`). The C library's pthreads and `syscall(SYS_futex)` are built on them. `exit` in a thread ends the program. `threads->set_windows_block(teb)`: the calling thread's Windows thread block for `KERNEL.ZDL` (x86's FS base, x86-64's GS base; 0 none; false on ARM64 and UEFI); new threads and programs start without one.
 
-**POSIX paths**: exactly `/dev/null`, `/dev/tty`, `/dev/stdin`, `/dev/stdout`, `/dev/stderr` are devices; `/tmp` is the `TEMP` folder. Other paths starting with `/` are on the current drive, and `/C:/DOCS` is `C:\DOCS`.
+**POSIX paths**: exactly `/dev/null`, `/dev/tty`, `/dev/stdin`, `/dev/stdout`, `/dev/stderr` are devices; `/tmp` is the `TEMP` folder. `/dev/latmode`, a ZDOS device, reads and sets how idle cores wait ([REALTIME.md](REALTIME.md#idle-modes)); `ls /dev` lists nothing, as `/dev` is no folder. Other paths starting with `/` are on the current drive, and `/C:/DOCS` is `C:\DOCS`.
 
 **Error output**: the third standard stream, `printError` / `eprintf` (C: `console->print_error`, `stderr`), the screen unless redirected (`system->redirect(2, handle)`).
 

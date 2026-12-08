@@ -243,7 +243,7 @@ fn loadTable(disk: u32) ?Table {
     // No signature: blank:
     if (!hasSignature(&sec)) return t;
     for (0..4) |i| t.prim[i] = slotAt(&sec, 446 + 16 * i);
-    for (t.prim) |p| {
+    for (t.prim[0..]) |p| {
         if (p.kind == 0xEE) {
             zdos.printf("Disk {d} has a GPT partition table: GPT disks are not supported yet\n", .{disk});
             return null;
@@ -290,7 +290,7 @@ fn readChain(disk: u32, t: *Table, ext_start: u64) void {
 // then logical ones in chain order.
 fn numbered(t: *const Table, refs: *[max_refs]Ref) usize {
     var n: usize = 0;
-    for (t.prim, 0..) |p, i| {
+    for (t.prim[0..], 0..) |p, i| {
         if (p.kind == 0) continue;
         refs[n] = .{ .logical = false, .index = i };
         n += 1;
@@ -511,7 +511,7 @@ fn createLogical(d: Disk, t: *Table) void {
 }
 
 fn freePrimary(t: *const Table) ?usize {
-    for (t.prim, 0..) |p, i| {
+    for (t.prim[0..], 0..) |p, i| {
         if (p.kind == 0) return i;
     }
     return null;
@@ -521,7 +521,7 @@ fn freePrimary(t: *const Table) ?usize {
 // Null past an MBR entry's 32-bit start (2 TB).
 fn primaryStart(t: *const Table) ?u64 {
     var end: u64 = align_sectors;
-    for (t.prim) |p| {
+    for (t.prim[0..]) |p| {
         if (p.kind != 0) end = @max(end, p.start + p.sectors);
     }
     const start = alignUp(end);
@@ -682,7 +682,7 @@ fn linkTo(l: Logical, ext_start: u64) Slot {
 fn writeMbr(disk: u32, t: *const Table) bool {
     var sec: [sys.sector]u8 = undefined;
     if (!readSec(disk, 0, &sec)) return false;
-    for (t.prim, 0..) |p, i| putSlot(&sec, 446 + 16 * i, p);
+    for (t.prim[0..], 0..) |p, i| putSlot(&sec, 446 + 16 * i, p);
     sec[510] = 0x55;
     sec[511] = 0xAA;
     return writeSec(disk, 0, &sec);

@@ -108,6 +108,7 @@ HOST = [
     ("ports", "ffmpeg", "ports/ffmpeg-tests.py", ("metal-x86_64",)),
     ("sdk", "libc", "sdk/sdk-tests.py", ALL),
     ("win32", "win32", "win32/win32-tests.py", ALL),
+    ("lint", "zlint", "lint/zlint-tests.py", ALL),  # sources only, no QEMU
 ]
 
 # The test disk: p1 FAT (runall.sh), p2 Minix, p3 FAT; letters from

@@ -268,6 +268,7 @@ pub fn allocBelow(limit: u64) ?[*]align(4096) u8 {
     const was = take();
     defer give(was);
     var i: usize = 0;
+    // zlint ok: the pages below 1 MiB
     while (i < ram.count and (@as(u64, ram.first + i) + 1) * page_size <= limit) : (i += 1) {
         if (ram.isUsed(i)) continue;
         ram.setUsed(i, true);
@@ -425,33 +426,38 @@ const FreeBlock = struct { next: ?*FreeBlock };
 var free_lists = [_]?*FreeBlock{null} ** class_count;
 
 pub fn alloc(size: usize) ?[*]align(8) u8 {
-    const was = take();
-    defer give(was);
     const total = size + @sizeOf(Header);
     var class: usize = 0;
     while (class < class_count and (@as(usize, 1) << @intCast(min_shift + class)) < total) class += 1;
 
     if (class == class_count) {
         const pages = (total + page_size - 1) / page_size;
-        const mem = pagesAlloc(pages, false) orelse return null;
+        const mem = allocPages(pages, false) orelse return null;
         const h: *Header = @ptrCast(mem);
         h.* = .{ .tag = big_tag, .pages = @intCast(pages) };
         return @ptrCast(@alignCast(mem + @sizeOf(Header)));
     }
 
+    var was = take();
     if (free_lists[class] == null) {
-        // Cut a new page (a whole MMU page) into blocks of this class
-        const mem = pagesAlloc(1, false) orelse return null;
+        // A new page (a whole MMU page) cut into blocks of this
+        // class without the lock (hundreds of them), then added
+        give(was);
+        const mem = allocPages(1, false) orelse return null;
         const block_size = @as(usize, 1) << @intCast(min_shift + class);
-        var off: usize = 0;
-        while (off + block_size <= granule()) : (off += block_size) {
-            const b: *FreeBlock = @ptrCast(@alignCast(mem + off));
-            b.next = free_lists[class];
-            free_lists[class] = b;
+        const count = granule() / block_size;
+        for (0..count) |i| {
+            const b: *FreeBlock = @ptrCast(@alignCast(mem + i * block_size));
+            b.next = if (i + 1 < count) @ptrCast(@alignCast(mem + (i + 1) * block_size)) else null;
         }
+        const last: *FreeBlock = @ptrCast(@alignCast(mem + (count - 1) * block_size));
+        was = take();
+        last.next = free_lists[class];
+        free_lists[class] = @ptrCast(@alignCast(mem));
     }
     const b = free_lists[class].?;
     free_lists[class] = b.next;
+    give(was);
     const h: *Header = @ptrCast(b);
     h.* = .{ .tag = @intCast(class), .pages = 0 };
     const p: [*]u8 = @ptrCast(b);
@@ -491,6 +497,7 @@ fn spareSize() usize {
 fn claimGuard() ?usize {
     const was = take();
     defer give(was);
+    // zlint ok: a few hundred entries
     for (&guards, 0..) |*g, i| {
         if (g.load(.monotonic) == 0) {
             g.store(1, .monotonic);

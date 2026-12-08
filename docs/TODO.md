@@ -1,7 +1,7 @@
 # ZDOS TODO List
 
 ## Kernel and system
-- [ ] Improve real-time performance.
+- [x] Improve real-time performance.
 - [ ] Memory protection, simplified - under question.
 - [ ] `fork` for forking servers (after memory protection).
 - [ ] Per-task variables.
@@ -17,6 +17,7 @@
 - [ ] Run programs compiled for some other OS.
 - [ ] `GROUPADD`, `GROUPDEL`.
 - [ ] Real and retro hardware tests: Pentium II / III / IV; ARM64; network cards, HDA codecs, USB hubs.
+- [ ] `/dev` as a folder (`ls /dev`).
 
 ## Screen and input
 - [x] Graphical user interface.

@@ -8,6 +8,10 @@ const memory = @import("memory.zig");
 const framebuffer = @import("framebuffer.zig");
 const screen_mode = @import("../uefi/screen_mode.zig");
 
+// Pictures are copied without the firmware: the
+// kernel lock isn't needed meanwhile (api.zig, blit)
+pub const draws_without_firmware = true;
+
 var active = false;
 var surface: framebuffer.Surface = undefined;
 var colors: [256]u32 = [_]u32{0} ** 256;

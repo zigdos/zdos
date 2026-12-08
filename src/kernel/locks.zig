@@ -78,6 +78,7 @@ pub fn lock(key: platform.storage.FileKey, owner: *const anyopaque, start: u64, 
                 l.exclusive = exclusive;
                 return;
             }
+            // zlint ok: a few hundred entries
             for (&table) |*l| {
                 if (l.used) continue;
                 l.* = .{ .used = true, .exclusive = exclusive, .key = key, .owner = owner, .start = start, .end = end };
@@ -116,6 +117,7 @@ pub fn unlock(key: platform.storage.FileKey, owner: *const anyopaque, start: u64
 pub fn dropOwner(owner: *const anyopaque) void {
     var any = false;
     const was = take();
+    // zlint ok: a few hundred entries
     for (&table) |*l| {
         if (l.used and l.owner == owner) {
             l.used = false;

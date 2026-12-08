@@ -273,7 +273,7 @@ var kept_lock: kern.Lock = .{};
 fn keptMask(tid: u32) usize {
     kept_lock.take();
     defer kept_lock.give();
-    for (kept) |x| if (x.tid == tid) return x.mask;
+    for (kept[0..]) |x| if (x.tid == tid) return x.mask;
     return allMask();
 }
 

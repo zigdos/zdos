@@ -218,7 +218,9 @@ fn bucketOf(dev: *const anyopaque, lba: u64) usize {
 }
 
 fn findLine(dev: *const anyopaque, lba: u64) ?u16 {
-    var i = buckets[bucketOf(dev, lba)];
+    // the index first: buckets[bucketOf(..)] copies the array
+    const b = bucketOf(dev, lba);
+    var i = buckets[b];
     while (i != no_line) : (i = cache[i].next) {
         if (cache[i].dev == dev and cache[i].lba == lba) return i;
     }
@@ -1619,8 +1621,8 @@ fn unregister(f: *File) void {
 
 // Another open's size and chain: its entry may not have them yet.
 fn adopt(f: *File) void {
-    for (opens) |o| {
-        const x = o orelse continue;
+    for (&opens) |*o| {
+        const x = o.* orelse continue;
         if (!sameEntry(x, f)) continue;
         f.first = x.first;
         f.size = x.size;
@@ -1631,8 +1633,8 @@ fn adopt(f: *File) void {
 // f's size and chain to the others; keep: the chain was cut to
 // that many clusters (their places past it are gone).
 fn share(f: *const File, keep: ?u32) void {
-    for (opens) |o| {
-        const x = o orelse continue;
+    for (&opens) |*o| {
+        const x = o.* orelse continue;
         if (!sameEntry(x, f)) continue;
         if (x.first != f.first) {
             x.first = f.first;

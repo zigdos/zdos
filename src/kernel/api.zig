@@ -655,7 +655,7 @@ fn inputOf(code: i32) Error!stdio.Input {
             .reader => |c| .{ .channel = c },
             .null_dev => .nul,
             .tty => .none,
-            .dir, .writer, .socket, .term, .queue, .counter, .com => error.InvalidHandle,
+            .dir, .writer, .socket, .term, .queue, .counter, .com, .latmode => error.InvalidHandle,
         },
     };
 }
@@ -672,6 +672,7 @@ fn outputOf(code: i32) Error!stdio.Output {
             .writer => |c| .{ .channel = c },
             .null_dev => .nul,
             .tty => .screen,
+            .latmode => .latmode,
             .dir, .reader, .socket, .term, .queue, .counter, .com => error.InvalidHandle,
         },
     };
@@ -1475,10 +1476,10 @@ pub fn end(p: *Program) void {
         if (h.*) |o| releaseOpen(o) catch {};
         h.* = null;
     }
+    closeTab(p); // its tab: before its pictures are freed
     freeAll(p);
     libraries.programEnded(p);
     while (env.level() > p.var_level) env.pop();
-    closeTab(p); // its tab, if it had one
     programEndedForServer(p);
     if (mouse_owner) |owner| if (owner == p) {
         mouse_owner = null;
@@ -1643,6 +1644,8 @@ fn pixels(t: *const Tab) usize {
 // Tab i (null: the console) to the screen: its mode,
 // palette, last picture
 fn show(i: ?usize) void {
+    tasks.screenLock();
+    defer tasks.screenUnlock();
     defer frontChanged();
     scrollback.leave();
     const t = &tabs[
@@ -1694,6 +1697,8 @@ fn inFront(p: *const Program) bool {
 // server's tab, the tab before it or the console comes
 // forward if it was in front
 fn closeTab(p: *const Program) void {
+    tasks.screenLock(); // a picture being copied is copied first
+    defer tasks.screenUnlock();
     const i = tabOf(p) orelse return;
     const id = tabs[i].id;
     std.mem.copyForwards(Tab, tabs[i .. tab_count - 1], tabs[i + 1 .. tab_count]);
@@ -1779,39 +1784,62 @@ fn gfxModes(sizes: [*]abi.ScreenSize, max: usize) callconv(abi.cc) usize {
     return all.len;
 }
 
+// The caller's tab, its picture kept as the last: the screen
+// lock held (screenUnlock after), null if it has no tab of
+// that kind
+fn drawingTab(pic: usize, rgb: bool) ?*Tab {
+    tasks.screenLock();
+    const i = tabOf(prog()) orelse return null;
+    const t = &tabs[i];
+    if ((t.kind == .rgb) != rgb) return null;
+    t.frame = pic;
+    return t;
+}
+
+// The copy to the screen: without the kernel lock where the
+// platform draws without the firmware (a whole screen takes
+// milliseconds; the screen lock keeps the tab and mode)
+fn blit(comptime f: anytype, args: anytype) void {
+    const alone = @hasDecl(platform.graphics, "draws_without_firmware");
+    const held = alone and tasks.dropKernel();
+    @call(.auto, f, args);
+    if (held) _ = tasks.enterKernel();
+}
+
+fn isFront(t: *const Tab) bool {
+    const f = front orelse return false;
+    return &tabs[f] == t;
+}
+
 // A picture: kept as the tab's last, shown if the tab is in front
 fn gfxDrawRgb(pic: [*]const u32) callconv(abi.cc) void {
     checkCtrlC();
-    const i = tabOf(prog()) orelse return;
-    const t = &tabs[i];
-    if (t.kind != .rgb) return;
-    t.frame = @intFromPtr(pic);
-    if (front == i) platform.graphics.drawRgb(pic[0..pixels(t)]);
+    defer tasks.screenUnlock();
+    const t = drawingTab(@intFromPtr(pic), true) orelse return;
+    if (isFront(t)) blit(platform.graphics.drawRgb, .{pic[0..pixels(t)]});
 }
 
 fn gfxDrawRgbRect(pic: [*]const u32, x: u32, y: u32, w: u32, h: u32) callconv(abi.cc) void {
     checkCtrlC();
-    const i = tabOf(prog()) orelse return;
-    const t = &tabs[i];
-    if (t.kind != .rgb) return;
-    t.frame = @intFromPtr(pic);
-    if (front != i or x >= t.width or y >= t.height) return;
+    defer tasks.screenUnlock();
+    const t = drawingTab(@intFromPtr(pic), true) orelse return;
+    if (!isFront(t) or x >= t.width or y >= t.height) return;
     const cw = @min(w, t.width - x);
     const ch = @min(h, t.height - y);
     if (cw == 0 or ch == 0) return;
-    platform.graphics.drawRgbRect(pic[0..pixels(t)], x, y, cw, ch);
+    blit(platform.graphics.drawRgbRect, .{ pic[0..pixels(t)], x, y, cw, ch });
 }
 
 fn gfxDraw(pic: [*]const u8) callconv(abi.cc) void {
     checkCtrlC();
-    const i = tabOf(prog()) orelse return;
-    const t = &tabs[i];
-    if (t.kind == .rgb) return;
-    t.frame = @intFromPtr(pic);
-    if (front == i) platform.graphics.draw(pic[0..pixels(t)]);
+    defer tasks.screenUnlock();
+    const t = drawingTab(@intFromPtr(pic), false) orelse return;
+    if (isFront(t)) blit(platform.graphics.draw, .{pic[0..pixels(t)]});
 }
 
 fn gfxPalette(first: u32, count: u32, rgb: [*]const u8) callconv(abi.cc) void {
+    tasks.screenLock(); // its colors aren't changed amid a copy
+    defer tasks.screenUnlock();
     const i = tabOf(prog()) orelse return;
     if (first > 255) return;
     const n = @as(usize, @min(count, 256 - first)) * 3;
@@ -2339,6 +2367,7 @@ const Open = union(enum) {
     reader: *stdio.Channel, // a POSIX pipe's ends
     writer: *stdio.Channel,
     null_dev, // /dev/null
+    latmode: bool, // /dev/latmode; true: its line read
     tty: *TtyLine, // /dev/tty: the keyboard and the screen
     socket: *net.Socket,
     term: *Term, // a remote console's other side
@@ -2355,7 +2384,7 @@ fn releaseOpen(o: Open) Error!void {
         .pipe => |pipe| if (pipe.release()) return error.OutOfMemory,
         .reader => |c| c.closeReader(),
         .writer => |c| c.closeWriter(),
-        .null_dev => {},
+        .null_dev, .latmode => {},
         .tty => |t| {
             t.refs -= 1;
             if (t.refs == 0) platform.memory.free(@ptrCast(@alignCast(t)));
@@ -2368,8 +2397,8 @@ fn releaseOpen(o: Open) Error!void {
     }
 }
 fn freeSlot() Error!usize {
-    for (prog().handles, 0..) |h, i| {
-        if (h == null) return i;
+    for (&prog().handles, 0..) |*h, i| {
+        if (h.* == null) return i;
     }
     return error.TooManyOpen;
 }
@@ -2425,13 +2454,14 @@ fn open(path: [*]const u8, len: usize, mode: abi.OpenMode) callconv(abi.cc) i32 
 // TEMP folder. Any DOS spelling (C:\DEV\NULL, \dev\null,
 // /C:/dev/null) reaches what is on the disk.
 
-const PosixDevice = enum { null, tty, stdin, stdout, stderr };
+// latmode: how idle cores wait (ZDOS own)
+const PosixDevice = enum { null, tty, stdin, stdout, stderr, latmode };
 
 fn posixDevice(path: []const u8) ?PosixDevice {
     const names = [_]struct { []const u8, PosixDevice }{
         .{ "/dev/null", .null },     .{ "/dev/tty", .tty },
         .{ "/dev/stdin", .stdin },   .{ "/dev/stdout", .stdout },
-        .{ "/dev/stderr", .stderr },
+        .{ "/dev/stderr", .stderr }, .{ "/dev/latmode", .latmode },
     };
     for (names) |n| {
         if (std.mem.eql(u8, path, n[0])) return n[1];
@@ -2494,10 +2524,12 @@ fn serialControl(handle: i32, op: u32, cfg: ?*abi.SerialConfig) callconv(abi.cc)
 }
 
 // open of a device: NUL, the terminal, or what a standard stream is now
-fn openDevice(dev: PosixDevice) Error!i32 {
+fn openDevice(dev: PosixDevice, mode: abi.OpenMode) Error!i32 {
+    if (dev == .latmode and mode != .read) try perm.mustBeAdmin();
     const slot = try freeSlot();
     const o: Open = switch (dev) {
         .null => .null_dev,
+        .latmode => .{ .latmode = false },
         .tty => .{ .tty = try newTty() },
         .stdin => switch (tasks.world().input) {
             .none => .{ .tty = try newTty() },
@@ -2518,6 +2550,7 @@ fn openDevice(dev: PosixDevice) Error!i32 {
         .stdout, .stderr => switch (if (dev == .stdout) tasks.world().output else tasks.world().errout) {
             .screen => .{ .tty = try newTty() },
             .nul => .null_dev,
+            .latmode => .{ .latmode = false },
             .file => |f| blk: {
                 f.refs += 1;
                 break :blk .{ .file = f };
@@ -2586,7 +2619,7 @@ fn ttyWrite(data: []const u8) void {
 const char_device_mode = 0o020000 | 0o666;
 
 fn openFile(path: [*]const u8, len: usize, mode: abi.OpenMode) Error!i32 {
-    if (posixDevice(path[0..len])) |dev| return openDevice(dev);
+    if (posixDevice(path[0..len])) |dev| return openDevice(dev, mode);
     if (comports.portOf(path[0..len])) |n| return openCom(n);
     const fs_mode: platform.OpenMode = switch (mode) {
         .read => .read,
@@ -2688,6 +2721,7 @@ fn read(handle: i32, buf: [*]u8, len: usize) callconv(abi.cc) i64 {
         errorSlot().* = .none;
         return @intCast(n);
     }
+    if (o == .latmode) return latmodeRead(handle, buf[0..len]);
     return result(i64, readFile(handle, buf[0..len]), -1);
 }
 
@@ -2714,7 +2748,35 @@ fn write(handle: i32, buf: [*]const u8, len: usize) callconv(abi.cc) i64 {
         errorSlot().* = .none;
         return @intCast(comports.write(o.com, buf[0..len]));
     }
+    if (o == .latmode) return result(i64, latmodeWrite(buf[0..len]), -1);
     return result(i64, writeFile(handle, buf[0..len]), -1);
+}
+
+// /DEV/LATMODE
+// How idle cores wait: x86 "hlt" (the CPU sleeps, saving
+// power), "mwait" (a light sleep, a quicker wake-up);
+// ARM64 "wfi", "wfe"; "poll" (busy, at once). Read: the
+// mode and a new line, once per open. Opened for writing by
+// admins only; the mode stays until the next write or
+// restart. UEFI: "hlt" only.
+
+fn latmodeRead(handle: i32, buf: []u8) i64 {
+    const o = slotOf(handle) catch |err| return result(i64, err, -1);
+    errorSlot().* = .none;
+    if (o.latmode) return 0;
+    const mode = tasks.idleModeName();
+    var line: [8]u8 = undefined;
+    @memcpy(line[0..mode.len], mode);
+    line[mode.len] = '\n';
+    const n = @min(buf.len, mode.len + 1);
+    @memcpy(buf[0..n], line[0..n]);
+    o.latmode = true;
+    return @intCast(n);
+}
+
+fn latmodeWrite(data: []const u8) Error!i64 {
+    try tasks.setIdleModeByName(data);
+    return @intCast(data.len);
 }
 
 fn writeChannel(c: *stdio.Channel, data: []const u8) i64 {
@@ -2753,7 +2815,7 @@ fn seek(handle: i32, pos: u64) callconv(abi.cc) bool {
 
 fn seekFile(handle: i32, pos: u64) Error!void {
     switch (try byHandle(handle)) {
-        .null_dev, .tty => return, // devices have no position: as on Unix, fine
+        .null_dev, .tty, .latmode => return, // devices have no position: as on Unix, fine
         else => {},
     }
     return platform.storage.seek(try fileByHandle(handle), pos);
@@ -2768,7 +2830,7 @@ fn fileSize(handle: i32) Error!i64 {
         .file => |f| @intCast(try platform.storage.size(f.handle)),
         .pipe => |pipe| @intCast(pipe.buf.len),
         .reader, .writer => |c| @intCast(c.unread),
-        .null_dev, .tty, .com => 0,
+        .null_dev, .tty, .com, .latmode => 0,
         .dir, .socket, .term, .queue, .counter => error.InvalidHandle,
     };
 }
@@ -3094,7 +3156,7 @@ fn fstatHandle(handle: i32, info: *abi.StatEx) Error!void {
             var x: abi.StatEx = .{ .size = 0, .mode = 0o010000 | 0o666, .links = 1, .file_size = c.unread };
             copyStatEx(&x, info);
         },
-        .null_dev, .tty, .term, .com => {
+        .null_dev, .tty, .term, .com, .latmode => {
             var x: abi.StatEx = .{ .size = 0, .mode = char_device_mode, .links = 1 };
             copyStatEx(&x, info);
         },
@@ -3744,7 +3806,7 @@ fn unredirect(slot: *Open) void {
             if (tasks.world().output == .channel and tasks.world().output.channel == c) tasks.world().output = p.start_output;
             if (tasks.world().errout == .channel and tasks.world().errout.channel == c) tasks.world().errout = p.start_errout;
         },
-        .dir, .null_dev, .tty, .socket, .term, .queue, .counter, .com => {}, // streams set from these are NUL, the keyboard, the screen: nothing to undo
+        .dir, .null_dev, .tty, .socket, .term, .queue, .counter, .com, .latmode => {}, // streams set from these are NUL, the keyboard, the screen: nothing to undo
     }
 }
 
@@ -3788,7 +3850,7 @@ fn dupHandle(handle: i32) Error!i32 {
         .queue => |q| q.refs += 1,
         .counter => |c| c.refs += 1,
         .com => |p| p.refs += 1,
-        .null_dev => {},
+        .null_dev, .latmode => {},
         .dir => return error.NotSupported,
     }
     prog().handles[slot] = o;
@@ -3925,7 +3987,7 @@ fn readiness(handle: i32, events: u16) u16 {
         .dir => P.nval,
         .reader => |c| channelIn(c, events),
         .writer => |c| if (c.readers == 0) P.err else if (c.unread < stdio.Channel.capacity) events & P.out else 0,
-        .null_dev => always,
+        .null_dev, .latmode => always,
         .tty => (if (con.keyWaiting()) events & P.in else 0) | (events & P.out),
         .socket => |sock| net.readiness(sock, events),
         .term => |t| channelIn(t.output, events) | (events & P.out),

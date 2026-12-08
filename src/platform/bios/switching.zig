@@ -453,8 +453,14 @@ pub fn restore(state: usize) void {
 
 // The idle task's wait: until the next interrupt
 pub fn idle() void {
-    asm volatile ("sti; hlt" ::: "memory");
+    @import("../../arch/x86_cpu.zig").idleWait();
 }
+
+// How idle cores wait (/dev/latmode)
+pub const idle_modes = true;
+pub const IdleMode = @import("../../arch/x86_cpu.zig").IdleMode;
+pub const idleMode = @import("../../arch/x86_cpu.zig").idleMode;
+pub const setIdleMode = @import("../../arch/x86_cpu.zig").setIdleMode;
 
 pub fn pushCall(sp: usize, f: *const fn (arg: usize) callconv(.c) noreturn, arg: usize) usize {
     return newContext(sp - 128, f, arg);

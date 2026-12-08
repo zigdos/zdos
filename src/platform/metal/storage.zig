@@ -36,7 +36,8 @@ var vol_changed = [_]bool{false} ** max_volumes;
 
 // The disk and sectors of a volume (FORMAT, FDISK, SYS)
 pub fn location(vol: Volume) ?platform.Location {
-    return .{ .disk = @intCast(diskIndex(diskOf(vol))), .start = startOf(vol), .sectors = part_sectors[indexOf(vol)] };
+    const i = indexOf(vol); // the index first: part_sectors[indexOf(vol)] copies the array
+    return .{ .disk = @intCast(diskIndex(diskOf(vol))), .start = startOf(vol), .sectors = part_sectors[i] };
 }
 
 // A sector of the disk a volume is on (boot entries read
@@ -140,7 +141,8 @@ fn flagsOf(d: *const disks.Disk, p: partitions.Partition, v: Vol) platform.Volum
 
 // Sectors relative to the volume's start (FORMAT): the whole partition
 pub fn volumeSectors(vol: Volume) ?u64 {
-    return part_sectors[indexOf(vol)];
+    const i = indexOf(vol);
+    return part_sectors[i];
 }
 
 fn volumeCount(vol: Volume, lba: u64, bytes: usize) platform.Error!usize {
@@ -148,7 +150,8 @@ fn volumeCount(vol: Volume, lba: u64, bytes: usize) platform.Error!usize {
     if (!volume_used[indexOf(vol)]) return error.DeviceError;
     if (bytes == 0 or bytes % disks.sector_size != 0) return error.InvalidArgument;
     const count = bytes / disks.sector_size;
-    if (lba + count > part_sectors[indexOf(vol)]) return error.DeviceError;
+    const i = indexOf(vol);
+    if (lba + count > part_sectors[i]) return error.DeviceError;
     return count;
 }
 

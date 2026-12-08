@@ -308,6 +308,6 @@ Ported games are built by their own scripts into the same folders ([ports](../po
 - `sys/`: drivers (`.SYS`).
 - `sdk/`: the C and C++ SDK ([sdk/README.md](../sdk/README.md)).
 - `ports/`: programs and libraries from elsewhere ([ports/README.md](../ports/README.md)).
-- `tools/`: the build's tools (`build/`, `disk/`); `tests/`: the tests in QEMU (`tests/win32/`: a suite per Win32 library; `tests/sdk/`: the C library at run time; `run-all.py` runs both with the rest); `zig build test`: the libraries' pure parts on the host (`libs/*/tests.zig`).
+- `tools/`: the build's tools (`build/`, `disk/`) and `zlint.zig`, a check of the sources (`zig run tools/zlint.zig`): errors for whole arrays copied (`a[f(x)]`, `for (a)`: Zig copies the array; index first, or `for (&a) |*x|`), warnings for slow work under a lock or with interrupts off (`// zlint ok: reason` on the line or the one above accepts one); `tests/lint/` runs it with the rest; `tests/`: the tests in QEMU (`tests/win32/`: a suite per Win32 library; `tests/sdk/`: the C library at run time; `run-all.py` runs both with the rest); `zig build test`: the libraries' pure parts on the host (`libs/*/tests.zig`).
 - `conf/`, `scripts/`, `fonts/`, `keyb/`, `icons/`, `data/`: what goes onto drive C:.
 - `build.zig`, `install.sh`, `run-*.sh`: building and releases, installing, running in QEMU.

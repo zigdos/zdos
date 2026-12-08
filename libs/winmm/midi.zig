@@ -461,7 +461,7 @@ fn outOf(h: HANDLE) ?*Out {
     if (h == 0) return null;
     live_lock.take();
     defer live_lock.give();
-    for (live) |x| if (x) |o| if (@intFromPtr(o) == h) return o;
+    for (live[0..]) |x| if (x) |o| if (@intFromPtr(o) == h) return o;
     return null;
 }
 

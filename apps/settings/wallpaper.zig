@@ -215,7 +215,7 @@ pub fn place(st: *State, p: Page, g: Geo, y0: i32) i32 {
     st.get(st.pick).rect = Rect.xywh(x0 + s.px(108), y, fh + s.px(8), fh);
     y += fh + s.px(6);
     var x = x0;
-    for (st.swatch) |wi| {
+    for (st.swatch[0..]) |wi| {
         st.get(wi).rect = Rect.xywh(x, y, fh, fh);
         x += fh + s.px(6);
     }
@@ -235,7 +235,7 @@ pub fn place(st: *State, p: Page, g: Geo, y0: i32) i32 {
 
 // A WIDGET OF THE PAGE CHANGED: what follows from it
 pub fn react(st: *State, i: usize) void {
-    for (st.swatch, swatches) |wi, col| {
+    for (st.swatch[0..], swatches) |wi, col| {
         if (wi != i) continue;
         var b: [16]u8 = undefined;
         st.get(st.color).set(colorText(&b, col));
@@ -264,7 +264,7 @@ pub fn draw(st: *State, pc: *gdi.Canvas, dim: *gdi.Font) void {
     if (chosenColor(st)) |col| pc.fillRound(cr, rad, col);
     pc.frameRound(cr, rad, @floatFromInt(s.line(1)), if (st.get(st.pick).hot) t.focus else t.border);
     focusRing(st, pc, st.pick);
-    for (st.swatch, swatches) |wi, col| {
+    for (st.swatch[0..], swatches) |wi, col| {
         const r = st.get(wi).rect.inset(s.px(2));
         pc.fillRound(r, rad, col);
         pc.frameRound(r, rad, @floatFromInt(s.line(1)), if (st.get(wi).hot) t.focus else t.border);

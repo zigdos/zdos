@@ -34,7 +34,7 @@ pub fn top_of(st: *State) bool {
 pub fn applyAppearance(st: *State) void {
     const light = st.get(st.themes[1]).checked;
     var dpi = app.s.dpi;
-    for (st.scales, gdi.dpis) |ri, d| {
+    for (st.scales[0..], gdi.dpis) |ri, d| {
         if (st.get(ri).checked) dpi = d;
     }
     app.config.panel_top = top_of(st);
@@ -55,7 +55,7 @@ pub fn place(st: *State, p: Page, g: Geo, y0: i32) i32 {
     y += rh + gap;
     addText(st, p, Rect.xywh(x0, y, cw, rh), "Scale", .bold);
     y += rh;
-    for (st.scales, 0..) |ri, i| {
+    for (st.scales[0..], 0..) |ri, i| {
         const col: i32 = @intCast(i % 3);
         const row: i32 = @intCast(i / 3);
         st.get(ri).rect = Rect.xywh(x0 + col * s.px(110), y + row * rh, s.px(104), rh);
@@ -63,7 +63,7 @@ pub fn place(st: *State, p: Page, g: Geo, y0: i32) i32 {
     y += @as(i32, @intCast((st.scales.len + 2) / 3)) * rh + gap;
     addText(st, p, Rect.xywh(x0, y, cw, rh), "Panel", .bold);
     y += rh;
-    for (st.places, 0..) |ri, i| st.get(ri).rect = Rect.xywh(x0 + @as(i32, @intCast(i)) * s.px(110), y, s.px(104), rh);
+    for (st.places[0..], 0..) |ri, i| st.get(ri).rect = Rect.xywh(x0 + @as(i32, @intCast(i)) * s.px(110), y, s.px(104), rh);
     y += rh;
     return y - y0;
 }
@@ -71,7 +71,7 @@ pub fn place(st: *State, p: Page, g: Geo, y0: i32) i32 {
 // An admin's scale: the logon screen's too (GUISCALE, the default
 // for users without their own)
 pub fn adminScale(st: *State, e: *Edits) void {
-    for (st.scales, gdi.dpis) |ri, dpi| {
+    for (st.scales[0..], gdi.dpis) |ri, dpi| {
         if (!st.get(ri).checked) continue;
         e.section = "Display";
         e.set("GUISCALE", std.fmt.bufPrint(&common.scale_buf, "{d:.2}", .{@as(f32, @floatFromInt(dpi)) / 96}) catch null);

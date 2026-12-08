@@ -1081,7 +1081,7 @@ const Installed = struct { fcc: u32, proc: IOProc };
 var installed: [8]?Installed = @splat(null);
 
 fn procFor(fcc: u32) ?IOProc {
-    for (installed) |e| if (e) |i| if (i.fcc == fcc) return i.proc;
+    for (installed[0..]) |e| if (e) |i| if (i.fcc == fcc) return i.proc;
     return null;
 }
 

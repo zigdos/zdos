@@ -145,7 +145,7 @@ fn devOf(id: u32) ?*Dev {
 }
 
 fn byName(name: []const u8) ?*Dev {
-    for (devs) |d| if (d) |x| if (std.ascii.eqlIgnoreCase(x.name.get(), name)) return x;
+    for (devs[0..]) |d| if (d) |x| if (std.ascii.eqlIgnoreCase(x.name.get(), name)) return x;
     return null;
 }
 
@@ -215,7 +215,7 @@ fn openDev(kind_in: ?[]const u8, element_in: ?[]const u8, alias: ?[]const u8) !u
     const name = alias orelse file;
     table.take();
     const taken = byName(name) != null;
-    const slot = for (devs, 0..) |d, i| {
+    const slot = for (devs[0..], 0..) |d, i| {
         if (d == null) break i;
     } else max;
     table.give();
@@ -244,7 +244,7 @@ fn openDev(kind_in: ?[]const u8, element_in: ?[]const u8, alias: ?[]const u8) !u
     out.on_end = ended;
     out.end_ctx = @intFromPtr(d);
     table.take();
-    const at = for (devs, 0..) |x, i| {
+    const at = for (devs[0..], 0..) |x, i| {
         if (x == null) break i;
     } else max;
     if (at < max) {
@@ -270,7 +270,7 @@ fn closeDev(d: *Dev) void {
 }
 
 fn closeAll() void {
-    for (devs) |d| if (d) |x| closeDev(x);
+    for (devs[0..]) |d| if (d) |x| closeDev(x);
 }
 
 fn lengthOf(d: *Dev) u32 {
@@ -458,7 +458,7 @@ fn sysinfoCommand(flags: u32, parms: usize, wide: bool) u32 {
     const p = block(Sysinfo, parms) orelse return MCIERR_NULL_PARAMETER_BLOCK;
     const seq = p.kind == MCI_DEVTYPE_SEQUENCER or p.kind == 0;
     var open_n: u32 = 0;
-    for (devs) |d| open_n += @intFromBool(d != null);
+    for (devs[0..]) |d| open_n += @intFromBool(d != null);
     if (flags & MCI_SYSINFO_QUANTITY != 0) {
         if (p.ret == 0) return MCIERR_NULL_PARAMETER_BLOCK;
         const r: *align(1) u32 = @ptrFromInt(p.ret);
@@ -472,7 +472,7 @@ fn sysinfoCommand(flags: u32, parms: usize, wide: bool) u32 {
             return giveStr(p.ret, p.size, "sequencer", wide);
         }
         var n: u32 = 0;
-        for (devs) |d| if (d) |x| {
+        for (devs[0..]) |d| if (d) |x| {
             n += 1;
             if (n == p.number) return giveStr(p.ret, p.size, x.name.get(), wide);
         };
@@ -713,14 +713,14 @@ fn sysinfoString(ws: *const Words, ans: Answer) u32 {
     const seq = std.ascii.eqlIgnoreCase(kind, "sequencer") or std.ascii.eqlIgnoreCase(kind, "all");
     const open_only = ws.is(ws.n - 1, "open");
     var open_n: usize = 0;
-    for (devs) |d| open_n += @intFromBool(d != null);
+    for (devs[0..]) |d| open_n += @intFromBool(d != null);
     if (ws.is(2, "quantity")) return ans.num(if (!seq) 0 else if (open_only) open_n else 1);
     if (ws.is(2, "name")) {
         const n = number(ws.at(3)) catch return MCIERR_BAD_INTEGER;
         if (!seq or n == 0) return MCIERR_OUTOFRANGE;
         if (!open_only) return if (n == 1) ans.give("sequencer") else MCIERR_OUTOFRANGE;
         var k: usize = 0;
-        for (devs) |d| if (d) |x| {
+        for (devs[0..]) |d| if (d) |x| {
             k += 1;
             if (k == n) return ans.give(x.name.get());
         };

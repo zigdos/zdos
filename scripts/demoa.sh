@@ -840,6 +840,21 @@ printf 'if true\nthen echo ok\n' > bad.sh
 chmod +x bad.sh
 check "syntax error ends a script" "2" "$(./bad.sh 2>/dev/null; echo $?)"
 
+module "/dev/latmode"
+was=$(cat /dev/latmode)
+case "$was" in hlt | mwait | poll | wfi | wfe) ok=yes ;; *) ok=no ;; esac
+check "reads a mode" "yes" "$ok"
+# poll exists wherever there is a choice; UEFI: hlt only
+if echo poll > /dev/latmode 2> /dev/null; then
+    check "poll set" "poll" "$(cat /dev/latmode)"
+    echo nosuchmode > /dev/latmode
+    check "an unknown mode changes nothing" "poll" "$(cat /dev/latmode)"
+    echo "$was" > /dev/latmode
+    check "set back" "$was" "$(cat /dev/latmode)"
+else
+    check "hlt only" "hlt" "$was"
+fi
+
 finish
 cd ..
 rm -r "$T"

@@ -174,7 +174,7 @@ fn aliasUnlock() void {
 fn aliasOf(sk: SOCKET) ?i32 {
     aliasLock();
     defer aliasUnlock();
-    for (aliases) |x| if (x.sk == sk) return x.h;
+    for (aliases[0..]) |x| if (x.sk == sk) return x.h;
     return null;
 }
 

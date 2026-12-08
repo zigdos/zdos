@@ -194,7 +194,7 @@ fn srcFor(ev: HANDLE) ?*Src {
 // No select uses ev now: its source gone (lock held)
 fn dropSrc(ev: HANDLE) void {
     if (ev == 0) return;
-    for (sels) |x| {
+    for (sels[0..]) |x| {
         if (x.used and x.event == ev) return;
     }
     for (&srcs) |*x| {

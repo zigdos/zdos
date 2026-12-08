@@ -486,6 +486,27 @@ pub fn restore(state: usize) void {
     );
 }
 
+// The idle task: until the next interrupt (/dev/latmode):
+//   wfi: the core may stop its clock, the default
+//   wfe: also woken by events (sev, the timer event stream)
+//   poll: a busy wait (yield), waking at once
+pub const IdleMode = enum(u8) { wfi, wfe, poll };
+
+var idle_mode: IdleMode = .wfi;
+
+pub fn idleMode() IdleMode {
+    return @atomicLoad(IdleMode, &idle_mode, .monotonic);
+}
+
+pub fn setIdleMode(mode: IdleMode) IdleMode {
+    @atomicStore(IdleMode, &idle_mode, mode, .monotonic);
+    return mode;
+}
+
 pub fn idle() void {
-    asm volatile ("wfi" ::: "memory");
+    switch (idleMode()) {
+        .wfi => asm volatile ("wfi" ::: "memory"),
+        .wfe => asm volatile ("wfe" ::: "memory"),
+        .poll => asm volatile ("yield" ::: "memory"),
+    }
 }

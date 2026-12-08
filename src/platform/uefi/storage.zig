@@ -122,7 +122,8 @@ fn indexOf(vol: Volume) usize {
 
 // The volume's partition handle, for boot entries (SYS)
 pub fn deviceHandle(vol: Volume) ?uefi.Handle {
-    return handle_of[indexOf(vol)];
+    const i = indexOf(vol); // the index first: handle_of[indexOf(vol)] copies the array
+    return handle_of[i];
 }
 
 // The partition's Block I/O: sector 0 is the partition's first
@@ -214,7 +215,8 @@ fn remount(i: usize) void {
 pub fn location(vol: Volume) ?platform.Location {
     const bio = volumeBlockIo(vol) catch return null;
     if (bio.media.block_size != 512) return null;
-    const where = rawdisk.locate(handle_of[indexOf(vol)]) orelse return null;
+    const i = indexOf(vol);
+    const where = rawdisk.locate(handle_of[i]) orelse return null;
     const disk_info = rawdisk.info(where.disk) orelse return null;
     if (disk_info.sector_size != 512) return null;
     return .{ .disk = where.disk, .start = where.start, .sectors = bio.media.last_block + 1 };
@@ -587,7 +589,8 @@ pub fn volumeInfo(vol: Volume) ?platform.VolumeInfo {
 // Serial number and FAT type from the boot sector:
 // Simple File System reports neither
 fn bootSector(vol: Volume) ?struct { serial: ?u32, fs_name: []const u8 } {
-    const h = handle_of[indexOf(vol)];
+    const i = indexOf(vol);
+    const h = handle_of[i];
     const bs = uefi.system_table.boot_services.?;
     var ptr: ?*anyopaque = null;
     if (bs.handleProtocol(h, &uefi.protocol.BlockIo.guid, &ptr) != .success) return null;
@@ -972,7 +975,10 @@ pub fn stat(vol: Volume, path: []const u8, out: *platform.EntryInfo) Error!void 
 pub fn openFile(vol: Volume, path: []const u8, mode: platform.OpenMode) Error!FileHandle {
     try alive(vol);
     return switch (vol.*) {
-        .firmware => |root| .{ .firmware = .{ .file = try fwOpenFile(root, path, mode), .vol = @intCast(indexOf(vol)), .epoch = epoch[indexOf(vol)], .key = pathKey(path) } },
+        .firmware => |root| blk: {
+            const i = indexOf(vol);
+            break :blk .{ .firmware = .{ .file = try fwOpenFile(root, path, mode), .vol = @intCast(i), .epoch = epoch[i], .key = pathKey(path) } };
+        },
         .driver => |*v| .{ .driver = try fsd.openFile(v, path, mode) },
     };
 }
@@ -1070,7 +1076,10 @@ pub fn commit(f: FileHandle) Error!void {
 pub fn openDir(vol: Volume, path: []const u8) Error!DirHandle {
     try alive(vol);
     return switch (vol.*) {
-        .firmware => |root| .{ .firmware = .{ .file = try fwOpenDir(root, path), .vol = @intCast(indexOf(vol)), .epoch = epoch[indexOf(vol)] } },
+        .firmware => |root| blk: {
+            const i = indexOf(vol);
+            break :blk .{ .firmware = .{ .file = try fwOpenDir(root, path), .vol = @intCast(i), .epoch = epoch[i] } };
+        },
         .driver => |*v| .{ .driver = try fsd.openDir(v, path) },
     };
 }

@@ -18,6 +18,10 @@ const memory = @import("memory.zig");
 const vga: [*]volatile u8 = @ptrFromInt(0xA0000);
 const bda_video_mode: *const volatile u8 = @ptrFromInt(0x449);
 
+// Pictures are copied without the BIOS (it only switches
+// modes): the kernel lock isn't needed meanwhile (api.zig)
+pub const draws_without_firmware = true;
+
 const Mode = enum { none, m13, m12, vesa };
 
 var mode: Mode = .none;

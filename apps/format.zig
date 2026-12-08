@@ -382,6 +382,7 @@ fn planFor(kind: sys.Kind, total: u64, spc: u32) ?Plan {
 }
 
 // ZDOS's boot code is not in it (SYS adds it).
+// zlint ok: one boot sector, made once
 fn bootSector(total: u64, plan: Plan, geo: Geometry, hidden: u64, label: []const u8, serial: u32) [sector]u8 {
     var b = [_]u8{0} ** sector;
     const fat32 = plan.kind == .fat32;

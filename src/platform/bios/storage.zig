@@ -46,8 +46,9 @@ var floppies: [max_volumes]?Floppy = [_]?Floppy{null} ** max_volumes;
 // FORMAT, FDISK, SYS). A floppy drive gives the whole drive
 // even with no disk mounted, so FORMAT can reach a blank disk.
 pub fn location(vol: Volume) ?platform.Location {
-    if (floppies[indexOf(vol)]) |f| return .{ .disk = @intCast(diskIndex(f.disk)), .start = 0, .sectors = f.disk.sectors };
-    return .{ .disk = @intCast(diskIndex(diskOf(vol))), .start = startOf(vol), .sectors = part_sectors[indexOf(vol)] };
+    const i = indexOf(vol); // the index first: array[indexOf(vol)] copies the array
+    if (floppies[i]) |f| return .{ .disk = @intCast(diskIndex(f.disk)), .start = 0, .sectors = f.disk.sectors };
+    return .{ .disk = @intCast(diskIndex(diskOf(vol))), .start = startOf(vol), .sectors = part_sectors[i] };
 }
 
 fn diskOf(vol: *const Vol) *const disk.Disk {
@@ -90,7 +91,8 @@ fn indexOf(vol: Volume) usize {
 fn ready(vol: Volume) bool {
     if (!volume_used[indexOf(vol)]) return false;
     if (vol.* == .unreadable) return false;
-    const f = floppies[indexOf(vol)] orelse return true;
+    const i = indexOf(vol);
+    const f = floppies[i] orelse return true;
     return f.present;
 }
 
@@ -172,7 +174,8 @@ pub fn volumeSectors(vol: Volume) ?u64 {
 }
 
 fn lengthOf(vol: Volume) u64 {
-    return if (floppies[indexOf(vol)] != null) sectorsOf(vol) else part_sectors[indexOf(vol)];
+    const i = indexOf(vol);
+    return if (floppies[i] != null) sectorsOf(vol) else part_sectors[i];
 }
 
 fn volumeCount(vol: Volume, lba: u64, bytes: usize) platform.Error!usize {

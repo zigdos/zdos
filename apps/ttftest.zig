@@ -53,7 +53,7 @@ fn draw(face: *ft.Face, text: []const u8) !u32 {
     var h: u32 = 2166136261;
     var ink: usize = 0;
     var right: usize = 0;
-    for (canvas) |row| {
+    for (canvas[0..]) |row| {
         for (row, 0..) |v, col| {
             h = (h ^ v) *% 16777619;
             if (v != 0) {
@@ -66,7 +66,7 @@ fn draw(face: *ft.Face, text: []const u8) !u32 {
 
     // Shades, light to dark:
     const shade = " .:-=+*#%@";
-    for (canvas) |row| {
+    for (canvas[0..]) |row| {
         var line: [width]u8 = undefined;
         var end: usize = 0;
         for (row[0 .. right + 1], 0..) |v, col| {

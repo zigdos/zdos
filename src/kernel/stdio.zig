@@ -270,6 +270,7 @@ pub const Output = union(enum) {
     file: *File,
     channel: *Channel, // its writing side
     nul, // NUL: dropped
+    latmode, // /dev/latmode: sets how idle cores wait
 };
 
 pub const Input = union(enum) {
@@ -352,6 +353,7 @@ pub fn writeTo(out: Output, text: []const u8) void {
     switch (out) {
         .screen => unreachable, // console.print writes to the screen itself
         .nul => {},
+        .latmode => tasks.setIdleModeByName(text) catch {},
         .pipe => |p| p.write(text),
         .file => |f| {
             if (f.err != null) return;

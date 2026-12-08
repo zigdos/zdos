@@ -601,7 +601,7 @@ fn writtenTake() void {
 fn markWritten(key: usize) void {
     writtenTake();
     defer written_lock.store(false, .release);
-    for (written) |x| if (x == key) return;
+    for (&written) |*x| if (x.* == key) return;
     for (&written) |*x| if (x.* == 0) {
         x.* = key;
         return;

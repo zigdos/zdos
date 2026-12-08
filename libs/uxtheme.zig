@@ -112,7 +112,7 @@ fn AllowDarkModeForWindow(h: HWND, allow: bool) callconv(cc) bool {
 }
 
 fn IsDarkModeAllowedForWindow(h: HWND) callconv(cc) bool {
-    for (allowed) |x| if (x == h and h != 0) return true;
+    for (allowed[0..]) |x| if (x == h and h != 0) return true;
     return false;
 }
 

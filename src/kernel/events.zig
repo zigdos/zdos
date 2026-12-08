@@ -114,7 +114,10 @@ fn notifyMatching(one: ?*const anyopaque, is: ?*const fn (obj: *const anyopaque)
         var n: usize = 0;
         var more = false;
         const was = lock();
-        var i: usize = if (one) |o| heads[bucketOf(o)] else from;
+        // the bucket first: heads[bucketOf(..)] copies the table
+        const b = if (one) |o| bucketOf(o) else 0;
+        var i: usize = if (one != null) heads[b] else from;
+        // zlint ok: stops at batch queues
         while (i != nil and i < top) : (i = if (one != null) watches[i].next else i + 1) {
             if (i < from) continue;
             const w = &watches[i];
@@ -134,6 +137,7 @@ fn notifyMatching(one: ?*const anyopaque, is: ?*const fn (obj: *const anyopaque)
         }
         if (n > 0) _ = waking.fetchAdd(1, .acq_rel);
         unlock();
+        // zlint ok: up to batch queues
         for (qs[0..n]) |q| if (outside) tasks.wakeFromOutside(q) else tasks.wake(q);
         if (n > 0) _ = waking.fetchSub(1, .acq_rel);
         interruptsBack(was);
@@ -192,6 +196,7 @@ fn link(w: *Watch, obj: *const anyopaque) void {
     const i = indexOf(w);
     const was = lock();
     var at = &heads[bucketOf(obj)];
+    // zlint ok: one bucket chain
     while (at.* != nil and at.* < i) at = &watches[at.*].next;
     w.next = at.*;
     at.* = i;
@@ -253,9 +258,11 @@ fn drop(w: *Watch) void {
     if (w.kind == abi.QueueWatch.futex) _ = futex_watches.fetchSub(1, .release);
     const was = lock();
     var at = &heads[bucketOf(w.obj.?)];
+    // zlint ok: one bucket chain
     while (at.* != i) at = &watches[at.*].next;
     at.* = w.next;
     w.obj = null;
+    // zlint ok: freed entries at the end
     while (top > 0 and watches[top - 1].obj == null) top -= 1;
     _ = active.fetchSub(1, .release);
     unlock();
@@ -305,6 +312,7 @@ pub fn pollWatch(q: *Queue, obj: *const anyopaque) ?u16 {
     w.* = .{ .queue = q, .owner = q, .handle = -1 };
     const was = lock();
     var at = &heads[bucketOf(obj)];
+    // zlint ok: one bucket chain
     while (at.* != nil and at.* < i) at = &watches[at.*].next;
     w.next = at.*;
     at.* = i;

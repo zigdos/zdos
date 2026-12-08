@@ -27,6 +27,7 @@ pub fn W(comptime s: []const u8) [*:0]const u16 {
 }
 
 // A 260-character buffer holding s, for the functions that change it
+// zlint ok: tests only
 pub fn buf(comptime s: []const u8) [260:0]u16 {
     var b: [260:0]u16 = @splat(0);
     const w = std.unicode.utf8ToUtf16LeStringLiteral(s);

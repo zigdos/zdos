@@ -52,8 +52,8 @@ pub fn clearEcamRegions() void {
 }
 
 fn findEcamRegion(segment: u16, bus: u8) ?EcamRegion {
-    for (ecam_regions) |entry| {
-        if (entry) |region| {
+    for (&ecam_regions) |*entry| {
+        if (entry.*) |region| {
             if (region.segment == segment and bus >= region.start_bus and bus <= region.end_bus) return region;
         }
     }
@@ -475,8 +475,8 @@ pub const PciScanner = struct {
         scanSegment(0, callback);
         var processed: [MaxEcamRegions]?u16 = [_]?u16{null} ** MaxEcamRegions;
         var processed_count: usize = 0;
-        for (ecam_regions) |entry| {
-            if (entry) |region| {
+        for (&ecam_regions) |*entry| {
+            if (entry.*) |region| {
                 if (region.segment == 0) continue;
                 var already = false;
                 for (processed[0..processed_count]) |seen| {

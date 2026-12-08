@@ -721,6 +721,7 @@ pub fn setDeadline(id: u32, runtime: u64, deadline: u64, period_or_0: u64) Deadl
     var used: u64 = 0;
     var it = allTasks();
     defer it.done();
+    // zlint ok: every task, only when one asks for a deadline
     while (it.next()) |x| {
         if (x == t or x.state == .zombie or x.policy != .deadline) continue;
         used += x.dl_runtime * 1_000_000 / x.dl_period;
@@ -790,6 +791,9 @@ pub fn setAffinity(id: u32, mask: u64) bool {
     if (mask & usable == 0) return false;
     const was = disable();
     t.cores = if (mask & usable == usable) all_cores else mask;
+    // Itself, off this core: moves on leaving ZDOS (before
+    // its next timer, which would wait in this core list):
+    if (t == cur() and (allowed(t) >> @intCast(coreIndex())) & 1 == 0) me().switch_pending = true;
     restore(was);
     if (t != cur() and t.state == .ready) kickIdleCore(allowed(t));
     return true;
@@ -1090,10 +1094,10 @@ fn switchPoint(sp: usize, why: Why, in_program: bool) usize {
     account(c, now);
     if (cooperative) catchUp(c, now);
     // A deadline task out of budget waits for its next period
-    // (not while it holds the kernel or storage lock:
-    // everyone would wait with it)
+    // (not while it holds the kernel, storage or screen
+    // lock: everyone would wait with it)
     if (prev.policy == .deadline and prev != &c.idle and prev.state == .running and prev.dl_left <= 0 and
-        kernel.owner != prev and storage_m.owner != prev)
+        kernel.owner != prev and storage_m.owner != prev and screen_m.owner != prev)
     {
         prev.state = .sleeping;
         prev.wake_at = prev.dl_start + prev.dl_period;
@@ -1519,10 +1523,13 @@ pub fn dropKernel() bool {
 
 // WORK FOR CORE 0 ONLY (PLATFORM.CORE0_ENTER: BIOS CALLS)
 
-// The task moves to core 0 (pinned there meanwhile); its cores
-// before, or 0 if it was there already
+// The task moves to core 0 (pinned there meanwhile, even if it
+// is there already: else it may move off before the BIOS call,
+// which would run elsewhere while core 0 takes the PIC
+// interrupts at their BIOS vectors); its cores before, or 0
+// without other cores
 fn toCoreZero() u64 {
-    if (!smp_on or coreIndex() == 0) return 0;
+    if (!smp_on) return 0;
     const t = cur();
     const was = disable();
     const saved = t.cores;
@@ -1592,6 +1599,37 @@ pub fn storageUnlock() void {
     unlockStorage();
 }
 
+// THE SCREEN LOCK
+// A program's picture is copied to the screen without the
+// kernel lock (milliseconds for a whole screen); this lock
+// keeps the tabs and the screen mode as they are meanwhile.
+// Taken inside the kernel lock, as the storage lock is.
+// Recursive: closing a tab shows the next one.
+
+var screen_m: Mutex = .{ .used = true };
+var screen_depth: u32 = 0;
+
+pub fn screenLock() void {
+    if (!running) return;
+    if (screen_m.owner == cur()) {
+        screen_depth += 1;
+        return;
+    }
+    lockMutex(&screen_m);
+    screen_depth = 1;
+}
+
+pub fn screenUnlock() void {
+    if (!running or screen_m.owner != cur()) return;
+    screen_depth -= 1;
+    if (screen_depth != 0) return;
+    const was = disable();
+    handOver(&screen_m);
+    recompute(cur());
+    requestSwitch();
+    restore(was);
+}
+
 // DEVICE WAITS (PLATFORM.IO)
 
 // A driver waits for its device: until the interrupt (ev.count
@@ -1633,6 +1671,7 @@ fn ioSignal(ev: *platform.IoEvent) void {
     defer restore(was);
     ev.count +%= 1;
     ev.seen_interrupt = true;
+    // zlint ok: each waiter once
     while (queueHead(&ev.waiters)) |t| {
         t.woke = .object;
         enqueue(t);
@@ -1802,6 +1841,7 @@ pub fn wake(obj: anytype) void {
 pub fn wakeQueue(q: *WaitQueue) void {
     if (!running) return;
     const was = disable();
+    // zlint ok: each waiter once
     while (queueHead(q)) |t| {
         t.woke = .object;
         enqueue(t);
@@ -1822,6 +1862,7 @@ pub fn wakeQueueFromOutside(q: *WaitQueue) void {
     if (!running) return;
     const was = disable();
     var woke = false;
+    // zlint ok: each waiter once
     while (queueHead(q)) |t| {
         t.woke = .object;
         enqueue(t);
@@ -1940,6 +1981,33 @@ pub fn nap(ms: u32) void {
     cur().interruptible = false;
     setWake(cur(), at);
     blockNow(was);
+}
+
+// HOW IDLE CORES WAIT (/DEV/LATMODE)
+// hlt, mwait or poll on x86 (metal, BIOS); wfi, wfe or
+// poll on ARM64 metal; UEFI: only its own wait ("hlt")
+
+const idle_modes = platform.has_switching and @hasDecl(platform.switching, "idle_modes") and platform.switching.idle_modes;
+
+pub fn idleModeName() []const u8 {
+    return if (idle_modes) @tagName(platform.switching.idleMode()) else "hlt";
+}
+
+// From written text ("poll", a new line after it or not)
+pub fn setIdleModeByName(text: []const u8) error{ NotSupported, InvalidArgument }!void {
+    const word = std.mem.trim(u8, text, " \t\r\n");
+    if (!idle_modes) {
+        if (std.ascii.eqlIgnoreCase(word, "hlt")) return;
+        return error.NotSupported;
+    }
+    const M = platform.switching.IdleMode;
+    inline for (@typeInfo(M).@"enum".fields) |f| {
+        if (std.ascii.eqlIgnoreCase(word, f.name)) {
+            _ = platform.switching.setIdleMode(@enumFromInt(f.value));
+            return;
+        }
+    }
+    return error.InvalidArgument;
 }
 
 // Lets tasks of the same priority run (sched_yield)
@@ -2094,6 +2162,7 @@ fn exit(code: u8) noreturn {
     const was = disable();
     t.exit_code = code;
     releaseAll(t);
+    // zlint ok: a few dozen records
     for (&ended_list) |*r| {
         if (r.used and r.parent == t.id) r.used = false;
     }
@@ -2448,6 +2517,7 @@ pub fn threadExit(value: usize) noreturn {
     const was = disable();
     t.thread_result = value;
     releaseAll(t);
+    // zlint ok: each waiter once
     while (queueHead(&t.end_waiters)) |w| {
         w.woke = .object;
         enqueue(w);
@@ -2635,26 +2705,30 @@ fn Table(comptime T: type) type {
             self.free = @intCast(index);
         }
 
+        // A chunk set up before interrupts go off, for the
+        // count seen then; another core growing meanwhile
+        // makes it spare (freed: take finds the other one)
         fn grow(self: *Self) bool {
+            const c = @atomicLoad(usize, &self.count, .acquire);
+            if (c >= max_chunks) return false;
             const pages = (@sizeOf([chunk_len]T) + 4095) / 4096;
             const mem = platform.memory.allocPages(pages, false) orelse return false;
             const chunk: *[chunk_len]T = @ptrCast(@alignCast(mem));
+            for (chunk, 0..) |*e, i| {
+                e.* = .{};
+                if (i + 1 < chunk_len) e.free_next = @intCast(c * chunk_len + i + 1);
+            }
             const was = disable();
-            defer restore(was);
-            const c = self.count;
-            if (c >= max_chunks) {
+            if (self.count != c) {
+                restore(was);
                 platform.memory.freePages(mem, pages);
-                return false;
+                return true;
             }
-            var i: usize = chunk_len;
-            while (i > 0) {
-                i -= 1;
-                chunk[i] = .{};
-                chunk[i].free_next = self.free;
-                self.free = @intCast(c * chunk_len + i);
-            }
+            chunk[chunk_len - 1].free_next = self.free;
+            self.free = @intCast(c * chunk_len);
             self.chunks[c] = chunk;
             @atomicStore(usize, &self.count, c + 1, .release);
+            restore(was);
             return true;
         }
     };
@@ -2835,7 +2909,7 @@ fn handOver(m: *Mutex) void {
     // A program mutex: in turn. A kernel mutex: first, as
     // the others of its priority would each run a slice
     // first, the waiters behind it too (a convoy):
-    enqueueAt(best, m == &kernel or m == &storage_m);
+    enqueueAt(best, m == &kernel or m == &storage_m or m == &screen_m);
 }
 
 // The priority of t: its own, or the highest first waiter of
@@ -2860,6 +2934,7 @@ fn recompute(t: *Task) void {
 // A task that ends lets go of the mutexes it holds, and the kernel lock
 fn releaseAll(t: *Task) void {
     if (storage_m.owner == t) storage_depth = 0;
+    if (screen_m.owner == t) screen_depth = 0;
     while (t.held) |m| handOver(m);
 }
 
@@ -3139,6 +3214,7 @@ pub fn futexRequeue(addr: *const u32, expected: u32, count: u32, addr2: *const u
     const woken = wakeFutex(at, count, 0xFFFF_FFFF);
     var moved: u32 = 0;
     if (at != at2) {
+        // zlint ok: stops with the waiters
         while (moved < move_count) : (moved += 1) {
             const q = futexFind(at) orelse break;
             const t = queueHead(&q.waiters) orelse break;

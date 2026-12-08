@@ -14,7 +14,7 @@ comptime {
     _ = zdos;
 }
 
-pub const zdos_file_version = [4]u8{ 0, 3, 0, 0 };
+pub const zdos_file_version = [4]u8{ 0, 4, 0, 0 };
 
 pub const zdos_program_flags = zdos.ProgramFlags{ .kind = .gui, .dpi = .aware };
 // ZDOS 0.3's: ZWIN and what came with it
@@ -1032,7 +1032,7 @@ var messages: [max_messages]?Message = @splat(null);
 var next_message: u32 = 1;
 
 fn listenerOf(name: []const u8) ?usize {
-    for (listeners) |l| if (l) |x| if (std.ascii.eqlIgnoreCase(x.name[0..x.len], name)) return x.slot;
+    for (listeners[0..]) |l| if (l) |x| if (std.ascii.eqlIgnoreCase(x.name[0..x.len], name)) return x.slot;
     return null;
 }
 
@@ -1078,7 +1078,7 @@ fn messageOp(i: usize, r: *const zwin.Request) ?zwin.Reply {
             // a free place, else the oldest's:
             var at: usize = 0;
             var oldest: u32 = std.math.maxInt(u32);
-            for (messages, 0..) |m, k| {
+            for (messages[0..], 0..) |m, k| {
                 const id = if (m) |x| x.id else 0;
                 if (id < oldest) {
                     oldest = id;

@@ -139,7 +139,7 @@ Saving rewrites only the paragraphs that changed; everything else in the file st
 
 ## RTLAT
 
-`RTLAT [-t THREADS] [-i US] [-l LOOPS] [-p PRIO] [-r] [-a CORE] [-h US] [-q]`: how late periodic wake-ups run, as Linux's cyclictest (see [Real-Time](REALTIME.md)). Times are in microseconds.
+`RTLAT [-t THREADS] [-i US] [-l LOOPS] [-p PRIO] [-r] [-a CORE] [-h US] [-q] [-N]`: how late periodic wake-ups run, as Linux's cyclictest (see [Real-Time](REALTIME.md)). Times are in microseconds, with `-N` in nanoseconds.
 
 - `-t`: threads (1).
 - `-i`: the period (1000).

@@ -97,3 +97,60 @@ fn intelName(family: u32, model: u32) ?[]const u8 {
         else => null,
     };
 }
+
+// HOW IDLE CORES WAIT (/dev/latmode)
+// hlt: the CPU may sleep deep, waking takes 20 us to about
+// 1 ms; mwait: C1, a few us; poll: a busy wait, at once
+// but the core never rests
+
+pub const IdleMode = enum(u8) { hlt, mwait, poll };
+
+var idle_mode: IdleMode = .hlt;
+var idle_line: [64]u8 align(64) = undefined; // never written: only interrupts wake mwait
+
+pub fn idleMode() IdleMode {
+    return @atomicLoad(IdleMode, &idle_mode, .monotonic);
+}
+
+// The mode set (mwait without MONITOR/MWAIT: hlt)
+pub fn setIdleMode(mode: IdleMode) IdleMode {
+    const has_mwait = cpuid(1, 0)[2] & (1 << 3) != 0;
+    const m: IdleMode = if (mode == .mwait and !has_mwait) .hlt else mode;
+    @atomicStore(IdleMode, &idle_mode, m, .monotonic);
+    return m;
+}
+
+// The idle task: until the next interrupt (poll: one pause)
+pub fn idleWait() void {
+    switch (idleMode()) {
+        .hlt => asm volatile ("sti; hlt" ::: "memory"),
+        .mwait => {
+            const line = @intFromPtr(&idle_line);
+            if (@import("builtin").cpu.arch == .x86_64) {
+                asm volatile ("monitor"
+                    :
+                    : [a] "{rax}" (line),
+                      [c] "{ecx}" (@as(u32, 0)),
+                      [d] "{edx}" (@as(u32, 0)),
+                    : "memory"
+                );
+            } else {
+                asm volatile ("monitor"
+                    :
+                    : [a] "{eax}" (line),
+                      [c] "{ecx}" (@as(u32, 0)),
+                      [d] "{edx}" (@as(u32, 0)),
+                    : "memory"
+                );
+            }
+            // hint 0: C1; sti lets an interrupt end it
+            asm volatile ("sti; mwait"
+                :
+                : [a] "{eax}" (@as(u32, 0)),
+                  [c] "{ecx}" (@as(u32, 0)),
+                : "memory"
+            );
+        },
+        .poll => asm volatile ("sti; pause" ::: "memory"),
+    }
+}

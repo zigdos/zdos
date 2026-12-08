@@ -79,7 +79,7 @@ const max_started = 16;
 var started: [max_started]struct { name: [32]u8 = undefined, len: usize = 0, id: u32 = 0 } = @splat(.{});
 
 fn slotOf(name: []const u8) ?usize {
-    for (started, 0..) |s, i| {
+    for (&started, 0..) |*s, i| {
         if (s.id != 0 and std.ascii.eqlIgnoreCase(s.name[0..s.len], name)) return i;
     }
     return null;
@@ -96,7 +96,7 @@ fn taskOf(name: []const u8) ?u32 {
 }
 
 fn remember(name: []const u8, id: u32) void {
-    const i = slotOf(name) orelse for (started, 0..) |s, k| {
+    const i = slotOf(name) orelse for (&started, 0..) |*s, k| {
         if (s.id == 0 or tasks.hasEnded(s.id)) break k;
     } else return;
     const n = @min(name.len, started[i].name.len);

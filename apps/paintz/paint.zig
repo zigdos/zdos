@@ -276,7 +276,7 @@ pub const Stroke = struct {
             if (!w.dirty) continue;
             w.dirty = false;
             const t = s.doc.tileOf(s.layer, w.tx, w.ty) catch continue;
-            for (t, w.before, w.cov) |*o, b, c| {
+            for (t, w.before[0..], w.cov[0..]) |*o, b, c| {
                 if (c == 0) {
                     o.* = b;
                     continue;

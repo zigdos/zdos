@@ -441,7 +441,9 @@ fn macSlot(ifc: i32, mac: [*]const u8) i32 {
 
 fn macFind(ifc: i32, mac: [*]const u8) i32 {
     const i = macSlot(ifc, mac);
-    return if (i >= 0 and sysNow() -% macs[ix(i)].seen < BRIDGE_AGE_MS) i else -1;
+    if (i < 0) return -1;
+    const k = ix(i); // macs[ix(i)] copies the table
+    return if (sysNow() -% macs[k].seen < BRIDGE_AGE_MS) i else -1;
 }
 
 // Its slot, a free one, else the oldest
@@ -456,14 +458,15 @@ fn macLearn(ifc: i32, mac: [*]const u8, card: i32) void {
         slot = 0;
         i = 1;
         while (i < BRIDGE_MACS) : (i += 1) {
-            if (now -% macs[i].seen > now -% macs[ix(slot)].seen) slot = @intCast(i);
+            if (now -% macs[i].seen > now -% macs[@intCast(slot)].seen) slot = @intCast(i);
         }
     }
-    arch_z.MEMCPY(&macs[ix(slot)].mac, mac, ethernet_p.ETH_HWADDR_LEN);
-    macs[ix(slot)].used = 1;
-    macs[ix(slot)].iface = @intCast(ifc);
-    macs[ix(slot)].card = @intCast(card);
-    macs[ix(slot)].seen = now;
+    const m = &macs[ix(slot)];
+    arch_z.MEMCPY(&m.mac, mac, ethernet_p.ETH_HWADDR_LEN);
+    m.used = 1;
+    m.iface = @intCast(ifc);
+    m.card = @intCast(card);
+    m.seen = now;
 }
 
 // To every port but `from` (-1: all)
@@ -491,8 +494,9 @@ fn bridgeInput(b: *Iface, card: i32, frame: [*]const u8, len: usize) void {
     const at = macFind(self, dst);
     if (at < 0) {
         flood(b, card, frame, len);
-    } else if (@as(i32, macs[ix(at)].card) != card) {
-        _ = net.linkSend(macs[ix(at)].card, frame, len);
+    } else {
+        const to = macs[@intCast(at)].card;
+        if (@as(i32, to) != card) _ = net.linkSend(to, frame, len);
     } // else: on the segment it came from
 }
 
@@ -501,7 +505,7 @@ fn bridgeOutput(b: *Iface, frame: [*]const u8, len: usize) void {
     if (at < 0) {
         flood(b, -1, frame, len);
     } else {
-        _ = net.linkSend(macs[ix(at)].card, frame, len);
+        _ = net.linkSend(macs[@intCast(at)].card, frame, len);
     }
 }
 
@@ -760,11 +764,12 @@ pub fn pingObject(n: i32) *const anyopaque {
 
 // Its state; with an answer, what it says
 pub fn pingResult(n: i32, out: *PingReply) i32 {
-    out.rtt = pings[ix(n)].rtt;
-    out.from = pings[ix(n)].from;
-    out.ttl = pings[ix(n)].ttl;
-    out.bytes = pings[ix(n)].bytes;
-    return pings[ix(n)].state;
+    const p = &pings[ix(n)]; // pings[ix(n)].x copies the table
+    out.rtt = p.rtt;
+    out.from = p.from;
+    out.ttl = p.ttl;
+    out.bytes = p.bytes;
+    return p.state;
 }
 
 pub fn pingEnd(n: i32) void {

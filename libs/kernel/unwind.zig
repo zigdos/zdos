@@ -124,7 +124,7 @@ pub fn RtlDeleteFunctionTable(list: ?[*]const RF) callconv(cc) u8 {
 fn tableOf(pc: usize) ?Table {
     tables_lock.take();
     defer tables_lock.give();
-    for (tables) |t| if (t) |x| if (pc >= x.lo and pc < x.hi) return x;
+    for (tables[0..]) |t| if (t) |x| if (pc >= x.lo and pc < x.hi) return x;
     return null;
 }
 
@@ -342,7 +342,7 @@ fn currentCtx() ?*Ctx {
     const me = threads.GetCurrentThreadId();
     current_lock.take();
     defer current_lock.give();
-    for (current) |c| if (c) |x| if (x.thread == me) return x.ctx;
+    for (current[0..]) |c| if (c) |x| if (x.thread == me) return x.ctx;
     return null;
 }
 
