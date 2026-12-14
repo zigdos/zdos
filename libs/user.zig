@@ -3374,5 +3374,5 @@ pub fn zdos_user_drag(data: ?[*]const u8, len: usize, effects: DWORD, format: DW
 // exported, except in zig build test (where every library's would
 // clash):
 comptime {
-    if (!@import("builtin").is_test) @export(&zdos_library, .{ .name = "zdos_library" });
+    if (!@import("builtin").is_test) @export(zdos.named(Api, zdos_library), .{ .name = "zdos_library" });
 }

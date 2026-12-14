@@ -432,5 +432,5 @@ fn DwmDefWindowProc(_: HWND, _: u32, _: usize, _: isize, result: ?*isize) callco
 // exported, except in zig build test (where every library's would
 // clash):
 comptime {
-    if (!@import("builtin").is_test) @export(&zdos_library, .{ .name = "zdos_library" });
+    if (!@import("builtin").is_test) @export(zdos.named(Api, zdos_library), .{ .name = "zdos_library" });
 }

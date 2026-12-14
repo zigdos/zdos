@@ -36,5 +36,5 @@ pub const zdos_library: Api = blk: {
 // exported, except in zig build test (where every library's would
 // clash):
 comptime {
-    if (!@import("builtin").is_test) @export(&zdos_library, .{ .name = "zdos_library" });
+    if (!@import("builtin").is_test) @export(zdos.named(Api, zdos_library), .{ .name = "zdos_library" });
 }

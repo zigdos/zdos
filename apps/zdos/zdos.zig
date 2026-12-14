@@ -50,6 +50,7 @@ pub const zwin = @import("zwin.zig");
 pub const display = @import("display.zig");
 pub const system = @import("system.zig");
 pub const net = @import("net.zig");
+pub const freetype = @import("freetype.zig");
 pub const win32 = @import("win32/win32.zig");
 pub const wsp = @import("win32/wsp.zig");
 pub const gdi_api = @import("win32/gdi_api.zig");
@@ -903,6 +904,58 @@ pub fn tlsStart() bool {
     }
     api.threads.set_thread_pointer(tp);
     return true;
+}
+
+// LIBRARY NAMES: a library table, then "ZNAM" and an X(name) line per
+// slot, the layout of C libraries (sdk/src/zdos_exports.h). The slot
+// count doesn't cover them, so callers by slot never see them; KERNEL
+// finds Windows imports and GetProcAddress names through them.
+pub const names_magic: usize = 0x4D414E5A; // "ZNAM"
+
+pub fn Named(comptime Table: type) type {
+    return extern struct { api: Table, magic: usize, names: [*:0]const u8 };
+}
+
+// Table with the names of its fields, for @export as zdos_library:
+pub fn named(comptime Table: type, comptime value: Table) *const Named(Table) {
+    return namedAs(Table, value, comptime fieldNames(Table));
+}
+
+// The same with the names given (a table of a function array):
+pub fn namedAs(comptime Table: type, comptime value: Table, comptime list: []const []const u8) *const Named(Table) {
+    return &struct {
+        const named_value: Named(Table) = .{ .api = value, .magic = names_magic, .names = namesText(list) };
+    }.named_value;
+}
+
+fn fieldNames(comptime Table: type) []const []const u8 {
+    const fields = @typeInfo(Table).@"struct".fields[1..];
+    var list: [fields.len][]const u8 = undefined;
+    for (fields, 0..) |f, i| list[i] = f.name;
+    const done = list;
+    return &done;
+}
+
+fn namesText(comptime list: []const []const u8) [*:0]const u8 {
+    const len = comptime blk: {
+        var n: usize = 0;
+        for (list) |name| n += name.len + 4;
+        break :blk n;
+    };
+    return &struct {
+        const text: [len:0]u8 = blk: {
+            @setEvalBranchQuota(100 * len + 1000);
+            var b: [len:0]u8 = undefined;
+            var i: usize = 0;
+            for (list) |name| {
+                const line = "X(" ++ name ++ ")\n";
+                @memcpy(b[i..][0..line.len], line);
+                i += line.len;
+            }
+            b[len] = 0;
+            break :blk b;
+        };
+    }.text;
 }
 
 // A Zig library (no main; it exports zdos_library): run once per load.

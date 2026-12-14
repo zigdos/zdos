@@ -37,7 +37,12 @@ comptime {
 
 pub export const zdos_library_shared: u8 = 1;
 
-pub export const zdos_library: zc.Api = .{
+// Exported with its names (zdos.named):
+comptime {
+    if (!@import("builtin").is_test) @export(zdos.named(zc.Api, zdos_library), .{ .name = "zdos_library" });
+}
+
+pub const zdos_library: zc.Api = .{
     .slots = abi.slotsOf(zc.Api),
     .sha256 = sha256,
     .sha256_init = sha256Init,

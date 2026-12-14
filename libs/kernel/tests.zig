@@ -121,3 +121,17 @@ test "Unicode: composed forms, character types" {
     try t.ok(types[1] & 0x4 != 0); // C1_DIGIT
     try t.ok(types[2] & 0x48 == 0x48); // C1_SPACE | C1_BLANK
 }
+
+test "names: functions found through the names in the library" {
+    t.host();
+    const h = lib.GetModuleHandleA("kernel32.dll");
+    try t.ok(h != 0);
+    // first, middle, and last names of the sorted index:
+    try t.eq(@intFromPtr(lib.AcquireSRWLockExclusive), @intFromPtr(lib.GetProcAddress(h, "AcquireSRWLockExclusive")));
+    try t.eq(@intFromPtr(lib.GetProcAddress), @intFromPtr(lib.GetProcAddress(h, "GetProcAddress")));
+    try t.eq(@intFromPtr(lib.zdos_current_fiber), @intFromPtr(lib.GetProcAddress(h, "zdos_current_fiber")));
+    // the same module through an API set:
+    try t.eq(h, lib.GetModuleHandleA("api-ms-win-core-libraryloader-l1-2-0.dll"));
+    // a name nowhere (no partner loaded for it):
+    try t.ok(lib.GetProcAddress(h, "NoSuchFunctionAnywhere") == null);
+}

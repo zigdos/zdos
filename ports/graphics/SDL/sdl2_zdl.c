@@ -20,9 +20,18 @@ enum { zdos_sdl2_count = 0
 };
 #undef SDL_DYNAPI_PROC
 
+/* The names after the slots, as zdos_exports.h has them: */
+#define SDL_DYNAPI_PROC(rc, fn, params, args, ret) "X(" #fn ")\n"
+static const char zdos_sdl2_names[] =
+#include "dynapi/SDL_dynapi_procs.h"
+    "";
+#undef SDL_DYNAPI_PROC
+
 #define SDL_DYNAPI_PROC(rc, fn, params, args, ret) (const void *)fn,
 const void *const zdos_library[] = {
     (const void *)(uintptr_t)zdos_sdl2_count,
 #include "dynapi/SDL_dynapi_procs.h"
+    (const void *)(uintptr_t)0x4D414E5AU, /* "ZNAM" */
+    zdos_sdl2_names,
 };
 #undef SDL_DYNAPI_PROC

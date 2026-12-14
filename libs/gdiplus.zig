@@ -2386,5 +2386,5 @@ pub fn GdipCreateStreamOnFile(path: T.WS, access: u32, out: PP) callconv(cc) Sta
 // exported, except in zig build test (where every library's would
 // clash):
 comptime {
-    if (!@import("builtin").is_test) @export(&zdos_library, .{ .name = "zdos_library" });
+    if (!@import("builtin").is_test) @export(zdos.named(Api, zdos_library), .{ .name = "zdos_library" });
 }

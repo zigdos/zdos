@@ -1,5 +1,5 @@
 // THE PROGRAM AND THE SYSTEM: modules (Windows' DLL names as ZDOS's
-// libraries, functions found by name through their exports.def),
+// libraries, functions found through the names in them),
 // the command line, variables, system information, the version,
 // exceptions without SEH, atoms
 const std = @import("std");
@@ -28,66 +28,70 @@ const CA = ?[*:0]const u8;
 
 pub const program_module: HANDLE = 1;
 
-const Known = struct { dll: []const u8, zdl: []const u8, names: []const u8 };
+// Windows DLL names served by ZDOS libraries (the function names are
+// in the libraries: zdos.named)
+const Known = struct { dll: []const u8, zdl: []const u8 };
 const known = [_]Known{
-    .{ .dll = "KERNEL32", .zdl = "KERNEL", .names = @embedFile("exports.def") },
-    .{ .dll = "KERNELBASE", .zdl = "KERNEL", .names = @embedFile("exports.def") },
-    .{ .dll = "NTDLL", .zdl = "KERNEL", .names = @embedFile("exports.def") },
-    .{ .dll = "USER32", .zdl = "USER", .names = @embedFile("../user/exports.def") },
-    .{ .dll = "GDI32", .zdl = "GDI", .names = @embedFile("../gdi/exports.def") },
-    .{ .dll = "WINSPOOL", .zdl = "GDI", .names = @embedFile("../gdi/exports.def") },
-    .{ .dll = "GDIPLUS", .zdl = "GDIPLUS", .names = @embedFile("../gdiplus/exports.def") },
-    .{ .dll = "COMCTL32", .zdl = "COMCTL", .names = @embedFile("../comctl/exports.def") },
-    .{ .dll = "OLE32", .zdl = "OLE", .names = @embedFile("../ole/exports.def") },
-    .{ .dll = "OLEAUT32", .zdl = "OLEAUT", .names = @embedFile("../oleaut/exports.def") },
-    .{ .dll = "COMBASE", .zdl = "OLE", .names = @embedFile("../ole/exports.def") },
-    .{ .dll = "RPCRT4", .zdl = "OLE", .names = @embedFile("../ole/exports.def") },
-    .{ .dll = "OLEACC", .zdl = "OLE", .names = @embedFile("../ole/exports.def") },
-    .{ .dll = "ADVAPI32", .zdl = "ADVAPI", .names = @embedFile("../advapi/exports.def") },
-    .{ .dll = "SHELL32", .zdl = "SHELL", .names = @embedFile("../shell/exports.def") },
-    .{ .dll = "MPR", .zdl = "SHELL", .names = @embedFile("../shell/exports.def") },
-    .{ .dll = "HHCTRL", .zdl = "SHELL", .names = @embedFile("../shell/exports.def") },
-    .{ .dll = "COMDLG32", .zdl = "COMDLG", .names = @embedFile("../comdlg/exports.def") },
-    .{ .dll = "UXTHEME", .zdl = "UXTHEME", .names = @embedFile("../uxtheme/exports.def") },
-    .{ .dll = "VERSION", .zdl = "VERSION", .names = @embedFile("../version/exports.def") },
-    .{ .dll = "SHLWAPI", .zdl = "SHLWAPI", .names = @embedFile("../shlwapi/exports.def") },
-    .{ .dll = "WINMM", .zdl = "WINMM", .names = @embedFile("../winmm/exports.def") },
-    .{ .dll = "WS2_32", .zdl = "WS2", .names = @embedFile("../ws2/exports.def") },
-    .{ .dll = "WSOCK32", .zdl = "WS2", .names = @embedFile("../ws2/exports.def") },
-    .{ .dll = "IPHLPAPI", .zdl = "WS2", .names = @embedFile("../ws2/exports.def") },
-    .{ .dll = "DNSAPI", .zdl = "WS2", .names = @embedFile("../ws2/exports.def") },
-    .{ .dll = "IMM32", .zdl = "USER", .names = @embedFile("../user/exports.def") },
-    .{ .dll = "MSFTEDIT", .zdl = "USER", .names = @embedFile("../user/exports.def") },
-    .{ .dll = "RICHED20", .zdl = "USER", .names = @embedFile("../user/exports.def") },
-    .{ .dll = "RICHED32", .zdl = "USER", .names = @embedFile("../user/exports.def") },
-    .{ .dll = "DWMAPI", .zdl = "UXTHEME", .names = @embedFile("../uxtheme/exports.def") },
-    .{ .dll = "SHCORE", .zdl = "SHLWAPI", .names = @embedFile("../shlwapi/exports.def") },
-    .{ .dll = "MSIMG32", .zdl = "GDI", .names = @embedFile("../gdi/exports.def") },
-    .{ .dll = "USP10", .zdl = "GDI", .names = @embedFile("../gdi/exports.def") },
-    .{ .dll = "BCRYPT", .zdl = "ADVAPI", .names = @embedFile("../advapi/exports.def") },
-    .{ .dll = "USERENV", .zdl = "ADVAPI", .names = @embedFile("../advapi/exports.def") },
-    .{ .dll = "WTSAPI32", .zdl = "ADVAPI", .names = @embedFile("../advapi/exports.def") },
-    .{ .dll = "NETAPI32", .zdl = "ADVAPI", .names = @embedFile("../advapi/exports.def") },
-    .{ .dll = "CRYPT32", .zdl = "ADVAPI", .names = @embedFile("../advapi/exports.def") },
-    .{ .dll = "DBGHELP", .zdl = "KERNEL", .names = @embedFile("exports.def") },
-    .{ .dll = "WININET", .zdl = "WININET", .names = @embedFile("../wininet/exports.def") },
-    .{ .dll = "AVRT", .zdl = "KERNEL", .names = @embedFile("exports.def") },
-    .{ .dll = "TAPI32", .zdl = "LEGACY", .names = @embedFile("../legacy/exports.def") },
-    .{ .dll = "SECHOST", .zdl = "ADVAPI", .names = @embedFile("../advapi/exports.def") },
-    .{ .dll = "MSWSOCK", .zdl = "WS2", .names = @embedFile("../ws2/exports.def") },
-    .{ .dll = "MSACM32", .zdl = "WINMM", .names = @embedFile("../winmm/exports.def") },
-    .{ .dll = "DINPUT8", .zdl = "DINPUT", .names = @embedFile("../dinput/exports.def") },
-    .{ .dll = "DINPUT", .zdl = "DINPUT", .names = @embedFile("../dinput/exports.def") },
-    .{ .dll = "XINPUT1_4", .zdl = "XINPUT", .names = @embedFile("../xinput/exports.def") },
-    .{ .dll = "XINPUT1_3", .zdl = "XINPUT", .names = @embedFile("../xinput/exports.def") },
-    .{ .dll = "XINPUT1_2", .zdl = "XINPUT", .names = @embedFile("../xinput/exports.def") },
-    .{ .dll = "XINPUT1_1", .zdl = "XINPUT", .names = @embedFile("../xinput/exports.def") },
-    .{ .dll = "XINPUT9_1_0", .zdl = "XINPUT", .names = @embedFile("../xinput/exports.def") },
-    .{ .dll = "DSOUND", .zdl = "DSOUND", .names = @embedFile("../dsound/exports.def") },
-    .{ .dll = "DDRAW", .zdl = "DDRAW", .names = @embedFile("../ddraw/exports.def") },
+    .{ .dll = "KERNEL32", .zdl = "KERNEL" },
+    .{ .dll = "KERNELBASE", .zdl = "KERNEL" },
+    .{ .dll = "NTDLL", .zdl = "KERNEL" },
+    .{ .dll = "USER32", .zdl = "USER" },
+    .{ .dll = "GDI32", .zdl = "GDI" },
+    .{ .dll = "WINSPOOL", .zdl = "GDI" },
+    .{ .dll = "GDIPLUS", .zdl = "GDIPLUS" },
+    .{ .dll = "COMCTL32", .zdl = "COMCTL" },
+    .{ .dll = "OLE32", .zdl = "OLE" },
+    .{ .dll = "OLEAUT32", .zdl = "OLEAUT" },
+    .{ .dll = "COMBASE", .zdl = "OLE" },
+    .{ .dll = "RPCRT4", .zdl = "OLE" },
+    .{ .dll = "OLEACC", .zdl = "OLE" },
+    .{ .dll = "ADVAPI32", .zdl = "ADVAPI" },
+    .{ .dll = "SHELL32", .zdl = "SHELL" },
+    .{ .dll = "MPR", .zdl = "SHELL" },
+    .{ .dll = "HHCTRL", .zdl = "SHELL" },
+    .{ .dll = "COMDLG32", .zdl = "COMDLG" },
+    .{ .dll = "UXTHEME", .zdl = "UXTHEME" },
+    .{ .dll = "VERSION", .zdl = "VERSION" },
+    .{ .dll = "SHLWAPI", .zdl = "SHLWAPI" },
+    .{ .dll = "WINMM", .zdl = "WINMM" },
+    .{ .dll = "WS2_32", .zdl = "WS2" },
+    .{ .dll = "WSOCK32", .zdl = "WS2" },
+    .{ .dll = "IPHLPAPI", .zdl = "WS2" },
+    .{ .dll = "DNSAPI", .zdl = "WS2" },
+    .{ .dll = "IMM32", .zdl = "USER" },
+    .{ .dll = "MSFTEDIT", .zdl = "USER" },
+    .{ .dll = "RICHED20", .zdl = "USER" },
+    .{ .dll = "RICHED32", .zdl = "USER" },
+    .{ .dll = "DWMAPI", .zdl = "UXTHEME" },
+    .{ .dll = "SHCORE", .zdl = "SHLWAPI" },
+    .{ .dll = "MSIMG32", .zdl = "GDI" },
+    .{ .dll = "USP10", .zdl = "GDI" },
+    .{ .dll = "BCRYPT", .zdl = "ADVAPI" },
+    .{ .dll = "USERENV", .zdl = "ADVAPI" },
+    .{ .dll = "WTSAPI32", .zdl = "ADVAPI" },
+    .{ .dll = "NETAPI32", .zdl = "ADVAPI" },
+    .{ .dll = "CRYPT32", .zdl = "ADVAPI" },
+    .{ .dll = "DBGHELP", .zdl = "KERNEL" },
+    .{ .dll = "WININET", .zdl = "WININET" },
+    .{ .dll = "AVRT", .zdl = "KERNEL" },
+    .{ .dll = "TAPI32", .zdl = "LEGACY" },
+    .{ .dll = "SECHOST", .zdl = "ADVAPI" },
+    .{ .dll = "MSWSOCK", .zdl = "WS2" },
+    .{ .dll = "MSACM32", .zdl = "WINMM" },
+    .{ .dll = "DINPUT8", .zdl = "DINPUT" },
+    .{ .dll = "DINPUT", .zdl = "DINPUT" },
+    .{ .dll = "XINPUT1_4", .zdl = "XINPUT" },
+    .{ .dll = "XINPUT1_3", .zdl = "XINPUT" },
+    .{ .dll = "XINPUT1_2", .zdl = "XINPUT" },
+    .{ .dll = "XINPUT1_1", .zdl = "XINPUT" },
+    .{ .dll = "XINPUT9_1_0", .zdl = "XINPUT" },
+    .{ .dll = "DSOUND", .zdl = "DSOUND" },
+    .{ .dll = "DDRAW", .zdl = "DDRAW" },
 };
 
-const Module = struct { name: [16]u8, name_len: usize, table: HANDLE, names: ?[]const u8, handle: HANDLE };
+// A library loaded: its table and its names sorted (slot numbers)
+const Module = struct { name: [16]u8, name_len: usize, table: HANDLE, index: []const Entry, handle: HANDLE };
+const Entry = struct { name: []const u8, slot: u32 };
 
 // A library's handle: "MZ", the PE header at 0x40, no sections,
 // every data directory empty (0: its tables at the handle, read as
@@ -120,10 +124,10 @@ fn peHeader() ?HANDLE {
 var lock: kern.Lock = .{};
 var modules: std.ArrayListUnmanaged(Module) = .empty;
 
-// "C:\x\User32.dll" as USER32, then as ZDOS's name (USER);
-// the API sets ("api-ms-win-core-file-l1-2-0"): KERNEL's, COM's and
-// the Windows Runtime's OLE's
-fn libraryName(path: []const u8, buf: *[64]u8) ?struct { zdl: []const u8, names: ?[]const u8 } {
+// "C:\x\User32.dll" as USER32, then as the ZDOS name (USER); the
+// API sets ("api-ms-win-core-file-l1-2-0"): KERNEL, and OLE for COM
+// and the Windows Runtime
+fn libraryName(path: []const u8, buf: *[64]u8) ?struct { zdl: []const u8, known: bool } {
     var base = path;
     if (std.mem.lastIndexOfAny(u8, base, "\\/:")) |i| base = base[i + 1 ..];
     if (std.mem.lastIndexOfScalar(u8, base, '.')) |i| base = base[0..i];
@@ -131,12 +135,12 @@ fn libraryName(path: []const u8, buf: *[64]u8) ?struct { zdl: []const u8, names:
     for (base, 0..) |c, i| buf[i] = std.ascii.toUpper(c);
     const up = buf[0..base.len];
     if (std.mem.startsWith(u8, up, "API-MS-WIN-CORE-COM-") or std.mem.startsWith(u8, up, "API-MS-WIN-CORE-WINRT-"))
-        return .{ .zdl = "OLE", .names = @embedFile("../ole/exports.def") };
-    if (std.mem.startsWith(u8, up, "API-MS-WIN-CORE-")) return .{ .zdl = "KERNEL", .names = known[0].names };
-    for (known) |kn| if (std.mem.eql(u8, up, kn.dll) or std.mem.eql(u8, up, kn.zdl)) return .{ .zdl = kn.zdl, .names = kn.names };
-    // a ZDL's own name: Module.name's 16 at most:
+        return .{ .zdl = "OLE", .known = true };
+    if (std.mem.startsWith(u8, up, "API-MS-WIN-CORE-")) return .{ .zdl = "KERNEL", .known = true };
+    for (known) |kn| if (std.mem.eql(u8, up, kn.dll) or std.mem.eql(u8, up, kn.zdl)) return .{ .zdl = kn.zdl, .known = true };
+    // a ZDL name, 16 characters at most (Module.name):
     if (up.len > 16) return null;
-    return .{ .zdl = up, .names = null };
+    return .{ .zdl = up, .known = false };
 }
 
 fn load(path: []const u8, only_loaded: bool) HANDLE {
@@ -151,9 +155,11 @@ fn load(path: []const u8, only_loaded: bool) HANDLE {
         return m.handle;
     };
     lock.give();
+    // GetModuleHandle: known libraries are loaded on the way,
+    // others only found if loaded:
     const table: HANDLE = if (std.mem.eql(u8, lib.zdl, "KERNEL"))
-        @intFromPtr(&kern.zdos_library)
-    else if (only_loaded and lib.names == null) {
+        @intFromPtr(zdos.named(@TypeOf(kern.zdos_library), kern.zdos_library))
+    else if (only_loaded and !lib.known) {
         kern.setError(E.MOD_NOT_FOUND);
         return 0;
     } else @intFromPtr(zdos.loadLibrary(lib.zdl) catch {
@@ -164,10 +170,10 @@ fn load(path: []const u8, only_loaded: bool) HANDLE {
         kern.setError(E.NOT_ENOUGH_MEMORY);
         return 0;
     };
-    var m: Module = .{ .name = undefined, .name_len = lib.zdl.len, .table = table, .names = lib.names orelse ownNames(table), .handle = handle };
+    var m: Module = .{ .name = undefined, .name_len = lib.zdl.len, .table = table, .index = indexOf(table), .handle = handle };
     @memcpy(m.name[0..lib.zdl.len], lib.zdl);
     lock.take();
-    // loaded meanwhile by another thread: that one's handle:
+    // loaded meanwhile by another thread: its handle:
     for (modules.items) |o| if (std.mem.eql(u8, o.name[0..o.name_len], lib.zdl)) {
         lock.give();
         return o.handle;
@@ -177,14 +183,47 @@ fn load(path: []const u8, only_loaded: bool) HANDLE {
     return handle;
 }
 
-// A C library's names (zdos_exports.h): past its slots, "ZNAM" and
-// its X(function) list
-fn ownNames(table: HANDLE) ?[]const u8 {
+// The names past a library table: "ZNAM" and an X(function) line per
+// slot (zdos.named, sdk/src/zdos_exports.h); null without them
+fn namesOf(table: HANDLE) ?[]const u8 {
     const t: [*]const usize = @ptrFromInt(table);
     const n = t[0];
-    if (n == 0 or n > 4096 or t[n + 1] != 0x4D414E5A) return null;
+    if (n == 0 or n > 4096 or t[n + 1] != zdos.names_magic) return null;
     const p: [*:0]const u8 = @ptrFromInt(t[n + 2]);
     return std.mem.span(p);
+}
+
+// The names sorted with their slots, for binary search (empty without
+// names or memory: nothing found by name then)
+fn indexOf(table: HANDLE) []const Entry {
+    const names = namesOf(table) orelse return &.{};
+    var count: usize = 0;
+    var lines = std.mem.tokenizeAny(u8, names, "\r\n");
+    while (lines.next()) |raw| {
+        if (isEntry(std.mem.trim(u8, raw, " \t"))) count += 1;
+    }
+    const index = a.alloc(Entry, count) catch return &.{};
+    var slot: u32 = 1;
+    lines.reset();
+    while (lines.next()) |raw| {
+        const line = std.mem.trim(u8, raw, " \t");
+        if (!isEntry(line)) continue;
+        index[slot - 1] = .{ .name = line[2 .. line.len - 1], .slot = slot };
+        slot += 1;
+    }
+    std.mem.sort(Entry, index, {}, struct {
+        fn less(_: void, x: Entry, y: Entry) bool {
+            return std.mem.lessThan(u8, x.name, y.name);
+        }
+    }.less);
+    return index;
+}
+
+fn loaded(zdl: []const u8) ?Module {
+    lock.take();
+    defer lock.give();
+    for (modules.items) |m| if (std.mem.eql(u8, m.name[0..m.name_len], zdl)) return m;
+    return null;
 }
 
 fn moduleOf(h: HANDLE) ?Module {
@@ -286,7 +325,7 @@ pub fn FreeLibraryAndExitThread(_: HANDLE, code: DWORD) callconv(cc) noreturn {
     threads.ExitThread(code);
 }
 
-// FUNCTIONS: by name through the library's exports.def (its slot),
+// FUNCTIONS: by name through the names in the library (its slot),
 // else in its partner ZDL: Windows has them in this DLL, ZDOS in that
 // one (USER32's DrawText in GDI, KERNEL32's Reg* in ADVAPI ...); by
 // number (ordinal) through the DLL's numbers (ordinals.zig)
@@ -301,36 +340,70 @@ const partners = [_]struct { zdl: []const u8, also: []const []const u8 }{
 };
 
 fn slotOf(m: Module, want: []const u8) ?*anyopaque {
-    const names = m.names orelse return null;
     const table: [*]const usize = @ptrFromInt(m.table);
-    var slot: usize = 1;
-    var lines = std.mem.tokenizeAny(u8, names, "\r\n");
-    while (lines.next()) |raw| {
-        const line = std.mem.trim(u8, raw, " \t");
-        if (!isEntry(line)) continue;
-        if (std.mem.eql(u8, line[2 .. line.len - 1], want)) {
-            if (slot > table[0]) return null;
-            return @ptrFromInt(table[slot]);
+    var lo: usize = 0;
+    var hi: usize = m.index.len;
+    while (lo < hi) {
+        const mid = lo + (hi - lo) / 2;
+        switch (std.mem.order(u8, m.index[mid].name, want)) {
+            .lt => lo = mid + 1,
+            .gt => hi = mid,
+            .eq => {
+                const slot = m.index[mid].slot;
+                return if (slot > table[0]) null else @ptrFromInt(table[slot]);
+            },
         }
-        slot += 1;
     }
     return null;
 }
 
-// In a ZDL's exports.def text (without loading it)
+// PARTNER NAMES: hashes of the names a partner library has (from its
+// type in the zdos module), so a miss loads a partner only where the
+// name may be; partners already loaded are searched directly
+
+fn nameHash(s: []const u8) u32 {
+    return std.hash.Fnv1a_32.hash(s);
+}
+
+fn hashesOf(comptime Api: type) []const u32 {
+    const fields = @typeInfo(Api).@"struct".fields[1..];
+    return &struct {
+        const sorted: [fields.len]u32 = blk: {
+            @setEvalBranchQuota(400 * fields.len + 1000);
+            var h: [fields.len]u32 = undefined;
+            for (fields, 0..) |f, i| h[i] = nameHash(f.name);
+            std.mem.sort(u32, &h, {}, std.sort.asc(u32));
+            break :blk h;
+        };
+    }.sorted;
+}
+
+const partner_names = [_]struct { zdl: []const u8, hashes: []const u32 }{
+    .{ .zdl = "GDI", .hashes = hashesOf(zdos.gdi_api.Api) },
+    .{ .zdl = "LEGACY", .hashes = hashesOf(zdos.legacy_api.Api) },
+    .{ .zdl = "ADVAPI", .hashes = hashesOf(zdos.advapi_api.Api) },
+    .{ .zdl = "WINMM", .hashes = hashesOf(zdos.winmm_api.Api) },
+    .{ .zdl = "USER", .hashes = hashesOf(zdos.user_api.Api) },
+    .{ .zdl = "SHLWAPI", .hashes = hashesOf(zdos.shlwapi_api.Api) },
+    .{ .zdl = "VERSION", .hashes = hashesOf(zdos.version_api.Api) },
+    .{ .zdl = "SHELL", .hashes = hashesOf(zdos.shell_api.Api) },
+    .{ .zdl = "OLE", .hashes = hashesOf(zdos.ole_api.Api) },
+};
+
+// Whether partner zdl may have the name (without loading it):
 fn listed(zdl: []const u8, want: []const u8) bool {
-    const names = for (known) |kn| {
-        if (std.mem.eql(u8, kn.zdl, zdl)) break kn.names;
-    } else return false;
-    var lines = std.mem.tokenizeAny(u8, names, "\r\n");
-    while (lines.next()) |raw| {
-        const line = std.mem.trim(u8, raw, " \t");
-        if (isEntry(line) and std.mem.eql(u8, line[2 .. line.len - 1], want)) return true;
-    }
+    for (partner_names) |p| if (std.mem.eql(u8, p.zdl, zdl)) {
+        const h = nameHash(want);
+        return std.sort.binarySearch(u32, p.hashes, h, struct {
+            fn order(x: u32, y: u32) std.math.Order {
+                return std.math.order(x, y);
+            }
+        }.order) != null;
+    };
     return false;
 }
 
-// exports.def's X(name), or P(name) (Windows' own programs' only)
+// An X(name) line, or P(name) (only for Windows programs)
 fn isEntry(line: []const u8) bool {
     return line.len > 3 and (std.mem.startsWith(u8, line, "X(") or std.mem.startsWith(u8, line, "P(")) and std.mem.endsWith(u8, line, ")");
 }
@@ -339,6 +412,10 @@ fn find(m: Module, want: []const u8) ?*anyopaque {
     if (slotOf(m, want)) |p| return p;
     for (partners) |pt| if (std.mem.eql(u8, m.name[0..m.name_len], pt.zdl)) {
         for (pt.also) |z| {
+            if (loaded(z)) |o| {
+                if (slotOf(o, want)) |p| return p;
+                continue;
+            }
             if (!listed(z, want)) continue;
             const t = load(z, false);
             if (t == 0) continue;

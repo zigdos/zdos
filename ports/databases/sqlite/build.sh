@@ -44,6 +44,10 @@ printf '#include "sqlite3ext.h"\n_Static_assert(sizeof(sqlite3_api_routines) / s
 zig cc -c -I"$AMALG" "$BUILD/count.c" -o "$BUILD/count.o" ||
     die "$FUNCS has $count functions, sqlite3_api_routines more: build.sh reads sqlite3ext.h wrong"
 
+# The names in SQLITE.ZDL: an X(name) line per slot (a slot with two
+# names: the first):
+sed 's/ .*//; s/.*/"X(&)\\n"/' "$FUNCS" >"$BUILD/sqlite3_names.h"
+
 # A file layer of ZDOS's (os_zdos.c), threads off (programs don't
 # share a connection), no WAL (no shared memory); JSON, math, FTS5 and
 # R*Tree in. Extension loading stays: its table is the export table.
@@ -64,7 +68,7 @@ for arch in $(arches "$@"); do
     mkdir -p "$obj"
     echo "=== SQLITE.ZDL for $arch ==="
     $STUBS SQLITE "$FUNCS" "$obj/libsqlite3.a"
-    $CC -Os $LIB_FLAGS $VERSION_FLAGS -I"$AMALG" -I"$PORT" -w -c "$PORT/sqlite_zdl.c" -o "$obj/sqlite_zdl.o"
+    $CC -Os $LIB_FLAGS $VERSION_FLAGS -I"$AMALG" -I"$PORT" -I"$BUILD" -w -c "$PORT/sqlite_zdl.c" -o "$obj/sqlite_zdl.o"
     $CC "$obj/sqlite_zdl.o" -o "$obj/SQLITE.ZDL"
     echo "=== SQLITE3.APP, SQLTEST.APP for $arch ==="
     $CC -Os $SHELL_FLAGS -I"$AMALG" -w "$AMALG/shell.c" "$obj/libsqlite3.a" -o "$obj/SQLITE3.APP"
