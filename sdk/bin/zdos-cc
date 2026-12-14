@@ -227,9 +227,27 @@ win32_runtime() {
             mv -f "$tmp" "$out"
         fi
     done
-    # Windows' import libraries' names for the ZDLs that hold them:
+    # Windows import library names for the ZDLs that hold them:
     for l in "${win32_aliases[@]}"; do
         [ -L "$dir/lib${l%%:*}.a" ] || ln -sf "lib${l##*:}.a" "$dir/lib${l%%:*}.a"
+    done
+}
+
+# ZDOS libraries C programs call by name (-lfreetype): import stubs
+# from the exports.def in libs/, in $cache/zdos
+zdos_libs=(FREETYPE:freetype)
+zdos_stubs() {
+    local dir=$1 l def out tmp
+    mkdir -p "$dir"
+    for l in "${zdos_libs[@]}"; do
+        def=$SDK/../libs/${l##*:}/exports.def
+        out=$dir/lib${l##*:}.a
+        [ -f "$def" ] || continue
+        if [ ! -f "$out" ] || [ "$def" -nt "$out" ]; then
+            tmp=$(mktemp "$dir/stubs.XXXXXX")
+            "$SDK/bin/zdos-stubs" --arch="$arch" "${l%%:*}" "$def" "$tmp" >/dev/null
+            mv -f "$tmp" "$out"
+        fi
     done
 }
 
@@ -304,10 +322,12 @@ if [ $win32 = 2 ]; then
     w16=1
 fi
 
-# The ports' libraries in build/sdk-ports, found as a system's
-# are (<SDL2/SDL.h>, -lSDL2). -isystem comes after a build's own
-# -I, so a port rebuilding itself takes its own headers; include/<arch>
-# first: headers that differ by CPU
+# Headers of the ZDOS libraries (<ft2build.h>), then the port libraries
+# in build/sdk-ports, found as system ones are (<SDL2/SDL.h>, -lSDL2).
+# -isystem comes after the -I of a build, so a port rebuilding itself
+# takes its own headers;
+# include/<arch> first: headers that differ by CPU
+cflags+=(-isystem "$SDK/include/freetype2")
 ports=${ZDOS_SDK_PORTS:-$SDK/../build/sdk-ports}
 [ -d "$ports/include/$arch" ] && cflags+=(-isystem "$ports/include/$arch")
 [ -d "$ports/include" ] && cflags+=(-isystem "$ports/include")
@@ -373,6 +393,8 @@ if [ -n "$kind" ]; then
     fi
     ldflags+=("$kobj")
 fi
+zdos_stubs "$cache/zdos"
+ldflags+=(-L"$cache/zdos")
 [ -d "$ports/lib/$arch" ] && ldflags+=(-L"$ports/lib/$arch")
 libs=("$cache/libzdos.a")
 [ $xlang = 1 ] && args+=(-x none) # the libraries are not sources
@@ -400,7 +422,7 @@ case ${out,,} in
             [ "${args[$i]}" = "-o$out" ] && args[$i]=-o$elf
         done
         zig cc "${cflags[@]}" -pie -nostdlib -Wl,-e,zdos_library -Wl,-u,zdos_library_init \
-            -Wl,-T,"$SDK/linkers/lib-$arch.ld" "${args[@]}" "$cache/libzdos.a"
+            -Wl,-T,"$SDK/linkers/lib-$arch.ld" -L"$cache/zdos" "${args[@]}" "$cache/libzdos.a"
         to_app "$elf" "$out"
         ;;
     *.app)

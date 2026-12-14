@@ -105,9 +105,7 @@ for arch in $(arches "$@"); do
     mkdir -p "$zlib_prefix/include" "$zlib_prefix/lib"
     cp "$ZIGDOS/build/sdk-ports/include/zlib.h" "$ZIGDOS/build/sdk-ports/include/zconf.h" "$zlib_prefix/include/"
     cp "$ZIGDOS/build/sdk-ports/lib/$arch/libz.a" "$zlib_prefix/lib/"
-    # FreeType, for the text (built first if missing):
-    need_port libs/freetype libfreetype.a FREETYPE.ZDL
-    # PNG, JPEG and curl's TLS from sdk-ports (built first if missing):
+    # PNG, JPEG, and the curl TLS from sdk-ports (built first if missing):
     lib=$ZIGDOS/build/sdk-ports/lib/$arch
     [ -f "$lib/libpng.a" ] || "$ZIGDOS/ports/graphics/libpng/build.sh" "$arch"
     [ -f "$lib/libjpeg.a" ] || "$ZIGDOS/ports/graphics/libjpeg/build.sh" "$arch"
@@ -142,13 +140,13 @@ for arch in $(arches "$@"); do
             >"$curl_prefix/lib/pkgconfig/libpng.pc"
         printf 'Name: libwebp\nDescription: libwebp port\nVersion: 1.6\nLibs: -lwebp\nCflags:\n' \
             >"$curl_prefix/lib/pkgconfig/libwebp.pc"
-        printf 'Name: freetype2\nDescription: FreeType port\nVersion: 2.15.0\nLibs: -lfreetype\nCflags: -I%s\n' \
-            "$ZIGDOS/build/sdk-ports/include/freetype2" >"$curl_prefix/lib/pkgconfig/freetype2.pc"
+        printf 'Name: freetype2\nDescription: FreeType (libs/freetype)\nVersion: 2.15.0\nLibs: -lfreetype\nCflags: -I%s\n' \
+            "$SDK/include/freetype2" >"$curl_prefix/lib/pkgconfig/freetype2.pc"
         grep -q '^#define USE_MBEDTLS 1' lib/curl_config.h || { echo "curl configured without mbedTLS"; exit 1; }
     ) >"$curl_obj/build.log" 2>&1 ||
         die "curl build failed for $arch; see $curl_obj/build.log"
     # nsgenbind runs on this machine: built with cc, as make would pass
-    # its command line's CC=zdos-cc on to it; NSBUILD_TARG= then skips it:
+    # CC=zdos-cc of its command line on to it; NSBUILD_TARG= then skips it:
     (
         cd "$SRC"
         make install --directory=buildsystem PREFIX="$SRC/inst-framebuffer" DESTDIR=

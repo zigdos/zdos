@@ -62,9 +62,9 @@ PCRE2_FLAGS="-O2 -w -DHAVE_CONFIG_H -DPCRE2_CODE_UNIT_WIDTH=8 -DPCRE2_STATIC -DS
 LITE_FILES="api/api.c api/renderer.c api/regex.c api/system.c api/process.c api/utf8.c
     api/dirmonitor.c api/dirmonitor/dummy.c arena_allocator.c renderer.c renwindow.c rencache.c main.c"
 PORTS=$ZIGDOS/build/sdk-ports/include
-# lua_assert: Lua 5.4's public headers had it, 5.5's don't
+# lua_assert: in the public headers of Lua 5.4, not of 5.5
 LITE_FLAGS="-O2 -Wno-unused-parameter -DLITE_PROJECT_VERSION_STR=\"$ver\" -DPCRE2_STATIC -Dlua_assert(c)=((void)0)
-    -I$PORT/include -I$TREE/src -I$TREE/resources/include -I$LUA_SRC -I$PINC -I$PORTS -I$PORTS/freetype2"
+    -I$PORT/include -I$TREE/src -I$TREE/resources/include -I$LUA_SRC -I$PINC -I$PORTS"
 
 # Objects made again when their source, the patch or this script is newer:
 fresh() {
@@ -74,7 +74,6 @@ fresh() {
 for arch in $(arches "$@"); do
     select_arch "$arch"
     need_port graphics/SDL libSDL2.a SDL2.ZDL
-    need_port libs/freetype libfreetype.a FREETYPE.ZDL
     obj=$BUILD/$arch
     mkdir -p "$obj/pcre2" "$obj/src/api/dirmonitor"
     echo "=== LITE.APP for $arch ==="

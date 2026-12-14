@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # libass: LIBASS.ZDL, its headers and libass.a (stubs).
-# It uses FREETYPE.ZDL, HARFBUZZ.ZDL and SHNBIDI.ZDL (their ports are
-# built first if missing); linebreak.zig breaks lines,
+# It uses FREETYPE.ZDL, HARFBUZZ.ZDL and SHNBIDI.ZDL (the last two
+# are ports, built first if missing); linebreak.zig breaks lines,
 # ass_zdosfonts.c gives the fonts.
 #   build.sh [x86|x86_64|arm64]...   (none: all three)
 # Sources: ../libass (LIBASS_SRC=...), only read; built in build/libass.
@@ -30,11 +30,10 @@ mkdir -p "$BUILD/src/libass"
 cp "$LIBASS_SRC/libass/ass_fontselect.c" "$BUILD/src/libass/"
 patch -s -d "$BUILD/src" -p1 <"$PORT/libass-zdos.patch" || die "libass-zdos.patch doesn't apply"
 
-FLAGS="-O2 -I$PORT -I$LIBASS_SRC/libass -I$PORTS/include/freetype2 -I$PORTS/include/harfbuzz -I$PORTS/include/sheenbidi"
+FLAGS="-O2 -I$PORT -I$LIBASS_SRC/libass -I$SDK/include/freetype2 -I$PORTS/include/harfbuzz -I$PORTS/include/sheenbidi"
 
 for arch in $(arches "$@"); do
     select_arch "$arch"
-    need_port libs/freetype libfreetype.a FREETYPE.ZDL
     need_port libs/sheenbidi libsheenbidi.a SHNBIDI.ZDL
     need_port libs/harfbuzz libharfbuzz.a HARFBUZZ.ZDL
     obj=$BUILD/$arch
@@ -58,10 +57,10 @@ for arch in $(arches "$@"); do
     esac
     zig build-obj $zt -O ReleaseSmall -fPIC -fno-stack-protector -fno-stack-check \
         --cache-dir "$BUILD/zig-cache" -femit-bin="$obj/linebreak.o" "$PORT/linebreak.zig"
-    # The three libraries through their stubs; --gc-sections: of the C
-    # library and runtime only what is used:
+    # The three libraries through their stubs (FREETYPE.ZDL: libs/freetype);
+    # --gc-sections: only what is used of the C library and runtime:
     lib=$PORTS/lib/$arch
-    $CC $objs "$obj/libass_zdl.o" "$obj/linebreak.o" "$lib/libfreetype.a" "$lib/libharfbuzz.a" "$lib/libsheenbidi.a" \
+    $CC $objs "$obj/libass_zdl.o" "$obj/linebreak.o" -lfreetype "$lib/libharfbuzz.a" "$lib/libsheenbidi.a" \
         -Wl,--gc-sections -o "$obj/LIBASS.ZDL"
     $STUBS LIBASS "$FUNCS" "$obj/libass.a"
     install_app "$obj/LIBASS.ZDL" LIBS_3RD

@@ -76,6 +76,7 @@ SDK/bin/zdos-c++ -O2 hello.cpp -o HELLO.APP       # C++ with its standard librar
 
 - x86_64 and arm64 programs run on the UEFI and metal editions of that CPU, x86 ones on the BIOS edition.
 - The C library is built once per CPU into `ZDOS_SDK_CACHE` (default `~/.cache/zdos-sdk`); a program gets only the parts it uses. `-lm`, `-lpthread`, `-ldl` and the like are in it; `-shared` fails (no shared libraries). `__zdos__` is defined.
+- FreeType is part of ZDOS: `#include <ft2build.h>` (headers in `include/freetype2`) and `-lfreetype` work without flags; the stubs are made on first use.
 - Ports' libraries in `build/sdk-ports` are found as a system's are (`#include <SDL2/SDL.h>`, `-lSDL2`).
 - A library: `-o NAME.ZDL`, its export table from an `exports.def` list of `X(function)` lines through `src/zdos_exports.h`; `bin/zdos-stubs NAME exports.def libNAME.a` makes the import stubs programs link with `-lNAME` ([docs/ZDL.md](../docs/ZDL.md)).
 

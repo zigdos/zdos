@@ -8,7 +8,7 @@ PORT=$ZIGDOS/ports/libs/harfbuzz
 HARFBUZZ_SRC=${HARFBUZZ_SRC:-$SRC_ROOT/harfbuzz}
 [ -f "$HARFBUZZ_SRC/src/harfbuzz.cc" ] || die "no HarfBuzz sources in $HARFBUZZ_SRC (HARFBUZZ_SRC=...)"
 BUILD=$ZIGDOS/build/harfbuzz
-FT_INC=$ZIGDOS/build/sdk-ports/include/freetype2
+FT_INC=$SDK/include/freetype2
 mkdir -p "$BUILD"
 
 # The functions after HB_EXTERN in hb.h, hb-ot.h and hb-ft.h, as
@@ -27,16 +27,12 @@ for m in re.finditer(r"HBEXPORTMARK(.*?);", sys.stdin.read(), re.S):
 print("\n".join(names))'
 }
 
-for arch in $(arches "$@"); do
-    select_arch "$arch"
-    need_port libs/freetype libfreetype.a FREETYPE.ZDL
-done
-# A new HarfBuzz's additions go to the end of exports.def:
+# New HarfBuzz functions go to the end of exports.def:
 FUNCS=$BUILD/harfbuzz.funcs
 sed -n 's/^X(\(.*\))$/\1/p' "$PORT/exports.def" >"$FUNCS"
 missing=$(names | grep -vxF -f "$FUNCS" || true)
 [ -z "$missing" ] || die "HarfBuzz's headers have functions exports.def lacks: $missing"
-# apps/zdos/harfbuzz.zig's slots against exports.def's order:
+# The slots in apps/zdos/harfbuzz.zig against the exports.def order:
 grep -o '\.{ "hb_[a-z0-9_]*", [0-9]* }' "$ZIGDOS/apps/zdos/harfbuzz.zig" | tr -d '.{}",' | while read -r name n; do
     [ "$(sed -n "${n}p" "$FUNCS")" = "$name" ] || die "apps/zdos/harfbuzz.zig: $name is not slot $n"
 done
@@ -53,9 +49,9 @@ for arch in $(arches "$@"); do
     echo "=== HARFBUZZ.ZDL for $arch ==="
     "$SDK/bin/zdos-c++" --arch="$arch" $FLAGS $CXXFLAGS -w -c "$HARFBUZZ_SRC/src/harfbuzz.cc" -o "$obj/harfbuzz.o"
     $CC $FLAGS -Wno-deprecated-declarations -c "$PORT/harfbuzz_zdl.c" -o "$obj/harfbuzz_zdl.o"
-    # FreeType through its stubs; --gc-sections: of the C library and
-    # runtime only what is used:
-    $CC "$obj/harfbuzz.o" "$obj/harfbuzz_zdl.o" "$ZIGDOS/build/sdk-ports/lib/$arch/libfreetype.a" -Wl,--gc-sections -o "$obj/HARFBUZZ.ZDL"
+    # FREETYPE.ZDL (libs/freetype) through its stubs; --gc-sections:
+    # only what is used of the C library and runtime:
+    $CC "$obj/harfbuzz.o" "$obj/harfbuzz_zdl.o" -lfreetype -Wl,--gc-sections -o "$obj/HARFBUZZ.ZDL"
     $STUBS HARFBUZZ "$FUNCS" "$obj/libharfbuzz.a"
     install_app "$obj/HARFBUZZ.ZDL" LIBS_3RD
     install_file "$obj/libharfbuzz.a" "sdk-ports/lib/$arch"

@@ -19,7 +19,8 @@
 # is marked TIMEOUT or CRASH, and a new boot goes on with the next.
 #
 # HOST SUITES (HOST below) follow: net, input, ports, the SDK's and
-# Win32's, each starting VMs of its own. Pass: exit code 0.
+# Win32's, each starting VMs of its own, and lint, which needs none.
+# Pass: exit code 0.
 #
 # Results: build/run-all-metal/RESULTS.md.
 import argparse
@@ -102,13 +103,14 @@ HOST = [
     ("net", "route", "net/route-tests.py", ("metal-x86_64",)),
     ("net", "ssh", "net/ssh-tests.py", ALL),
     ("net", "httpz", "net/httpz-tests.py", ALL),
-    ("input", "keys", "input/key-release-tests.py", BOTH),  # QEMU's USB keyboard
+    ("input", "keys", "input/key-release-tests.py", BOTH),  # the QEMU USB keyboard
     ("ports", "sqlite", "ports/sqlite-tests.py", ALL),
     ("ports", "zlib", "ports/zlib-tests.py", ALL),
     ("ports", "ffmpeg", "ports/ffmpeg-tests.py", ("metal-x86_64",)),
     ("sdk", "libc", "sdk/sdk-tests.py", ALL),
     ("win32", "win32", "win32/win32-tests.py", ALL),
     ("lint", "zlint", "lint/zlint-tests.py", ALL),  # sources only, no QEMU
+    ("lint", "freetype", "freetype/freetype-tests.py", ALL),  # host only, no QEMU
 ]
 
 # The test disk: p1 FAT (runall.sh), p2 Minix, p3 FAT; letters from

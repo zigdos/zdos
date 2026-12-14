@@ -14,5 +14,5 @@ Sources: HarfBuzz's release, unpacked unchanged into `$ZDOS_PORTS_SRC/harfbuzz` 
 
 - One C++ file, `src/harfbuzz.cc` (all of HarfBuzz), compiled by `zdos-c++` as its `meson.build` does: C++11, no exceptions, RTTI or thread-safe statics. `config.h` answers its checks: FreeType and the four FreeType functions it looks for, POSIX threads, `atexit`.
 - The table, `harfbuzz_zdl.c`: the functions that `hb.h`, `hb-ot.h` and `hb-ft.h` declare (`HB_EXTERN`), as the preprocessor leaves them for this build, in their order, in `exports.def`. It only grows at its end: `build.sh` makes the list anew and stops if a new HarfBuzz declares one it lacks.
-- FreeType through its stubs; the port is built first if missing.
+- FreeType (`libs/freetype`) through its stubs (`zdos-cc -lfreetype`).
 - Import stubs: `libharfbuzz.a`; the headers: `build/sdk-ports/include/harfbuzz`.

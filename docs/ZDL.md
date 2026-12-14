@@ -1,6 +1,6 @@
 # Libraries (.ZDL)
 
-A `.ZDL` is a ZDOS library: code that programs load while they run, as a DLL on Windows or a `.so` on Linux. It has the program format (`sdk/linkers/lib-*.ld`), but instead of an entry point it has an **export table**: a slot count, then pointers to its functions, slot 1 first. ZDOS's own libraries are in `libs/` (`ZCRYPT.ZDL`), ported ones under `ports/` (`ZLIB.ZDL`, `SDL2.ZDL`).
+A `.ZDL` is a ZDOS library: code that programs load while they run, as a DLL on Windows or a `.so` on Linux. It has the program format (`sdk/linkers/lib-*.ld`), but instead of an entry point it has an **export table**: a slot count, then pointers to its functions, slot 1 first, then their names. ZDOS's own libraries are in `libs/` (`ZCRYPT.ZDL`, `FREETYPE.ZDL`), ported ones under `ports/` (`ZLIB.ZDL`, `SDL2.ZDL`).
 
 A program asks for `NAME.ZDL` by name; ZDOS looks in the program's folder, then in `\LIBS` on the boot drive, and returns the table ([API](API.md#libraries-zdl)).
 
@@ -14,6 +14,10 @@ A C library carries its own copy of the C library (its file descriptors, `FILE` 
 ## The table only grows
 
 A function keeps its slot for good. New functions go at the end, nothing is removed or moved. A program built for an older library then keeps working with a newer one. `zdos.library(T, name)` (Zig) gives slots an older library lacks as functions that fail with `NotSupported`; C import stubs expect the library to be at least as new as the program.
+
+## Names
+
+After the last slot, outside the slot count, comes `"ZNAM"` (`0x4D414E5A`) and a pointer to the names: an `X(function)` line per slot, in slot order. Programs calling by slot never see them. `KERNEL.ZDL` finds the functions Windows programs import, and those `GetProcAddress` asks for, through them; `zdos_exports.h` (C) and `zdos.named` (Zig) add them.
 
 ## A library in C
 
@@ -48,11 +52,11 @@ zdos-cc -O2 prog.c -L. -lhello -o PROG.APP
 
 **Import stubs** let a program call the functions by name, as with any C library: `prog.c` includes `hello.h` and calls `hello_greet("ZDOS")`. Each stub jumps through the table; the program's start-up loads `HELLO.ZDL` and stops with "HELLO.ZDL: can't load the library" if it can't. Without stubs, a program loads it with `zdos->programs->load_library("HELLO", 5)` and calls through the table it returns (slot count first).
 
-A port does the same in its `build.sh`: `ports/libs/zlib/` is a complete example (zlib's own DLL list as `exports.def`, `libz.a` for `-lz`).
+A port does the same in its `build.sh`: `ports/libs/zlib/` is a complete example (zlib's own DLL list as `exports.def`, `libz.a` for `-lz`). For the ZDOS libraries C programs call (`-lfreetype`), `zdos-cc` makes the stubs on first use from `libs/NAME/exports.def`, as it does for the Win32 libraries.
 
 ## A library in Zig
 
-A `.zig` file in `libs/` becomes `NAME.ZDL` in `C:\LIBS` with `zig build`. It imports `zdos` (whose start-up runs once per load) and exports its table as an `extern struct` that starts with `slots`:
+A `.zig` file in `libs/` becomes `NAME.ZDL` in `C:\LIBS` with `zig build`. It imports `zdos` (whose start-up runs once per load) and exports its table, an `extern struct` that starts with `slots`, through `zdos.named`, which adds the names of its fields:
 
 ```zig
 const zdos = @import("zdos");
@@ -69,14 +73,18 @@ pub const Api = extern struct {
 
 export const zdos_library_shared: u8 = 1; // no globals: one copy for all
 
-export const zdos_library: Api = .{ .slots = abi.slotsOf(Api), .add = add };
+const zdos_library: Api = .{ .slots = abi.slotsOf(Api), .add = add };
+
+comptime {
+    @export(zdos.named(Api, zdos_library), .{ .name = "zdos_library" });
+}
 
 fn add(a: i32, b: i32) callconv(abi.cc) i32 {
     return a + b;
 }
 ```
 
-A program gets the table with `zdos.library(Api, "HELLO")` and calls `t.add(2, 3)`. The `Api` struct belongs where the programs see it: `ZCRYPT.ZDL` keeps its in `apps/zdos/zcrypt.zig` and is built from `libs/zcrypt.zig`.
+A program gets the table with `zdos.library(Api, "HELLO")` and calls `t.add(2, 3)`. The `Api` struct belongs where the programs see it: `ZCRYPT.ZDL` keeps its in `apps/zdos/zcrypt.zig` and is built from `libs/zcrypt.zig`. A table made from a list of names (`FREETYPE.ZDL`: `apps/zdos/freetype.zig`) takes `zdos.namedAs` with that list.
 
 ## Versions
 

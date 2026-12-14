@@ -1,5 +1,6 @@
-// apps/zdos/freetype.zig's types against FreeType's C headers: sizes
-// and field offsets, checked at compile time for each CPU (build.sh).
+// The types of apps/zdos/freetype.zig against the FreeType C headers
+// (sdk/include/freetype2): sizes and field offsets, checked at compile
+// time for each CPU (freetype-tests.py)
 const std = @import("std");
 const ft = @import("freetype");
 const c = @cImport({

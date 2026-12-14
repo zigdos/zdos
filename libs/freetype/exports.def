@@ -1,7 +1,7 @@
-/* FREETYPE.ZDL's export table, in order (slot 1 first): the functions
- * FreeType 2.15.0's public headers declare (FT_EXPORT), freetype.h
- * first, then the others by name; not ftmac.h's (classic Mac OS).
- * Only ever add at the end. */
+/* FREETYPE.ZDL export table, in order (slot 1 first): the functions
+ * the FreeType 2.15.0 public headers declare (FT_EXPORT), freetype.h
+ * first, then the others by name; none from ftmac.h (classic Mac OS).
+ * Only ever add at the end; apps/zdos/freetype.zig has the same list. */
 X(FT_Init_FreeType)
 X(FT_Done_FreeType)
 X(FT_New_Face)

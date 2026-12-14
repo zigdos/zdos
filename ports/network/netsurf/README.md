@@ -68,7 +68,7 @@ The x86 (BIOS) build is compiled for `NETSURF_ZDOS_X86_CPU` in
 `i686` for every Pentium Pro and later. The libraries it links from other
 ports stay i686.
 
-Text is drawn by FreeType (`ports/libs/freetype`, `FREETYPE.ZDL`) in the
+Text is drawn by FreeType (`libs/freetype`, `FREETYPE.ZDL`) in the
 fonts of `\SYSTEM\TTF` (`Makefile.config`): Arimo for sans-serif, Tinos
 for serif, IBM Plex Mono for monospace, Lora Italic for cursive, Space
 Grotesk Bold for fantasy. Arimo and Tinos have the widths of Arial and

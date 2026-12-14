@@ -3,7 +3,7 @@
 libass 0.17.5 as a library: `C:\LIBS\LIBASS.ZDL`, a copy per program. It draws subtitles: ASS/SSA with their styles, and SubRip and others through FFmpeg's `subtitles` filter. It uses `FREETYPE.ZDL`, `HARFBUZZ.ZDL` and `SHNBIDI.ZDL` (SheenBidi with FriBidi's functions).
 
 ```sh
-ports/libs/libass/build.sh             # all three CPUs (FreeType, HarfBuzz, SheenBidi first if missing)
+ports/libs/libass/build.sh             # all three CPUs (HarfBuzz and SheenBidi first if missing)
 ports/libs/libass/build.sh x86_64      # one or more: x86, x86_64, arm64
 zig build                              # puts them onto drive C:
 ```

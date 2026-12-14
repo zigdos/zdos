@@ -3,7 +3,7 @@
 `Lite XL` 2.1.8, a text editor written mostly in Lua, as `C:\APPS\LITE.APP` with its data (core, plugins, colors, fonts) in `C:\DATA\LITE` (`build/DATA/LITE`); a shortcut in the menu's Programs\Text editors (its picture `C:\DATA\LITE\lite.png`).
 
 ```sh
-ports/text/lite/build.sh             # all three CPUs (builds SDL and FreeType first if missing)
+ports/text/lite/build.sh             # all three CPUs (builds SDL first if missing)
 ports/text/lite/build.sh x86_64      # one or more: x86, x86_64, arm64
 ```
 
@@ -12,7 +12,7 @@ Sources, left unchanged:
 - Lite XL in `$ZDOS_PORTS_SRC/lite` (`LITE_SRC=...`): copied into `build/lite/tree` (`LITE_BUILD=...`), patched with `lite-zdos.patch`. The version for ZDOS is taken from `meson.build`.
 - Lua 5.5's `onelua.c` (`LUA_SRC=...`), with [ports/coding/lua](../../coding/lua/README.md)'s `luaconf-zdos.h`, linked in.
 - PCRE2 as Notepad3 ships it (`$ZDOS_PORTS_SRC/Notepad3/scintilla/pcre2/src`, `PCRE2_SRC=...`): 8-bit, Unicode, no JIT, linked in.
-- SDL 2 (`SDL2.ZDL`) and FreeType (`FREETYPE.ZDL`) as ZDOS's ports.
+- SDL 2 (`SDL2.ZDL`, a port) and FreeType (`FREETYPE.ZDL`, part of ZDOS).
 
 ## What is ZDOS's
 

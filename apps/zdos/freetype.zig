@@ -1,14 +1,14 @@
-// FREETYPE.ZDL (ports/libs/freetype) for Zig programs: its export
-// table by name, the FreeType types they need and a small layer on top.
-// The library is C, called with the C convention (callconv(.c)), not
+// FREETYPE.ZDL (libs/freetype) for Zig programs: its export table
+// by name, the FreeType types they need and a small layer on top.
+// The library is called with the C convention (callconv(.c)), not
 // ZDOS's own (abi.cc). One copy for every program: the faces and
 // their files are the calling program's.
 const std = @import("std");
 const zdos = @import("zdos.zig");
 
-// SLOTS: exports.def's names in its order (ports/libs/freetype/build.sh
-// checks they agree); slot 1 is the first.
-const names = [_][]const u8{
+// SLOTS: slot 1 first; the library table is built from this list,
+// and libs/freetype.zig checks libs/freetype/exports.def against it
+pub const names = [_][]const u8{
     "FT_Init_FreeType", "FT_Done_FreeType", "FT_New_Face", "FT_New_Memory_Face",
     "FT_Open_Face", "FT_Attach_File", "FT_Attach_Stream", "FT_Reference_Face",
     "FT_Done_Face", "FT_Select_Size", "FT_Request_Size", "FT_Set_Char_Size",
