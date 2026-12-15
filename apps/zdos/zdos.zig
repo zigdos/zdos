@@ -47,6 +47,7 @@ pub const users = @import("users.zig");
 // And the window system (USER.ZDL, GDI.ZDL):
 pub const gdi = @import("gdi/gdi.zig");
 pub const zwin = @import("zwin.zig");
+pub const gfx = @import("gfx.zig");
 pub const display = @import("display.zig");
 pub const system = @import("system.zig");
 pub const net = @import("net.zig");

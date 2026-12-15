@@ -312,7 +312,10 @@ fn layout() void {
         .bottom = s.px(height) - if (ex.config.panel_top) s.line(1) else 0,
     };
 
-    var x = menu_button.right + s.px(6);
+    // the line after the menu button in the middle of a gap, as
+    // between two buttons:
+    const gap = s.px(2);
+    var x = separatorX() + s.line(1) + gap;
     keyb_len = keybNow(&keyb);
     const clock_room = clockRoom();
 
@@ -326,7 +329,6 @@ fn layout() void {
     // As Windows: each its title's width while all fit, else all
     // narrower alike (titles cut); below the narrowest, the rest
     // behind » at the end:
-    const gap = s.px(2);
     const room = win.surface.width - clock_room - x;
     const narrowest = s.px(48);
     var natural: [64]i32 = undefined;
@@ -357,6 +359,11 @@ fn layout() void {
         buttons[i] = Rect.xywh(x, menu_button.top, bw, menu_button.height());
         x += bw + gap;
     }
+}
+
+// The line between the menu button and the windows' buttons
+fn separatorX() i32 {
+    return menu_button.right + ex.s.px(2);
 }
 
 // The windows behind », a menu over the panel
@@ -458,7 +465,7 @@ fn paintIn(part: ?*const gdi.Region) void {
     disk(&c, lx, menu_button.top + @divFloor(menu_button.height() - s.px(14), 2), s.px(14), face, ex.t == &gdi.light);
     ex.textIn(&c, mf, menu_button, lx + s.px(14 + 8), "Menu", t.text);
     // and a line after it:
-    c.fill(.{ .left = menu_button.right, .top = s.px(7), .right = menu_button.right + s.line(1), .bottom = all.bottom - s.px(6) }, t.border);
+    c.fill(.{ .left = separatorX(), .top = s.px(7), .right = separatorX() + s.line(1), .bottom = all.bottom - s.px(6) }, t.border);
 
     if (!more_button.isEmpty()) {
         if (hot == more_hot) c.fill(more_button, gdi.mix(t.panel, t.face_hover, 128));

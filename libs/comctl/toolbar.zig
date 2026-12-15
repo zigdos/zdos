@@ -3,8 +3,8 @@
 // separators, check buttons and groups. A click sends WM_COMMAND with
 // the button's command to the parent. Tooltips (TBSTYLE_TOOLTIPS):
 // a tool per button, its text asked of the parent (TTN_GETDISPINFO,
-// the command its id). Not here yet: customizing, drop-down arrows,
-// wrapping into rows.
+// the command its id). Drop-down buttons (TBN_DROPDOWN). Not here yet:
+// customizing, wrapping into rows.
 const std = @import("std");
 const zdos = @import("zdos");
 const core = @import("../comctl.zig");
@@ -82,6 +82,7 @@ const TB_GETEXTENDEDSTYLE = U + 85;
 const TB_GETPADDING = U + 86;
 const TB_SETPADDING = U + 87;
 const TB_GETIDEALSIZE = U + 99;
+const TB_GETITEMDROPDOWNRECT = U + 103;
 const CCM_SETVERSION = 0x2007;
 const CCM_GETVERSION = 0x2008;
 const CCM_SETUNICODEFORMAT = 0x2005;
@@ -93,11 +94,17 @@ const TBSTATE_HIDDEN = 0x08;
 const BTNS_SEP = 0x01;
 const BTNS_CHECK = 0x02;
 const BTNS_GROUP = 0x04;
+const BTNS_DROPDOWN = 0x08;
 const BTNS_AUTOSIZE = 0x10;
 const BTNS_SHOWTEXT = 0x40;
+const BTNS_WHOLEDROPDOWN = 0x80;
 const TBSTYLE_FLAT = 0x0800;
 const TBSTYLE_LIST = 0x1000;
+const TBSTYLE_EX_DRAWDDARROWS = 0x01;
 const TBSTYLE_EX_MIXEDBUTTONS = 0x08;
+const TBSTYLE_EX_HIDECLIPPEDBUTTONS = 0x10;
+const TBN_DROPDOWN: i32 = -710;
+const TBDDRET_TREATPRESSED = 2;
 const CCS_TOP = 0x01;
 const CCS_NORESIZE = 0x04;
 const CCS_NOPARENTALIGN = 0x08;
@@ -136,6 +143,15 @@ const TBBUTTONINFOW = extern struct {
     cchText: i32,
 };
 
+const NMTOOLBARW = extern struct {
+    hdr: extern struct { hwndFrom: HWND, idFrom: usize, code: i32 },
+    iItem: i32,
+    tbButton: TBBUTTON,
+    cchText: i32 = 0,
+    pszText: usize = 0,
+    rcButton: w.RECT,
+};
+
 const TBADDBITMAP = extern struct { hInst: HANDLE, nID: usize };
 
 const Button = struct {
@@ -161,6 +177,7 @@ const Bar = struct {
     bmp_cy: i32 = 15,
     btn_cx: i32 = 0, // TB_SETBUTTONSIZE's, 0: from the contents
     btn_cy: i32 = 0,
+    pad: ?[2]i32 = null, // TB_SETPADDING's
     stride: usize = @sizeOf(TBBUTTON),
     notify: HWND = 0, // TB_SETPARENT's
     ex: u32 = 0,
@@ -274,34 +291,49 @@ fn imageSize(b: *const Bar) [2]i32 {
     return .{ b.bmp_cx, b.bmp_cy };
 }
 
+// Around a button's image, both sides together: Windows' 7 x 6 pixels
+// at every DPI
+fn padding(b: *const Bar) [2]i32 {
+    return b.pad orelse .{ 7, 6 };
+}
+
+// The arrow's part of a drop-down button, at its right
+fn arrowWidth(h: HWND, b: *const Bar, btn: *const Button) i32 {
+    if (btn.style & BTNS_SEP != 0) return 0;
+    const split = btn.style & BTNS_DROPDOWN != 0 and b.ex & TBSTYLE_EX_DRAWDDARROWS != 0;
+    return if (split or btn.style & BTNS_WHOLEDROPDOWN != 0) core.px(h, 17) else 0;
+}
+
 fn anyText(h: HWND, b: *const Bar) bool {
     for (b.buttons.items) |*btn| if (showsText(h, b, btn)) return true;
     return false;
 }
 
 fn buttonHeight(h: HWND, b: *const Bar) i32 {
-    if (b.btn_cy > 0) return b.btn_cy;
     const img = imageSize(b);
+    // TB_SETBUTTONSIZE's, never less than the image needs:
+    const least = img[1] + padding(b)[1];
+    if (b.btn_cy > 0) return @max(b.btn_cy, least);
     const pad = core.px(h, 6);
-    if (!anyText(h, b)) return img[1] + pad * 2;
+    if (!anyText(h, b)) return least;
     if (style(h) & TBSTYLE_LIST != 0) return @max(img[1], textHeight(h)) + pad * 2;
     return img[1] + textHeight(h) + pad * 2 + core.px(h, 2);
 }
 
 fn width(h: HWND, b: *const Bar, btn: *const Button) i32 {
-    if (btn.style & BTNS_SEP != 0) return if (btn.image > 0) btn.image else core.px(h, 8);
+    if (btn.style & BTNS_SEP != 0) return if (btn.image > 0) btn.image else 8;
     if (btn.cx != 0) return btn.cx;
     const img = imageSize(b);
     const pad = core.px(h, 6);
     const has_img = btn.image != I_IMAGENONE;
     const iw: i32 = if (has_img) img[0] else 0;
-    var cw = iw + pad * 2;
+    var cw = iw + padding(b)[0];
     if (showsText(h, b, btn)) {
         const tw = textWidth(h, textOf(btn));
         cw = if (style(h) & TBSTYLE_LIST != 0) iw + (if (has_img) pad else 0) + tw + pad * 2 else @max(iw, tw) + pad * 2;
     }
     if (b.btn_cx > 0 and btn.style & BTNS_AUTOSIZE == 0) cw = @max(cw, b.btn_cx);
-    return cw;
+    return cw + arrowWidth(h, b, btn);
 }
 
 fn rectOf(h: HWND, b: *const Bar, i: usize) w.RECT {
@@ -313,6 +345,13 @@ fn rectOf(h: HWND, b: *const Bar, i: usize) w.RECT {
     const btn = &b.buttons.items[i];
     const cw = if (btn.state & TBSTATE_HIDDEN != 0) 0 else width(h, b, btn);
     return w.RECT.xywh(x, 0, cw, bh);
+}
+
+// Not drawn and not clicked: hidden, or past the bar's end
+// (TBSTYLE_EX_HIDECLIPPEDBUTTONS)
+fn unseen(b: *const Bar, btn: *const Button, r: w.RECT, bar_width: i32) bool {
+    if (btn.state & TBSTATE_HIDDEN != 0) return true;
+    return b.ex & TBSTYLE_EX_HIDECLIPPEDBUTTONS != 0 and r.right > bar_width;
 }
 
 fn totalWidth(h: HWND, b: *const Bar) i32 {
@@ -425,7 +464,10 @@ fn addBitmap(h: HWND, b: *Bar, n: usize, ab: *const TBADDBITMAP) LRESULT {
     defer if (ab.hInst != 0) {
         _ = core.gdi.DeleteObject(hbm);
     };
-    const at = images.ImageList_AddMasked(b.own, hbm, 0xC0C0C0);
+    // or the button face's, light gray mapped (LR_LOADMAP3DCOLORS):
+    const face = core.gdi.zdos_gdi_sys_color(w.COLOR_BTNFACE);
+    const mapped = if (images.topLeft(hbm)) |c| c == w.rgb(face) else false;
+    const at = images.ImageList_AddMasked(b.own, hbm, if (mapped) face else 0xC0C0C0);
     _ = n;
     _ = h;
     return at;
@@ -457,13 +499,19 @@ pub const NMCUSTOMDRAW = extern struct {
     hwndFrom: HWND,
     idFrom: usize,
     code: i32,
-    dwDrawStage: u32,
+    // after a whole NMHDR (its end padded in 64 bits):
+    dwDrawStage: u32 align(@alignOf(usize)),
     hdc: w.HDC,
     rc: w.RECT,
     dwItemSpec: usize,
     uItemState: u32,
     lItemlParam: isize,
 };
+
+comptime {
+    std.debug.assert(@offsetOf(NMCUSTOMDRAW, "dwDrawStage") == 3 * @sizeOf(usize));
+    std.debug.assert(@offsetOf(NMCUSTOMDRAW, "hdc") == 4 * @sizeOf(usize));
+}
 
 const NMTBCUSTOMDRAW = extern struct {
     nmcd: NMCUSTOMDRAW,
@@ -519,11 +567,12 @@ fn paint(h: HWND, b: *Bar) void {
     const pad = core.px(h, 6);
     const list_style = style(h) & TBSTYLE_LIST != 0;
     for (b.buttons.items, 0..) |*btn, i| {
-        if (btn.state & TBSTATE_HIDDEN != 0) continue;
         const br = rectOf(h, b, i);
+        if (unseen(b, btn, br, r.right)) continue;
         if (btn.style & BTNS_SEP != 0) {
-            const x = br.left + @divTrunc(br.width(), 2);
-            core.fill(dc, .{ .left = x, .top = br.top + pad, .right = x + core.line(h, 1), .bottom = br.bottom - pad }, w.colorref(t.border));
+            // nearly as high as the buttons:
+            const x = br.left + @divTrunc(br.width() - core.line(h, 1), 2);
+            core.fill(dc, .{ .left = x, .top = br.top + 2, .right = x + core.line(h, 1), .bottom = br.bottom - 2 }, w.colorref(t.border));
             continue;
         }
         const enabled = btn.state & TBSTATE_ENABLED != 0;
@@ -542,15 +591,29 @@ fn paint(h: HWND, b: *Bar) void {
         }
         const own_colors = item_r & TBCDRF_USECDCOLORS != 0;
         if (enabled and item_r & TBCDRF_NOBACKGROUND == 0 and (pressed or checked or hot_now)) {
-            const face = br.inset(core.px(h, 1));
-            const rad = core.px(h, 6);
-            _ = core.gdi.SelectObject(dc, core.gdi.GetStockObject(w.NULL_PEN));
+            const rad = core.px(h, 4);
+            const on = pressed or checked;
+            // a tint of the selection's color, framed, so images stay
+            // readable on it:
+            const pen = core.gdi.CreatePen(0, core.line(h, 1), w.colorref(if (on) core.mix(t.selection, t.panel, 160) else t.border));
+            const old_pen = core.gdi.SelectObject(dc, pen);
             _ = core.gdi.SelectObject(dc, core.gdi.GetStockObject(w.DC_BRUSH));
-            _ = core.gdi.SetDCBrushColor(dc, w.colorref(if (pressed or checked) t.selection else t.face));
-            _ = core.gdi.RoundRect(dc, face.left, face.top, face.right, face.bottom, rad, rad);
+            _ = core.gdi.SetDCBrushColor(dc, w.colorref(if (pressed) core.mix(t.selection, t.panel, 110) else if (checked) core.mix(t.selection, t.panel, 70) else t.face));
+            _ = core.gdi.RoundRect(dc, br.left, br.top, br.right, br.bottom, rad, rad);
+            _ = core.gdi.SelectObject(dc, old_pen);
+            _ = core.gdi.DeleteObject(pen);
         }
         const shows = showsText(h, b, btn);
-        var ix = br.left + @divTrunc(br.width() - img[0], 2);
+        const arrow = arrowWidth(h, b, btn);
+        if (arrow > 0) {
+            // a triangle down:
+            const rows = core.px(h, 4);
+            const mid = br.right - @divTrunc(arrow, 2);
+            const top = br.top + @divTrunc(br.height() - rows, 2);
+            var k: i32 = 0;
+            while (k < rows) : (k += 1) core.fill(dc, .{ .left = mid - (rows - 1 - k), .top = top + k, .right = mid + (rows - k), .bottom = top + k + 1 }, if (own_colors and enabled) item.clrText else w.colorref(if (enabled) t.text else t.text_dim));
+        }
+        var ix = br.left + @divTrunc(br.width() - arrow - img[0], 2);
         var iy = br.top + pad;
         if (list_style) {
             ix = br.left + pad;
@@ -569,9 +632,9 @@ fn paint(h: HWND, b: *Bar) void {
         if (shows) {
             _ = core.gdi.SetTextColor(dc, if (own_colors and enabled) item.clrText else w.colorref(if (enabled) t.text else t.text_dim));
             var tr = if (list_style)
-                w.RECT{ .left = ix + (if (btn.image != I_IMAGENONE) img[0] + pad else 0), .top = br.top, .right = br.right - pad, .bottom = br.bottom }
+                w.RECT{ .left = ix + (if (btn.image != I_IMAGENONE) img[0] + pad else 0), .top = br.top, .right = br.right - arrow - pad, .bottom = br.bottom }
             else
-                w.RECT{ .left = br.left + core.px(h, 2), .top = iy + img[1] + core.px(h, 2), .right = br.right - core.px(h, 2), .bottom = br.bottom };
+                w.RECT{ .left = br.left + core.px(h, 2), .top = iy + img[1] + core.px(h, 2), .right = br.right - arrow - core.px(h, 2), .bottom = br.bottom };
             const flags: UINT = if (list_style) w.DT_SINGLELINE | w.DT_VCENTER | w.DT_NOPREFIX else w.DT_SINGLELINE | w.DT_CENTER | w.DT_NOPREFIX;
             _ = core.gdi.zdos_gdi_draw_text_a(dc, &btn.text, @intCast(btn.text_len), &tr, flags);
         }
@@ -583,9 +646,12 @@ fn paint(h: HWND, b: *Bar) void {
 fn hit(h: HWND, b: *Bar, lp: LPARAM) ?usize {
     const x: i32 = @as(i16, @truncate(lp));
     const y: i32 = @as(i16, @truncate(lp >> 16));
+    var bar: w.RECT = .{};
+    _ = core.user.GetClientRect(h, &bar);
     for (b.buttons.items, 0..) |*btn, i| {
-        if (btn.state & TBSTATE_HIDDEN != 0 or btn.style & BTNS_SEP != 0) continue;
-        if (rectOf(h, b, i).contains(x, y)) return i;
+        if (btn.style & BTNS_SEP != 0) continue;
+        const r = rectOf(h, b, i);
+        if (!unseen(b, btn, r, bar.right) and r.contains(x, y)) return i;
     }
     return null;
 }
@@ -612,6 +678,27 @@ fn clicked(h: HWND, b: *Bar, i: usize) void {
     }
     const cmd: usize = @as(u32, @bitCast(btn.cmd)) & 0xFFFF;
     _ = core.user.SendMessageW(parentOf(h, b), w.WM_COMMAND, cmd, @bitCast(h));
+}
+
+// A press on a drop-down button: on its arrow, or anywhere without one
+// apart (TBSTYLE_EX_DRAWDDARROWS); the parent shows the menu. False:
+// a plain press
+fn dropped(h: HWND, b: *Bar, i: usize, lp: LPARAM) bool {
+    const btn = &b.buttons.items[i];
+    const whole = btn.style & BTNS_WHOLEDROPDOWN != 0;
+    if (!whole and btn.style & BTNS_DROPDOWN == 0) return false;
+    const r = rectOf(h, b, i);
+    const x: i32 = @as(i16, @truncate(lp));
+    const split = !whole and b.ex & TBSTYLE_EX_DRAWDDARROWS != 0;
+    if (split and x < r.right - arrowWidth(h, b, btn)) return false;
+    const id: usize = @as(u32, @bitCast(core.user.GetDlgCtrlID(h)));
+    var nm: NMTOOLBARW = .{
+        .hdr = .{ .hwndFrom = h, .idFrom = id, .code = TBN_DROPDOWN },
+        .iItem = btn.cmd,
+        .tbButton = .{ .iBitmap = btn.image, .idCommand = btn.cmd, .fsState = btn.state, .fsStyle = btn.style, .dwData = btn.data, .iString = -1 },
+        .rcButton = r,
+    };
+    return core.user.SendMessageW(parentOf(h, b), w.WM_NOTIFY, id, @bitCast(@intFromPtr(&nm))) != TBDDRET_TREATPRESSED;
 }
 
 // A 32-bit value as an LRESULT, its bits kept
@@ -668,6 +755,11 @@ fn proc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
         w.WM_LBUTTONDOWN, w.WM_LBUTTONDBLCLK => {
             const i = hit(h, b, lp) orelse return 0;
             if (b.buttons.items[i].state & TBSTATE_ENABLED == 0) return 0;
+            if (dropped(h, b, i, lp)) {
+                // the parent may have closed the bar meanwhile:
+                if (barOf(h) == b) setHot(h, b, null);
+                return 0;
+            }
             b.down = i;
             b.hot = i;
             _ = core.user.SetCapture(h);
@@ -758,6 +850,13 @@ fn proc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
             @as(*w.RECT, @ptrFromInt(@as(usize, @bitCast(lp)))).* = rectOf(h, b, wp);
             return 1;
         },
+        TB_GETITEMDROPDOWNRECT => {
+            if (wp >= b.buttons.items.len or lp == 0) return 0;
+            var r = rectOf(h, b, wp);
+            r.left = r.right - arrowWidth(h, b, &b.buttons.items[wp]);
+            @as(*w.RECT, @ptrFromInt(@as(usize, @bitCast(lp)))).* = r;
+            return 1;
+        },
         TB_GETRECT => {
             const i = indexOf(b, wp) orelse return 0;
             if (lp != 0) @as(*w.RECT, @ptrFromInt(@as(usize, @bitCast(lp)))).* = rectOf(h, b, i);
@@ -773,7 +872,7 @@ fn proc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
             return 1;
         },
         TB_GETBUTTONSIZE => {
-            const bw: i32 = if (b.buttons.items.len > 0) width(h, b, &b.buttons.items[0]) else imageSize(b)[0] + core.px(h, 12);
+            const bw: i32 = if (b.buttons.items.len > 0) width(h, b, &b.buttons.items[0]) else imageSize(b)[0] + padding(b)[0];
             return w.makelparam(bw, buttonHeight(h, b));
         },
         TB_SETBITMAPSIZE => {
@@ -908,8 +1007,13 @@ fn proc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
             return 0;
         },
         TB_SETDRAWTEXTFLAGS => return 0,
-        TB_GETPADDING => return w.makelparam(core.px(h, 6), core.px(h, 6)),
-        TB_SETPADDING => return w.makelparam(core.px(h, 6), core.px(h, 6)),
+        TB_GETPADDING => return w.makelparam(padding(b)[0], padding(b)[1]),
+        TB_SETPADDING => {
+            const old = padding(b);
+            b.pad = .{ @intCast(lp & 0xFFFF), @intCast((lp >> 16) & 0xFFFF) };
+            _ = core.user.InvalidateRect(h, null, 1);
+            return w.makelparam(old[0], old[1]);
+        },
         CCM_SETVERSION, CCM_GETVERSION => return 6,
         CCM_SETUNICODEFORMAT => return 1,
         else => return core.user.DefWindowProcW(h, msg, wp, lp),

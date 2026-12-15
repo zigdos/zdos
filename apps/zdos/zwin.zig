@@ -45,7 +45,8 @@ pub const Op = struct {
     pub const lock: u32 = 20; // the lock screen (LOGON.APP -l)
     // flags 1: the pointer shown over the client's windows, 0: not
     // (it draws its own: Win32's ShowCursor); the frames keep it.
-    // 2 ... 5: resizing's: left-right, up-down, the diagonals \ and /
+    // 2 ... 5: resizing's: left-right, up-down, the diagonals \ and /;
+    // the others: Client.Pointer
     pub const pointer: u32 = 21;
     // flags 1: the window full screen (no frame, over the panel
     // while active), 0: back; the reply: its new picture, as move's
@@ -60,8 +61,8 @@ pub const Op = struct {
     pub const limits: u32 = 24;
     // The client's own pointer picture over its client areas: ptr,
     // len the pixels (u32 0xAARRGGBB, top down, w x h, at most
-    // 128 x 128, alpha below 0x80 left out), x, y its point; w 0:
-    // none. Shape 8 (Pointer.picture) from then on
+    // 128 x 128, blended by their alpha), screen pixels at every
+    // scale; x, y its point; w 0: none. Shape 8 (Pointer.picture) from then on
     pub const pointer_image: u32 = 25;
     // flags 1: raw_mouse events (the mouse's own movement) while one
     // of the client's windows is active; 0: no more
@@ -98,6 +99,9 @@ pub const Op = struct {
     pub const answer: u32 = 36;
     // The poster's: flags the id, the message forgotten
     pub const message_end: u32 = 37;
+
+    // The window's frame: flags 0 the theme's, 1 light, 2 dark
+    pub const frame_look: u32 = 38;
 
     // DRAG AND DROP: one drag at a time, ZWIN's. The source, while
     // the left button is held on its window: ptr, len the data (UTF-8,
@@ -498,6 +502,11 @@ pub const Client = struct {
         _ = try self.call(.{ .op = Op.set_owner, .window = w.id, .x = @intCast(owner), .flags = @intFromBool(modal) });
     }
 
+    // Its frame light or dark whatever the theme; null: the theme's
+    pub fn setFrameLook(self: *Client, w: *const Window, dark: ?bool) Error!void {
+        _ = try self.call(.{ .op = Op.frame_look, .window = w.id, .flags = if (dark) |d| @as(u32, if (d) 2 else 1) else 0 });
+    }
+
     pub fn windows(self: *Client, out: []WinInfo) Error![]WinInfo {
         const r = try self.call(.{ .op = Op.windows, .ptr = @intFromPtr(out.ptr), .len = out.len });
         return out[0..@min(r.len, out.len)];
@@ -542,8 +551,9 @@ pub const Client = struct {
     }
 
     // Op.pointer's shapes: none, the arrow, resizing's; hand: a link's;
-    // text: an I-beam; picture: the client's own (setPointerImage)
-    pub const Pointer = enum(u32) { none = 0, arrow = 1, horizontal = 2, vertical = 3, diagonal = 4, antidiagonal = 5, hand = 6, text = 7, picture = 8 };
+    // text: an I-beam; picture: the client's own (setPointerImage);
+    // reverse: the arrow mirrored, for a text's left margin
+    pub const Pointer = enum(u32) { none = 0, arrow = 1, horizontal = 2, vertical = 3, diagonal = 4, antidiagonal = 5, hand = 6, text = 7, picture = 8, reverse = 9 };
 
     pub fn setPointer(self: *Client, shape: Pointer) Error!void {
         _ = try self.call(.{ .op = Op.pointer, .flags = @intFromEnum(shape) });

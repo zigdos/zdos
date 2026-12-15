@@ -1,5 +1,6 @@
 // UXTHEME.ZDL: Win32's visual styles (uxtheme's) and DWMAPI's; themes
-// off, as on classic Windows: programs draw the classic way.
+// off, as on classic Windows: programs draw the classic way. One part
+// is there, for programs that paint their status bars: its size grip.
 const std = @import("std");
 const zdos = @import("zdos");
 const abi = @import("abi");
@@ -53,16 +54,29 @@ fn IsCompositionActive() callconv(cc) BOOL {
     return 0;
 }
 
-fn OpenThemeData(_: HWND, _: CW) callconv(cc) H {
-    return 0;
+// The "Status" class's handle and its part
+const status_theme: H = 0x5354;
+const SP_GRIPPER = 3;
+
+fn OpenThemeData(_: HWND, classes: CW) callconv(cc) H {
+    const name = std.mem.span(classes orelse return 0);
+    const want = "status";
+    if (name.len != want.len) return 0;
+    for (name, want) |c, k| if (c > 0x7F or std.ascii.toLower(@intCast(c)) != k) return 0;
+    return status_theme;
 }
 
-fn OpenThemeDataEx(_: HWND, _: CW, _: u32) callconv(cc) H {
-    return 0;
+fn OpenThemeDataEx(h: HWND, classes: CW, _: u32) callconv(cc) H {
+    return OpenThemeData(h, classes);
 }
 
-fn OpenThemeDataForDpi(_: HWND, _: CW, _: u32) callconv(cc) H {
-    return 0;
+fn OpenThemeDataForDpi(h: HWND, classes: CW, _: u32) callconv(cc) H {
+    return OpenThemeData(h, classes);
+}
+
+fn scaled(v: i32) i32 {
+    const u = U() orelse return v;
+    return w.mulDiv(v, @intCast(u.GetDpiForSystem()), 96);
 }
 
 fn OpenNcThemeData(h: HWND, classes: CW) callconv(cc) H {
@@ -75,7 +89,11 @@ fn OpenNcThemeData(h: HWND, classes: CW) callconv(cc) H {
 fn dark() bool {
     // USER started first: GDI's colours are the theme's from then on
     // (a program may ask before it has a window):
-    if (U()) |u| _ = u.GetSystemMetrics(0);
+    if (U()) |u| {
+        _ = u.GetSystemMetrics(0);
+        // the system's, not the program's own (GDI's colors):
+        return u.zdos_user_look(0) != 0;
+    }
     const g = G() orelse return false;
     const c = g.zdos_gdi_sys_color(5); // COLOR_WINDOW, 0x00BBGGRR
     const lum = (c & 0xFF) * 299 + (c >> 8 & 0xFF) * 587 + (c >> 16 & 0xFF) * 114;
@@ -121,6 +139,9 @@ fn IsDarkModeAllowedForWindow(h: HWND) callconv(cc) bool {
 fn AllowDarkModeForApp(mode: u8) callconv(cc) u32 {
     const old = app_mode;
     app_mode = mode;
+    // ForceDark, ForceLight: the program's look; else kept (the
+    // program handles dark mode either way):
+    if (U()) |u| _ = u.zdos_user_dark(0, @as(BOOL, if (mode == 2) 1 else if (mode == 3) 0 else 2) | 4);
     return old;
 }
 
@@ -194,12 +215,28 @@ fn IsThemeBackgroundPartiallyTransparent(_: H, _: i32, _: i32) callconv(cc) BOOL
 }
 
 // With no theme open, every theme handle is a wrong one
-fn DrawThemeBackground(_: H, _: HDC, _: i32, _: i32, _: ?*const w.RECT, _: ?*const w.RECT) callconv(cc) HR {
-    return E_HANDLE;
+// The grip: dots in the rectangle's bottom right corner, a gray seen on
+// light and dark bars (COMCTL's status bar draws the same)
+fn DrawThemeBackground(theme: H, dc: HDC, part: i32, _: i32, rect: ?*const w.RECT, _: ?*const w.RECT) callconv(cc) HR {
+    if (theme != status_theme) return E_HANDLE;
+    if (part != SP_GRIPPER) return E_NOTIMPL;
+    const g = G() orelse return E_NOTIMPL;
+    const r = rect orelse return E_INVALIDARG;
+    const dot = scaled(2);
+    const step = dot + @max(1, @divFloor(scaled(2), 2));
+    const brush = g.CreateSolidBrush(0x9A9A9A);
+    defer _ = g.DeleteObject(brush);
+    for (0..3) |row| for (0..3 - row) |col| {
+        const right = r.right - scaled(1) - @as(i32, @intCast(col)) * step;
+        const bottom = r.bottom - scaled(1) - @as(i32, @intCast(row)) * step;
+        const one: w.RECT = .{ .left = right - dot, .top = bottom - dot, .right = right, .bottom = bottom };
+        _ = g.zdos_gdi_fill_rect(dc, &one, brush);
+    };
+    return S_OK;
 }
 
-fn DrawThemeBackgroundEx(_: H, _: HDC, _: i32, _: i32, _: ?*const w.RECT, _: CP) callconv(cc) HR {
-    return E_HANDLE;
+fn DrawThemeBackgroundEx(theme: H, dc: HDC, part: i32, state: i32, rect: ?*const w.RECT, _: CP) callconv(cc) HR {
+    return DrawThemeBackground(theme, dc, part, state, rect, null);
 }
 
 // The parent's background behind a control: its face colour
@@ -234,8 +271,11 @@ fn GetThemeBackgroundExtent(_: H, _: HDC, _: i32, _: i32, _: ?*const w.RECT, _: 
     return E_HANDLE;
 }
 
-fn GetThemePartSize(_: H, _: HDC, _: i32, _: i32, _: ?*const w.RECT, _: i32, _: ?*w.SIZE) callconv(cc) HR {
-    return E_HANDLE;
+fn GetThemePartSize(theme: H, _: HDC, part: i32, _: i32, _: ?*const w.RECT, _: i32, out: ?*w.SIZE) callconv(cc) HR {
+    if (theme != status_theme) return E_HANDLE;
+    if (part != SP_GRIPPER) return E_NOTIMPL;
+    (out orelse return E_INVALIDARG).* = .{ .cx = scaled(12), .cy = scaled(12) };
+    return S_OK;
 }
 
 fn GetThemeTextExtent(_: H, _: HDC, _: i32, _: i32, _: CW, _: i32, _: u32, _: ?*const w.RECT, _: ?*w.RECT) callconv(cc) HR {
@@ -366,11 +406,12 @@ const DWMWA_EXTENDED_FRAME_BOUNDS = 9;
 const DWMWA_CLOAKED = 14;
 
 // DWMWA_USE_IMMERSIVE_DARK_MODE (20, and 19 before Windows 10 2004): a
-// dark window's menu bar and menus
+// dark or light window's title bar, menu bar, and menus, whatever the
+// system's theme
 fn DwmSetWindowAttribute(h: HWND, attr: u32, value: CP, size: u32) callconv(cc) HR {
     if ((attr == 20 or attr == 19) and size >= 4) if (value) |v| if (U()) |u| {
         const on: *align(1) const u32 = @ptrCast(v);
-        _ = u.zdos_user_dark(h, @intFromBool(on.* != 0));
+        _ = u.zdos_user_dark(h, @as(BOOL, @intFromBool(on.* != 0)) | 4);
     };
     return S_OK;
 }

@@ -6,6 +6,7 @@
 const std = @import("std");
 const zdos = @import("zdos");
 const core = @import("../user.zig");
+const icons = @import("icons.zig");
 const clipboard = @import("clipboard.zig");
 const w = zdos.win32;
 const cc = w.cc;
@@ -235,7 +236,8 @@ pub fn GetClassLongPtrW(h: HWND, i: i32) callconv(cc) usize {
         GCL_STYLE => c.style,
         GCLP_WNDPROC => @intFromPtr(c.proc),
         GCLP_HBRBACKGROUND => c.brush,
-        GCLP_HCURSOR, GCLP_HICON, GCLP_HICONSM => 1,
+        GCLP_HCURSOR => 1,
+        GCLP_HICON, GCLP_HICONSM => icons.no_picture,
         GCLP_HMODULE => x.instance,
         GCW_ATOM => c.atom,
         GCL_CBWNDEXTRA => @intCast(c.extra),

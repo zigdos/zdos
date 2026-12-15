@@ -35,8 +35,9 @@ enum {
        above it; flags 1 modal: the owner takes no clicks then */
     ZWIN_OP_SET_OWNER = 23,
     /* the client's own pointer picture: ptr, len its pixels (uint32_t
-       0xAARRGGBB, top down, w x h at most 128 x 128; alpha below 0x80
-       left out), x, y its point; w 0: none. Shape 8 from then on */
+       0xAARRGGBB, top down, w x h at most 128 x 128, blended by their
+       alpha), screen pixels at every scale; x, y its point; w 0:
+       none. Shape 8 from then on */
     ZWIN_OP_POINTER_IMAGE = 25,
     /* flags 1: ZWIN_RAW_MOUSE events while a window of the client's is
        active; 0: no more */
@@ -49,6 +50,8 @@ enum {
        (0-255), y the colour key (0x00RRGGBB); see-through pixels take
        no clicks */
     ZWIN_OP_LAYERED = 28,
+    /* the window's frame: flags 0 the theme's, 1 light, 2 dark */
+    ZWIN_OP_FRAME_LOOK = 38,
     /* drag and drop (apps/zdos/zwin.zig): start (ptr, len the data,
        flags the effects | the format << 8, the left button held),
        the target's answer (flags the effect, ZWIN_DROP_DONE after a
@@ -218,6 +221,7 @@ static inline void zwin_show_pointer(zwin_client *c, bool on) { zwin_simple(c, Z
 /* The pointer's shape over the client's client areas: */
 enum { ZWIN_POINTER_NONE = 0, ZWIN_POINTER_ARROW = 1, ZWIN_POINTER_HAND = 6, ZWIN_POINTER_TEXT = 7, ZWIN_POINTER_PICTURE = 8 };
 static inline void zwin_set_pointer(zwin_client *c, uint32_t shape) { zwin_simple(c, ZWIN_OP_POINTER, 0, shape); }
+static inline void zwin_set_frame_look(zwin_client *c, zwin_window *w, uint32_t look) { zwin_simple(c, ZWIN_OP_FRAME_LOOK, w->id, look); }
 /* see-through windows (ZWIN_OP_LAYERED): the picture's own alpha
    (premultiplied 0xAARRGGBB), the whole window's, a colour key */
 enum { ZWIN_LAYER_PIXEL_ALPHA = 1, ZWIN_LAYER_ALPHA = 2, ZWIN_LAYER_COLOR_KEY = 4 };

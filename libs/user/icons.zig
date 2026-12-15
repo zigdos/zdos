@@ -4,10 +4,11 @@
 // colours and AND mask) or a PNG. Kept as 32-bit pixels with alpha,
 // scaled to the size asked for; drawn blended (DrawIconEx). System
 // icons (IDI_HAND ... IDI_SHIELD): drawn here; system cursors: ZWIN's
-// shapes (handles 1 to 5, no pixels).
+// shapes (handles 1 to 9, systemPicture's pixels).
 const std = @import("std");
 const zdos = @import("zdos");
 const core = @import("../user.zig");
+const gfx = zdos.gfx;
 const w = zdos.win32;
 const cc = w.cc;
 const a = core.a;
@@ -25,6 +26,7 @@ pub const Icon = struct {
     hot_x: u32 = 0,
     hot_y: u32 = 0,
     is_icon: bool = true,
+    dpi: u32 = 0, // the program's when made (0: before ZWIN)
     px: []u32, // top-down 0xAARRGGBB, alpha not premultiplied
 };
 
@@ -43,11 +45,11 @@ fn make(width: i32, height: i32) ?*Icon {
         a.free(px);
         return null;
     };
-    i.* = .{ .w = width, .h = height, .px = px };
+    i.* = .{ .w = width, .h = height, .px = px, .dpi = if (core.ready) core.info.dpi else 0 };
     return i;
 }
 
-fn free(i: *Icon) void {
+pub fn free(i: *Icon) void {
     i.magic = 0;
     a.free(i.px);
     a.destroy(i);
@@ -61,6 +63,9 @@ fn handle(i: ?*Icon) HANDLE {
 // boxes draw them, a coloured circle and its sign, at a size; kept
 // (shared, as Windows' are: never freed)
 
+// A system icon without a picture (IDI_APPLICATION): not 1, the arrow
+pub const no_picture: HANDLE = 10;
+
 const Stock = struct { name: usize, size: i32, h: HANDLE };
 var stock: [24]Stock = undefined;
 var stock_n: usize = 0;
@@ -73,15 +78,15 @@ pub fn systemIcon(name: usize, size: i32) HANDLE {
         32515 => .{ .color = 0xF0A000, .sign = "!", .ink = 0x141312 },
         32516 => .{ .color = 0x1F5299, .sign = "i", .ink = 0xFFFFFF },
         32518 => .{ .color = 0x1F5299, .sign = "!", .ink = 0xFFFFFF },
-        else => return 1,
+        else => return no_picture,
     };
     const n = std.math.clamp(size, 8, 256);
     for (stock[0..stock_n]) |s| if (s.name == name and s.size == n) return s.h;
-    const i = make(n, n) orelse return 1;
+    const i = make(n, n) orelse return no_picture;
     // the sign on the circle's colour, then the circle's edge as alpha:
     var sf = zdos.gdi.Surface.alloc(a, n, n) catch {
         free(i);
-        return 1;
+        return no_picture;
     };
     defer sf.free(a);
     @memset(sf.slice(), look.color);
@@ -332,6 +337,7 @@ fn scaled(i: *const Icon, width: i32, height: i32) ?*Icon {
         c.hot_x = i.hot_x;
         c.hot_y = i.hot_y;
         c.is_icon = i.is_icon;
+        c.dpi = i.dpi;
         return c;
     }
     const c = make(width, height) orelse return null;
@@ -532,7 +538,9 @@ pub fn GetIconInfo(h: HANDLE, out: ?*ICONINFO) callconv(cc) BOOL {
     const o = out orelse return 0;
     if (h == 0 or core.gdiTable() == null) return 0;
     const g = core.gdi_t;
-    const i = iconOf(h) orelse {
+    const system = if (iconOf(h) == null) systemPicture(h) else null;
+    defer if (system) |x| free(x);
+    const i = iconOf(h) orelse system orelse {
         const s = core.scale().px(32);
         o.* = .{ .fIcon = 1, .xHotspot = @intCast(@divTrunc(s, 2)), .yHotspot = @intCast(@divTrunc(s, 2)), .hbmMask = g.CreateBitmap(s, s, 1, 1, null), .hbmColor = g.CreateBitmap(s, s, 1, 32, null) };
         return 1;
@@ -622,7 +630,9 @@ const DI_IMAGE = 0x2;
 const DI_DEFAULTSIZE = 0x8;
 
 pub fn DrawIconEx(dc: HDC, x: i32, y: i32, h: HANDLE, cx: i32, cy: i32, _: UINT, brush: HANDLE, flags: UINT) callconv(cc) BOOL {
-    const i = iconOf(h) orelse return 1;
+    const system = if (iconOf(h) == null) systemPicture(h) else null;
+    defer if (system) |p| free(p);
+    const i = iconOf(h) orelse system orelse return 1;
     if (core.gdiTable() == null) return 0;
     const g = core.gdi_t;
     const dw = if (cx > 0) cx else if (flags & DI_DEFAULTSIZE != 0) core.GetSystemMetrics(11) else i.w;
@@ -676,6 +686,107 @@ fn cursorSize() u32 {
     return @intCast(core.GetSystemMetrics(13));
 }
 
+// Grown smoothly: each pixel mixed from the four nearest (alpha
+// weighted); made smaller as an icon
+fn stretched(i: *const Icon, width: i32, height: i32) ?*Icon {
+    if (width <= i.w or height <= i.h) return scaled(i, width, height);
+    const c = make(width, height) orelse return null;
+    c.is_icon = i.is_icon;
+    const sx = @as(f32, @floatFromInt(i.w)) / @as(f32, @floatFromInt(width));
+    const sy = @as(f32, @floatFromInt(i.h)) / @as(f32, @floatFromInt(height));
+    for (0..@intCast(height)) |y| for (0..@intCast(width)) |x| {
+        const fx = @max(0, (@as(f32, @floatFromInt(x)) + 0.5) * sx - 0.5);
+        const fy = @max(0, (@as(f32, @floatFromInt(y)) + 0.5) * sy - 0.5);
+        const x0: i32 = @intFromFloat(fx);
+        const y0: i32 = @intFromFloat(fy);
+        const tx = fx - @as(f32, @floatFromInt(x0));
+        const ty = fy - @as(f32, @floatFromInt(y0));
+        // alpha, then the colors by it:
+        var sum: [4]f32 = @splat(0);
+        for ([_]i32{ 0, 1 }) |dy| for ([_]i32{ 0, 1 }) |dx| {
+            const px = @min(x0 + dx, i.w - 1);
+            const py = @min(y0 + dy, i.h - 1);
+            const p = i.px[@intCast(py * i.w + px)];
+            const part = (if (dx == 1) tx else 1 - tx) * (if (dy == 1) ty else 1 - ty) * @as(f32, @floatFromInt(p >> 24));
+            sum[0] += part;
+            sum[1] += part * @as(f32, @floatFromInt(p >> 16 & 0xFF));
+            sum[2] += part * @as(f32, @floatFromInt(p >> 8 & 0xFF));
+            sum[3] += part * @as(f32, @floatFromInt(p & 0xFF));
+        };
+        var out: u32 = @intFromFloat(@min(255, sum[0] + 0.5));
+        for (sum[1..]) |v| out = out << 8 | if (sum[0] > 0) @as(u32, @intFromFloat(@min(255, v / sum[0] + 0.5))) else 0;
+        c.px[y * @as(usize, @intCast(width)) + x] = out;
+    };
+    c.hot_x = @intCast(@divTrunc(@as(i32, @intCast(i.hot_x)) * width, i.w));
+    c.hot_y = @intCast(@divTrunc(@as(i32, @intCast(i.hot_y)) * height, i.h));
+    return c;
+}
+
+// A cursor for the screen's DPI now, at most ZWIN's 128 x 128; null:
+// as it is
+pub fn forScreen(i: *const Icon) ?*Icon {
+    if (i.dpi == 0) return null;
+    const big = @max(i.w, i.h);
+    const want = @max(1, @min(128, @divTrunc(big * @as(i32, @intCast(core.screen_dpi)), @as(i32, @intCast(i.dpi)))));
+    if (want == big) return null;
+    return stretched(i, @max(1, @divTrunc(i.w * want, big)), @max(1, @divTrunc(i.h * want, big)));
+}
+
+// A system cursor's pixels in its cell (SM_CXCURSOR), as ZWIN draws
+// it; the caller frees them
+fn systemPicture(h: HANDLE) ?*Icon {
+    if (h < 1 or h > 9 or h == 8 or !core.ensure()) return null;
+    const look = gfx.pointerSize(core.info.dpi, core.info.height);
+    const arrow = gfx.arrowOf(look.size);
+    const art: gfx.Art = switch (h) {
+        6 => gfx.handOf(look.size),
+        7 => gfx.ibeamOf(look.size),
+        else => .{ .rows = arrow, .x = 0, .y = 0 },
+    };
+    const resizing: ?gfx.ResizeShape = switch (h) {
+        2 => .horizontal,
+        3 => .vertical,
+        4 => .diagonal,
+        5 => .antidiagonal,
+        else => null,
+    };
+    const side: i32 = @intCast(gfx.resizeSide(look.size));
+    const rows: i32 = if (resizing != null) side else @intCast(art.rows.len);
+    const cols: i32 = if (resizing != null) side else @intCast(art.rows[0].len);
+    const n = @max(core.GetSystemMetrics(w.SM_CXCURSOR), @max(rows, cols) * look.k);
+    const i = make(n, n) orelse return null;
+    @memset(i.px, 0);
+    i.is_icon = false;
+    // the arrow in the top left, mirrored in the top right, the
+    // others in the middle:
+    const left = if (h == 1) 0 else if (h == 9) n - cols * look.k else @divTrunc(n - cols * look.k, 2);
+    const top = if (h == 1 or h == 9) 0 else @divTrunc(n - rows * look.k, 2);
+    i.hot_x = @intCast(if (h == 9) n - look.k else left + (if (resizing != null) @divTrunc(side, 2) else art.x) * look.k);
+    i.hot_y = @intCast(top + (if (resizing != null) @divTrunc(side, 2) else art.y) * look.k);
+    for (0..@intCast(rows * look.k)) |y| for (0..@intCast(cols * look.k)) |x| {
+        const dx = x / @as(usize, @intCast(look.k));
+        const dy = y / @as(usize, @intCast(look.k));
+        const ch = if (resizing) |r| gfx.resizeAt(look.size, r, dx, dy) else if (h == 9) art.rows[dy][@as(usize, @intCast(cols)) - 1 - dx] else art.rows[dy][dx];
+        const color: u32 = switch (ch) {
+            ' ' => continue,
+            '#' => 0xFF000000,
+            '+' => 0xFF808080,
+            else => 0xFFFFFFFF,
+        };
+        i.px[(@as(usize, @intCast(top)) + y) * @as(usize, @intCast(n)) + @as(usize, @intCast(left)) + x] = color;
+    };
+    return i;
+}
+
+// At a size (0: its own), its point with it
+fn cursorSized(h: HANDLE, size: i32) HANDLE {
+    const i = iconOf(h) orelse return h;
+    if (size <= 0 or (i.w == size and i.h == size)) return h;
+    const c = stretched(i, size, size) orelse return h;
+    free(i);
+    return handle(c);
+}
+
 fn asCursor(i: ?*Icon, hot_x: u32, hot_y: u32) HANDLE {
     const x = i orelse return 0;
     x.is_icon = false;
@@ -684,16 +795,16 @@ fn asCursor(i: ?*Icon, hot_x: u32, hot_y: u32) HANDLE {
     return handle(x);
 }
 
-pub fn cursorFromResource(inst: HANDLE, name: usize, wide: bool) HANDLE {
+pub fn cursorFromResource(inst: HANDLE, name: usize, wide: bool, size: i32) HANDLE {
     const dir = resource(inst, name, RT_GROUP_CURSOR, wide) orelse return 0;
     const k = choose(dir, 14, cursorSize()) orelse return 0;
     const id = le16(dir[6 + k * 14 + 12 ..]);
     const img = resource(inst, id, RT_CURSOR, true) orelse return 0;
     if (img.len < 8) return 0;
-    return asCursor(fromImage(img[4..]), le16(img[0..]), le16(img[2..]));
+    return cursorSized(asCursor(fromImage(img[4..]), le16(img[0..]), le16(img[2..])), size);
 }
 
-pub fn cursorFromFile(path: []const u8) HANDLE {
+pub fn cursorFromFile(path: []const u8, want: i32) HANDLE {
     const f = zdos.open(path, .read) catch return 0;
     defer f.close();
     const size = f.size() catch return 0;
@@ -706,7 +817,7 @@ pub fn cursorFromFile(path: []const u8) HANDLE {
     const len = le32(e[8..]);
     const off = le32(e[12..]);
     if (@as(usize, off) + len > buf.len) return 0;
-    return asCursor(fromImage(buf[off .. off + len]), le16(e[4..]), le16(e[6..]));
+    return cursorSized(asCursor(fromImage(buf[off .. off + len]), le16(e[4..]), le16(e[6..])), want);
 }
 
 // From two monochrome masks (rows WORD-aligned, as Windows' bitmaps):
@@ -729,16 +840,16 @@ pub fn CreateCursor(_: HANDLE, hot_x: i32, hot_y: i32, width: i32, height: i32, 
 
 pub fn LoadCursorFromFileW(name: ?[*:0]const u16) callconv(cc) HANDLE {
     var buf: [600]u8 = undefined;
-    return cursorFromFile(w.fromWide(name orelse return 0, -1, &buf));
+    return cursorFromFile(w.fromWide(name orelse return 0, -1, &buf), core.GetSystemMetrics(w.SM_CXCURSOR));
 }
 
 pub fn LoadCursorFromFileA(name: ?[*:0]const u8) callconv(cc) HANDLE {
-    return cursorFromFile(std.mem.span(name orelse return 0));
+    return cursorFromFile(std.mem.span(name orelse return 0), core.GetSystemMetrics(w.SM_CXCURSOR));
 }
 
-// Freed unless it is ZWIN's own shape (1 ... 7) or the one shown
+// Freed unless it is ZWIN's own shape (1 ... 9) or the one shown
 pub fn destroyCursor(h: HANDLE) BOOL {
-    if (h <= 8) return 1;
+    if (h <= 9) return 1;
     const i = iconOf(h) orelse return 0;
     if (core.cursor == h) return 0;
     if (core.picture_now == h) core.picture_now = 0;

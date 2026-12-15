@@ -194,10 +194,11 @@ fn trackProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
             var d: Draw = undefined;
             if (!core.beginDraw(x, &d)) return 0;
             defer core.endDraw(&d);
-            const th = core.themeOf(x);
+            const bg = controls.parentColors(x, controls.WM_CTLCOLORSTATIC).bg;
+            const th = controls.lookOn(bg, core.themeOf(x));
             const s = d.s;
             // the parent's background (WM_CTLCOLORSTATIC, as Windows'):
-            d.canvas.fill(d.r(x.clientRect()), controls.parentColors(x, controls.WM_CTLCOLORSTATIC).bg orelse th.background);
+            d.canvas.fill(d.r(x.clientRect()), bg orelse th.background);
             const l = trackLine(x);
             const k = s.px(2);
             const line_r = if (tvert(x)) Rect{ .left = l.left - k, .top = l.top, .right = l.left + k, .bottom = l.bottom } else Rect{ .left = l.left, .top = l.top - k, .right = l.right, .bottom = l.top + k };
@@ -839,11 +840,12 @@ fn paintTabs(x: *Wnd, t: *Tabs) void {
         var d: Draw = undefined;
         if (!core.beginDraw(x, &d)) return;
         defer core.endDraw(&d);
-        const th = core.themeOf(x);
+        const bg = controls.parentColors(x, controls.WM_CTLCOLORSTATIC).bg;
+        const th = controls.lookOn(bg, core.themeOf(x));
         const s = d.s;
         const r = x.clientRect();
         // the parent's background (a dark dialog's), else the theme's:
-        d.canvas.fill(d.r(r), controls.parentColors(x, controls.WM_CTLCOLORSTATIC).bg orelse th.background);
+        d.canvas.fill(d.r(r), bg orelse th.background);
         const vertical = x.style & TCS_VERTICAL != 0;
         const edge = stripEnd(x, t);
         const body = if (vertical) Rect{ .left = edge, .top = r.top, .right = r.right, .bottom = r.bottom } else Rect{ .left = r.left, .top = edge, .right = r.right, .bottom = r.bottom };

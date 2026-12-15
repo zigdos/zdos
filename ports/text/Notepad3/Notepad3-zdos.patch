@@ -121,3 +121,15 @@ diff -ru a/src/Version.h b/src/Version.h
  
      IniSectionGetStringNoQuotes(IniSecSettings2, L"HyperlinkShellExURLWithApp", L"", pPathBuffer, PATHLONG_MAX_CCH);
      StrgReset(Settings2.HyperlinkShellExURLWithApp, pPathBuffer);
+--- a/scintilla/win32/PlatWin.cxx
++++ b/scintilla/win32/PlatWin.cxx
+@@ -595,6 +595,9 @@
+ }
+ 
+ HCURSOR LoadReverseArrowCursor(UINT dpi) noexcept {
++	// ZDOS has the mirrored arrow itself, at every scale:
++	return ::LoadCursor({}, IDC_ZDOS_REVERSEARROW);
++
+ 	// https://learn.microsoft.com/en-us/answers/questions/815036/windows-cursor-size
+ 	constexpr DWORD defaultCursorBaseSize = 32;
+ 	constexpr DWORD maxCursorBaseSize = 16*(1 + 15); // 16*(1 + CursorSize)

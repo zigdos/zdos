@@ -18,6 +18,7 @@ static HINSTANCE inst;
 #define NOTES_MAX 128
 static UINT notes[NOTES_MAX];
 static NMLISTVIEW last_lv;
+static DWORD_PTR last_part;
 static int nnotes;
 
 static LRESULT CALLBACK parent_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -26,6 +27,8 @@ static LRESULT CALLBACK parent_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         notes[nnotes++] = n->code;
         if (n->code == LVN_ITEMCHANGED)
             last_lv = *(NMLISTVIEW *)l;
+        if (n->idFrom == 3 && (n->code == NM_CLICK || n->code == NM_DBLCLK))
+            last_part = ((NMMOUSE *)l)->dwItemSpec;
     }
     return DefWindowProcW(h, m, w, l);
 }
@@ -154,6 +157,17 @@ static const char *bars(void) {
     CHECK(sb && SendMessageW(sb, SB_SETPARTS, 3, (LPARAM)parts), "SB_SETPARTS");
     CHECK(SendMessageW(sb, SB_GETPARTS, 0, 0) == 3, "SB_GETPARTS");
     CHECK(SendMessageW(sb, SB_SETTEXTW, 1, (LPARAM)L"Ln 1, Col 2"), "SB_SETTEXTW");
+    nnotes = 0;
+    SendMessageW(sb, WM_LBUTTONUP, 0, MAKELPARAM(150, 5));
+    CHECK(noted(NM_CLICK) >= 0 && last_part == 1, "a status bar click tells its part");
+    SendMessageW(sb, WM_LBUTTONDBLCLK, MK_LBUTTON, MAKELPARAM(50, 5));
+    CHECK(noted(NM_DBLCLK) >= 0 && last_part == 0, "a double click too");
+    int narrow[3] = {-150, 60, 200};
+    RECT pr;
+    SendMessageW(sb, SB_SETPARTS, 3, (LPARAM)narrow);
+    CHECK(SendMessageW(sb, SB_GETRECT, 0, (LPARAM)&pr) && pr.right == pr.left, "a status bar part left of the bar is empty");
+    CHECK(SendMessageW(sb, SB_GETRECT, 1, (LPARAM)&pr) && pr.left == 0 && pr.right == 60, "the part after it starts at the bar");
+    SendMessageW(sb, SB_SETPARTS, 3, (LPARAM)parts);
     WCHAR s[32];
     CHECK(LOWORD(SendMessageW(sb, SB_GETTEXTW, 1, (LPARAM)s)) == 11 && wcscmp(s, L"Ln 1, Col 2") == 0, "SB_GETTEXTW");
     HWND tb = CreateWindowExW(0, TOOLBARCLASSNAMEW, L"", WS_CHILD | WS_VISIBLE | TBSTYLE_FLAT, 0, 0, 0, 0, p, (HMENU)4, inst, NULL);
@@ -162,6 +176,10 @@ static const char *bars(void) {
     CHECK(SendMessageW(tb, TB_ADDBUTTONSW, 2, (LPARAM)b) && SendMessageW(tb, TB_BUTTONCOUNT, 0, 0) == 2, "TB_ADDBUTTONSW");
     CHECK(SendMessageW(tb, TB_CHECKBUTTON, 102, TRUE) && SendMessageW(tb, TB_ISBUTTONCHECKED, 102, 0), "TB_CHECKBUTTON");
     CHECK(SendMessageW(tb, TB_ENABLEBUTTON, 101, FALSE) && !SendMessageW(tb, TB_ISBUTTONENABLED, 101, 0), "TB_ENABLEBUTTON");
+    CHECK(SendMessageW(tb, TB_GETPADDING, 0, 0) == MAKELPARAM(7, 6), "TB_GETPADDING");
+    SendMessageW(tb, TB_SETBITMAPSIZE, 0, MAKELPARAM(24, 24));
+    SendMessageW(tb, TB_SETBUTTONSIZE, 0, MAKELPARAM(24, 24));
+    CHECK(SendMessageW(tb, TB_GETBUTTONSIZE, 0, 0) == MAKELPARAM(31, 30), "a button is never smaller than its image and padding");
     HWND pb = CreateWindowExW(0, PROGRESS_CLASSW, L"", WS_CHILD | WS_VISIBLE, 0, 50, 200, 20, p, NULL, inst, NULL);
     SendMessageW(pb, PBM_SETRANGE32, 0, 200);
     CHECK(SendMessageW(pb, PBM_SETPOS, 50, 0) == 0 && SendMessageW(pb, PBM_SETPOS, 120, 0) == 50 && SendMessageW(pb, PBM_GETPOS, 0, 0) == 120,

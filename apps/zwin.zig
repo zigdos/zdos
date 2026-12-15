@@ -60,6 +60,7 @@ const Win = struct {
     layer_flags: u32 = 0,
     alpha: u8 = 255,
     key: u32 = 0,
+    look: ?*const Theme = null, // Op.frame_look's, null: the theme
 
     // A DPI-unaware window's picture is in 96 DPI pixels
     fn num(w: *const Win) i32 {
@@ -152,7 +153,7 @@ var last_click: struct { win: ?*Win = null, at: u64 = 0 } = .{};
 var subscribed: [zwin.max_clients]bool = @splat(false); // the shell's slots
 // Each client's pointer over its client areas (Op.pointer's flags):
 // 0 none (it draws its own), 1 the arrow, 2 ... resizing's, 8 its
-// own picture (Op.pointer_image)
+// own picture (Op.pointer_image), 9 the arrow mirrored
 var pointer_shape: [zwin.max_clients]u32 = @splat(1);
 const Picture = struct { px: []u32, w: i32, h: i32, hot_x: i32, hot_y: i32 };
 var pointer_picture: [zwin.max_clients]?Picture = @splat(null);
@@ -536,6 +537,7 @@ fn dropPointer() void {
 }
 
 fn drawWindow(w: *Win, c: *gdi.Canvas) void {
+    const th = w.look orelse t;
     if (w.framed()) {
         var look = lookOf(w);
         if (hover) |h| if (h.win == w) {
@@ -544,7 +546,7 @@ fn drawWindow(w: *Win, c: *gdi.Canvas) void {
         };
         var tb: [zwin.max_title + 20]u8 = undefined;
         const title = if (notResponding(w)) std.fmt.bufPrint(&tb, "{s} (not responding)", .{w.title[0..w.title_len]}) catch w.title[0..w.title_len] else w.title[0..w.title_len];
-        frame.draw(c, s, t, &fonts, w.frame, title, look);
+        frame.draw(c, s, th, &fonts, w.frame, title, look);
     }
     const cr = clientOf(w);
     // a see-through one's picture is blended after (blendClient):
@@ -552,10 +554,10 @@ fn drawWindow(w: *Win, c: *gdi.Canvas) void {
     if (w.num() != 96) {
         c.stretch(&w.surface, w.surface.bounds(), Rect.xywh(cr.left, cr.top, w.up(w.surface.width), w.up(w.surface.height)));
     } else c.copy(&w.surface, 0, 0, cr);
-    if (notResponding(w)) c.blend(cr, t.background, 110);
+    if (notResponding(w)) c.blend(cr, th.background, 110);
     // a picture smaller than the area (being resized):
-    if (w.up(w.surface.width) < cr.width()) c.fill(.{ .left = cr.left + w.up(w.surface.width), .top = cr.top, .right = cr.right, .bottom = cr.bottom }, t.background);
-    if (w.up(w.surface.height) < cr.height()) c.fill(.{ .left = cr.left, .top = cr.top + w.up(w.surface.height), .right = cr.right, .bottom = cr.bottom }, t.background);
+    if (w.up(w.surface.width) < cr.width()) c.fill(.{ .left = cr.left + w.up(w.surface.width), .top = cr.top, .right = cr.right, .bottom = cr.bottom }, th.background);
+    if (w.up(w.surface.height) < cr.height()) c.fill(.{ .left = cr.left, .top = cr.top + w.up(w.surface.height), .right = cr.right, .bottom = cr.bottom }, th.background);
 }
 
 fn hintRect() Rect {
@@ -576,7 +578,7 @@ fn pointerLook() gfx.PointerLook {
     return gfx.pointerSize(s.dpi, screen.height);
 }
 
-// The arrow's side in pixels (Op.info's: USER's SM_CYCURSOR)
+// The arrow's side in pixels (Op.info's)
 fn pointerHeight() i32 {
     const l = pointerLook();
     return @as(i32, @intCast(gfx.arrowOf(l.size).len)) * l.k;
@@ -589,17 +591,17 @@ fn badgeAt() [2]i32 {
 }
 
 // Room for every shape: the arrow below right of the point (a
-// drag's badge under it), the resizing ones around it (so a change
-// of shape needs no more)
+// drag's badge under it) or mirrored below left, the resizing ones
+// around it (so a change of shape needs no more)
 fn pointerRect() Rect {
     const l = pointerLook();
     const half: i32 = @intCast(gfx.resizeSide(l.size) / 2 + 1);
     const n = pointerHeight();
     const b = badgeAt();
-    const r: Rect = .{ .left = px - half * l.k, .top = py - half * l.k, .right = @max(px + n, b[0] + 17 * l.k), .bottom = @max(py + n, b[1] + 17 * l.k) };
+    const r: Rect = .{ .left = @min(px - half * l.k, px - n), .top = py - half * l.k, .right = @max(px + n, b[0] + 17 * l.k), .bottom = @max(py + n, b[1] + 17 * l.k) };
     // a program's picture may be bigger, its point anywhere:
     const p = clientPicture() orelse return r;
-    const pr = Rect.xywh(px - p.hot_x * l.k, py - p.hot_y * l.k, p.w * l.k, p.h * l.k);
+    const pr = Rect.xywh(px - p.hot_x, py - p.hot_y, p.w, p.h);
     return .{ .left = @min(r.left, pr.left), .top = @min(r.top, pr.top), .right = @max(r.right, pr.right), .bottom = @max(r.bottom, pr.bottom) };
 }
 
@@ -667,6 +669,20 @@ fn clientPicture() ?*const Picture {
     return if (pointer_picture[w.slot]) |*p| p else null;
 }
 
+// Over a client area whose client asked for the mirrored arrow
+fn arrowMirrored() bool {
+    if (switching or dnd != null) return false;
+    const w = switch (drag) {
+        .client => |w| w,
+        .none => switch (hitTest(px, py)) {
+            .client => |w| w,
+            else => return false,
+        },
+        else => return false,
+    };
+    return pointer_shape[w.slot] == 9;
+}
+
 fn dropPicture(i: usize) void {
     if (pointer_picture[i]) |p| a.free(p.px);
     pointer_picture[i] = null;
@@ -689,15 +705,13 @@ fn pointerHidden() bool {
 fn drawPointer() void {
     const l = pointerLook();
     const k = l.k;
-    // a program's picture: its half-transparent pixels left out,
-    // pixels doubled where ZWIN doubles its own:
+    // a program's picture, blended by its alpha:
     if (clientPicture()) |p| {
         for (0..@intCast(p.h)) |dy| for (0..@intCast(p.w)) |dx| {
             const c = p.px[dy * @as(usize, @intCast(p.w)) + dx];
-            if (c >> 24 < 0x80) continue;
-            const x = px + (@as(i32, @intCast(dx)) - p.hot_x) * k;
-            const y = py + (@as(i32, @intCast(dy)) - p.hot_y) * k;
-            screen.fill(Rect.xywh(x, y, k, k), c & 0xFFFFFF, screen.bounds());
+            const x = px + @as(i32, @intCast(dx)) - p.hot_x;
+            const y = py + @as(i32, @intCast(dy)) - p.hot_y;
+            screen.blend(Rect.xywh(x, y, 1, 1), c & 0xFFFFFF, @intCast(c >> 24), screen.bounds());
         };
         return;
     }
@@ -715,8 +729,9 @@ fn drawPointer() void {
         };
         return;
     }
+    const step: i32 = if (arrowMirrored()) -k else k;
     for (gfx.arrowOf(l.size), 0..) |row, dy| {
-        for (row, 0..) |ch, dx| pointerDot(ch, px + @as(i32, @intCast(dx)) * k, py + @as(i32, @intCast(dy)) * k, k);
+        for (row, 0..) |ch, dx| pointerDot(ch, px + @as(i32, @intCast(dx)) * step, py + @as(i32, @intCast(dy)) * k, k);
     }
     if (dnd) |d| drawBadge(d.effect, k);
 }
@@ -1131,7 +1146,7 @@ fn handle(i: usize, r: *const zwin.Request) zwin.Reply {
     if (r.op == zwin.Op.info) return .{ .dpi = s.dpi, .width = screen.width, .height = screen.height, .work = workArea(), .len = @intCast(pointerHeight()) };
     if (r.op == zwin.Op.pointer) {
         if (pointer_shape[i] != r.flags) damage(pointerRect());
-        pointer_shape[i] = if (r.flags <= 7 or (r.flags == 8 and pointer_picture[i] != null)) r.flags else 1;
+        pointer_shape[i] = if (r.flags <= 7 or (r.flags == 8 and pointer_picture[i] != null) or r.flags == 9) r.flags else 1;
         damage(pointerRect());
         return .{};
     }
@@ -1226,6 +1241,14 @@ fn handle(i: usize, r: *const zwin.Request) zwin.Reply {
             w.layer_flags = r.flags & (zwin.Layer.pixel_alpha | zwin.Layer.alpha | zwin.Layer.color_key);
             w.alpha = @intCast(std.math.clamp(r.x, 0, 255));
             w.key = @as(u32, @bitCast(r.y)) & 0xFFFFFF;
+            damage(w.frame);
+        },
+        zwin.Op.frame_look => {
+            w.look = switch (r.flags) {
+                1 => &gdi.light,
+                2 => &gdi.dark,
+                else => null,
+            };
             damage(w.frame);
         },
         zwin.Op.limits => {
@@ -1570,7 +1593,9 @@ fn stepSpace(next: bool) void {
 
 // THE SWITCHER: Alt+Tab (Win+Tab) shows the windows, most recent
 // first, then the spaces (full-screen programs), with pictures;
-// Tab steps on, releasing Alt goes there, Esc stays.
+// Tab steps on, releasing Alt goes there, Esc stays. From a space:
+// the desktop too, after the windows (with none, the one chosen),
+// so another program can be started without leaving the space's.
 
 const thumb_w = 168;
 const thumb_h = 106;
@@ -1581,6 +1606,7 @@ const Choice = struct {
     title: [64]u8 = undefined,
     title_len: usize = 0,
     picture: ?gdi.Surface = null, // a space's
+    desktop: bool = false, // ZWIN's screen as it is, no window raised
 };
 
 var choices: [24]Choice = undefined;
@@ -1611,6 +1637,14 @@ fn openSwitcher(back: bool, from_tab: u32) void {
         var c: Choice = .{ .win = w };
         c.title_len = @min(w.title_len, c.title.len);
         @memcpy(c.title[0..c.title_len], w.title[0..c.title_len]);
+        choices[choice_count] = c;
+        choice_count += 1;
+    }
+    if (from_tab != 0 and choice_count < choices.len) {
+        var c: Choice = .{ .desktop = true };
+        const name = "Desktop";
+        @memcpy(c.title[0..name.len], name);
+        c.title_len = name.len;
         choices[choice_count] = c;
         choice_count += 1;
     }
@@ -1653,7 +1687,7 @@ fn closeSwitcher(go: bool) void {
     switching = false;
     const c = choices[chosen];
     for (choices[0..choice_count]) |*x| if (x.picture) |*p| p.free(a);
-    if (!go) return;
+    if (!go or c.desktop) return;
     if (c.win) |w| {
         // still there:
         for (wins.items) |x| if (x == w) {
@@ -1665,6 +1699,12 @@ fn closeSwitcher(go: bool) void {
             return;
         };
     } else display.showTab(c.tab) catch {};
+}
+
+// The window under all others (the desktop's), if any
+fn desktopWin() ?*Win {
+    for (wins.items) |w| if (w.flags & zwin.Flag.bottom != 0 and w.visible) return w;
+    return null;
 }
 
 fn switcherRect() Rect {
@@ -1694,7 +1734,9 @@ fn drawSwitcher(c: *gdi.Canvas) void {
         const box = Rect.xywh(x, y, s.px(thumb_w), s.px(thumb_h));
         if (i_ == chosen) c.fillRound(box.inset(-s.px(6)), @floatFromInt(s.px(gdi.Theme.radius)), t.selection);
         c.fill(box, t.background);
-        if (ch.win) |w| {
+        // the desktop: its own window's picture (EXPLORER's):
+        const shown_win = ch.win orelse if (ch.desktop) desktopWin() else null;
+        if (shown_win) |w| {
             // the window's picture, its aspect kept:
             const sw = w.surface.width;
             const sh = w.surface.height;

@@ -160,7 +160,7 @@ fn readItemsEx(r: *Reader, menu: HANDLE) bool {
         const id = r.dword() orelse return false;
         const flags = r.word() orelse return false;
         const t = r.text() orelse return false;
-        const item_flags: UINT = (kind & 0x800) | (state & 0x0B) | (kind & 0x60); // separator, checked/grayed, breaks
+        const item_flags: UINT = (kind & 0x800) | (state & 0x0B) | (kind & 0x4060); // separator, checked/grayed, breaks, right
         if (flags & 1 != 0) {
             r.align4();
             _ = r.dword() orelse return false;

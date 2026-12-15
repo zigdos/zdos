@@ -188,6 +188,15 @@ fn pixelsOf(hbm: HANDLE, width: *i32, height: *i32) ?[]u32 {
     return buf;
 }
 
+// A bitmap's top left pixel (0x00RRGGBB)
+pub fn topLeft(hbm: HANDLE) ?u32 {
+    var bw: i32 = 0;
+    var bh: i32 = 0;
+    const pic = pixelsOf(hbm, &bw, &bh) orelse return null;
+    defer a.free(pic);
+    return pic[0] & 0xFFFFFF;
+}
+
 // Images are kept premultiplied (alpha in the top byte), for AlphaBlend
 fn premultiplied(al: u32, v: u32) u32 {
     return al << 24 | ((v >> 16 & 0xFF) * al / 255) << 16 | ((v >> 8 & 0xFF) * al / 255) << 8 | ((v & 0xFF) * al / 255);

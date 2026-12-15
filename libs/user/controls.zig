@@ -318,6 +318,15 @@ fn rgbOf(c: u32) u32 {
     return (c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16 & 0xFF);
 }
 
+// The look that goes with a background the parent gave: a control's
+// parts drawn in it match the program's colors (its own dark or light
+// dialog, whatever the window's look says)
+pub fn lookOn(bg: ?u32, t: *const Theme) *const Theme {
+    const c = bg orelse return t;
+    const lum = (c >> 16 & 0xFF) * 299 + (c >> 8 & 0xFF) * 587 + (c & 0xFF) * 114;
+    return if (lum < 128 * 1000) &gdi.dark else &gdi.light;
+}
+
 pub fn parentColors(x: *Wnd, msg: UINT) Colors {
     const p = x.parent orelse return .{};
     const g = core.gdi_t;
@@ -597,11 +606,12 @@ fn paintButton(x: *Wnd, b: *Button) void {
     var d: Draw = undefined;
     if (!core.beginDraw(x, &d)) return;
     defer core.endDraw(&d);
-    const t = core.themeOf(x);
     // check boxes, radio buttons, group boxes: the parent's colours;
     // push buttons: its background around the face (WM_CTLCOLORBTN, else
-    // the static one: a dark dialog's), the face and text the theme's:
+    // the static one: a dark dialog's), the face and text the look of
+    // that background:
     const pc: Colors = if (isPush(x)) .{ .bg = parentColors(x, WM_CTLCOLORBTN).bg orelse parentColors(x, WM_CTLCOLORSTATIC).bg } else parentColors(x, WM_CTLCOLORSTATIC);
+    const t = lookOn(pc.bg, core.themeOf(x));
     const bg = pc.bg orelse t.background;
     const s = d.s;
     const cr = x.clientRect();
@@ -904,8 +914,8 @@ fn paintStatic(x: *Wnd) void {
     var d: Draw = undefined;
     if (!core.beginDraw(x, &d)) return;
     defer core.endDraw(&d);
-    const t = core.themeOf(x);
     const pc = parentColors(x, WM_CTLCOLORSTATIC);
+    const t = lookOn(pc.bg, core.themeOf(x));
     const cr = x.clientRect();
     d.canvas.fill(d.r(cr), pc.bg orelse t.background);
     const k = x.style & w.SS_TYPEMASK;
@@ -1781,7 +1791,6 @@ fn paintEdit(x: *Wnd, e: *Edit) void {
     var d: Draw = undefined;
     if (!core.beginDraw(x, &d)) return;
     defer core.endDraw(&d);
-    const t = core.themeOf(x);
     const s = d.s;
     const cr = x.clientRect();
     const f = core.fontOf(x, core.theme.text_weight) orelse return;
@@ -1791,6 +1800,7 @@ fn paintEdit(x: *Wnd, e: *Edit) void {
     // the parent's colours, as Windows: read-only and disabled ones
     // the static ones (a dialog's background), others the edit ones:
     const pc = parentColors(x, if (ro or !x.enabled) WM_CTLCOLORSTATIC else WM_CTLCOLOREDIT);
+    const t = lookOn(pc.bg, core.themeOf(x));
     const field = pc.bg orelse if (ro or !x.enabled) t.background else t.field;
     if (comboOf(x) != null) {
         // the combo box draws the frame:
@@ -2119,8 +2129,9 @@ fn paintOwnerList(x: *Wnd, l: *Items) void {
     {
         var d: Draw = undefined;
         if (!core.beginDraw(x, &d)) return;
-        const t = core.themeOf(x);
-        d.canvas.fill(d.r(x.clientRect()), parentColors(x, WM_CTLCOLORLISTBOX).bg orelse t.field);
+        const bg = parentColors(x, WM_CTLCOLORLISTBOX).bg;
+        const t = lookOn(bg, core.themeOf(x));
+        d.canvas.fill(d.r(x.clientRect()), bg orelse t.field);
         if (listFramed(x)) d.canvas.frame(d.r(x.clientRect()), d.s.line(1), if (focused(x) and core.cues) t.focus else t.border);
         core.endDraw(&d);
     }
@@ -2297,13 +2308,13 @@ fn paintList(x: *Wnd, l: *Items) void {
     var d: Draw = undefined;
     if (!core.beginDraw(x, &d)) return;
     defer core.endDraw(&d);
-    const t = core.themeOf(x);
     const s = d.s;
     const cr = x.clientRect();
     const f = core.fontOf(x, core.theme.text_weight) orelse return;
     const has_focus = focused(x);
     // the parent's colours (WM_CTLCOLORLISTBOX), else the theme's:
     const pc = parentColors(x, WM_CTLCOLORLISTBOX);
+    const t = lookOn(pc.bg, core.themeOf(x));
     const field = pc.bg orelse t.field;
     d.canvas.fill(d.r(cr), field);
     if (listFramed(x)) d.canvas.frame(d.r(cr), s.line(1), if (has_focus and core.cues) t.focus else t.border);

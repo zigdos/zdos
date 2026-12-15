@@ -291,7 +291,8 @@ fn show(h: HWND, t: *Tip, i: usize) void {
     // where: tracking at its point, else below the pointer (clear
     // of all of it), above when no room:
     const tl = t.tools.items[i];
-    const below = u.GetSystemMetrics(14) + 2; // SM_CYCURSOR
+    // SM_CYCURSOR: the cell, the arrow at most four fifths of it:
+    const below = @divTrunc(u.GetSystemMetrics(14) * 4, 5) + 2;
     var x: i32 = 0;
     var y: i32 = 0;
     var at_y: i32 = 0;

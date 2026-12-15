@@ -86,11 +86,15 @@ pub fn InitCommonControlsEx(_: *const zdos.comctl_api.INITCOMMONCONTROLSEX) call
 }
 
 pub fn register(name: []const u8, proc: w.WNDPROC) void {
+    registerStyled(name, 0, proc);
+}
+
+fn registerStyled(name: []const u8, style: u32, proc: w.WNDPROC) void {
     var wide: [40]u16 = undefined;
     _ = w.toWide(name, &wide);
     const wc: w.WNDCLASSEXW = .{
         .cbSize = @sizeOf(w.WNDCLASSEXW),
-        .style = 0,
+        .style = style,
         .lpfnWndProc = proc,
         .cbClsExtra = 0,
         .cbWndExtra = @sizeOf(usize),
@@ -110,7 +114,7 @@ pub fn setup() bool {
     user = zdos.library(UserApi, "USER") catch return false;
     gdi = zdos.library(GdiApi, "GDI") catch return false;
     register("msctls_progress32", progressProc);
-    register("msctls_statusbar32", statusProc);
+    registerStyled("msctls_statusbar32", w.CS_DBLCLKS, statusProc);
     toolbar.register();
     comboex.register();
     rebar.register();
@@ -160,6 +164,13 @@ pub fn fill(dc: w.HDC, r: w.RECT, color: w.COLORREF) void {
     const b = gdi.CreateSolidBrush(color);
     _ = gdi.zdos_gdi_fill_rect(dc, &r, b);
     _ = gdi.DeleteObject(b);
+}
+
+// Two colors (0xRRGGBB) mixed, part of 255 of the first
+pub fn mix(one: u32, two: u32, part: u32) u32 {
+    var out: u32 = 0;
+    for ([_]u5{ 16, 8, 0 }) |sh| out |= (((one >> sh & 0xFF) * part + (two >> sh & 0xFF) * (255 - part)) / 255) << sh;
+    return out;
 }
 
 // PROGRESS BAR (msctls_progress32)
@@ -263,7 +274,79 @@ const Status = struct {
     owner: [max_parts]bool = @splat(false),
     data: [max_parts]isize = @splat(0),
     parent_size: [2]i32 = .{ -1, -1 }, // placed for it
+    // the grip held: the pointer to the parent's bottom right corner
+    held: ?w.POINT = null,
+
+    // Part i's left and right edges: -1 the bar's end, others never
+    // before the part's left (a narrow bar: the first parts are empty,
+    // the last ones keep their places)
+    fn span(st: *const Status, i: usize, width: i32) [2]i32 {
+        var left: i32 = 0;
+        for (st.edges[0..i]) |e| left = if (e == -1) width else @max(left, e);
+        const e = st.edges[i];
+        return .{ left, if (e == -1) @max(left, width) else @max(left, e) };
+    }
 };
+
+// CLICKS (NM_CLICK ... to the parent): the part, or -1 past the last
+const NMMOUSE = extern struct {
+    hdr: extern struct { hwndFrom: HWND, idFrom: usize, code: i32 },
+    dwItemSpec: usize,
+    dwItemData: usize = 0,
+    pt: w.POINT,
+    dwHitInfo: LPARAM = 0,
+};
+const NM_CLICK = -2;
+const NM_DBLCLK = -3;
+const NM_RCLICK = -5;
+const NM_RDBLCLK = -6;
+
+fn statusClick(h: HWND, st: *const Status, lp: LPARAM, code: i32) LRESULT {
+    const x: i32 = @as(i16, @truncate(lp));
+    const y: i32 = @as(i16, @truncate(lp >> 16));
+    var r: w.RECT = undefined;
+    _ = user.GetClientRect(h, &r);
+    var part: usize = std.math.maxInt(usize);
+    for (0..st.count) |i| {
+        const at = st.span(i, r.right);
+        if (x >= at[0] and x < at[1]) part = i;
+    }
+    const id: usize = @as(u32, @bitCast(user.GetDlgCtrlID(h)));
+    var nm: NMMOUSE = .{ .hdr = .{ .hwndFrom = h, .idFrom = id, .code = code }, .dwItemSpec = part, .pt = .{ .x = x, .y = y } };
+    return user.SendMessageW(user.GetParent(h), w.WM_NOTIFY, id, @bitCast(@intFromPtr(&nm)));
+}
+
+// THE SIZE GRIP (SBARS_SIZEGRIP): dots in the corner of a bar whose
+// window can be sized
+const SBARS_SIZEGRIP = 0x100;
+
+fn gripRect(h: HWND) ?w.RECT {
+    if (user.GetWindowLongW(h, w.GWL_STYLE) & SBARS_SIZEGRIP == 0) return null;
+    const p = user.GetParent(h);
+    if (@as(u32, @bitCast(user.GetWindowLongW(p, w.GWL_STYLE))) & w.WS_THICKFRAME == 0 or user.IsZoomed(p) != 0) return null;
+    var r: w.RECT = undefined;
+    _ = user.GetClientRect(h, &r);
+    const n = px(h, 12);
+    return .{ .left = r.right - n, .top = r.bottom - n, .right = r.right, .bottom = r.bottom };
+}
+
+fn drawGrip(h: HWND, dc: w.HDC, r: w.RECT, color: w.COLORREF) void {
+    const dot = px(h, 2);
+    const step = dot + line(h, 1);
+    for (0..3) |row| for (0..3 - row) |col| {
+        const right = r.right - px(h, 1) - @as(i32, @intCast(col)) * step;
+        const bottom = r.bottom - px(h, 1) - @as(i32, @intCast(row)) * step;
+        fill(dc, .{ .left = right - dot, .top = bottom - dot, .right = right, .bottom = bottom }, color);
+    };
+}
+
+fn onGrip(h: HWND) bool {
+    const g = gripRect(h) orelse return false;
+    var p: w.POINT = undefined;
+    _ = user.GetCursorPos(&p);
+    _ = user.ScreenToClient(h, &p);
+    return g.contains(p.x, p.y);
+}
 
 const SBT_OWNERDRAW: usize = 0x1000;
 const DRAWITEMSTRUCT = extern struct { CtlType: u32, CtlID: u32, itemID: u32, itemAction: u32, itemState: u32, hwndItem: HWND, hDC: w.HDC, rcItem: w.RECT, itemData: usize };
@@ -310,16 +393,22 @@ fn statusProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
             // the window's look (a program's dark mode, else the system's):
             const t = themeOf(h);
             fill(dc, r, w.colorref(t.panel));
-            fill(dc, .{ .left = r.left, .top = r.top, .right = r.right, .bottom = r.top + @max(1, px(h, 1)) }, w.colorref(t.border));
+            fill(dc, .{ .left = r.left, .top = r.top, .right = r.right, .bottom = r.top + line(h, 1) }, w.colorref(t.border));
             _ = gdi.SetBkMode(dc, w.TRANSPARENT);
-            var left: i32 = px(h, 8);
+            // the text close to its part's edges, as on Windows
+            // (programs size the parts for that):
+            var left: i32 = px(h, 4);
             for (0..st.count) |i| {
-                const right = if (st.edges[i] < 0) r.right else st.edges[i];
-                var tr: w.RECT = .{ .left = left, .top = r.top, .right = right - px(h, 8), .bottom = r.bottom };
+                const part = st.span(i, r.right);
+                const right = part[1];
+                // no room for it: nothing of it:
+                if (right <= part[0]) continue;
+                if (i > 0) left = part[0] + line(h, 1) + px(h, 4);
+                var tr: w.RECT = .{ .left = left, .top = r.top, .right = right - px(h, 2), .bottom = r.bottom };
                 if (st.owner[i]) {
                     // the parent draws it (its text and colours): from the
                     // last part's edge to its own, as Windows gives it:
-                    const from = if (i == 0) r.left else (if (st.edges[i - 1] < 0) r.right else st.edges[i - 1]) + @max(1, px(h, 1));
+                    const from = if (i == 0) r.left else part[0] + @max(1, px(h, 1));
                     var dis: DRAWITEMSTRUCT = .{ .CtlType = 0, .CtlID = @bitCast(user.GetDlgCtrlID(h)), .itemID = @intCast(i), .itemAction = 1, .itemState = 0, .hwndItem = h, .hDC = dc, .rcItem = .{ .left = from, .top = r.top + @max(1, px(h, 1)), .right = right, .bottom = r.bottom }, .itemData = @bitCast(st.data[i]) };
                     _ = gdi.SetTextColor(dc, w.colorref(t.text));
                     _ = user.SendMessageW(user.GetParent(h), 0x002B, @bitCast(@as(isize, user.GetDlgCtrlID(h))), @bitCast(@intFromPtr(&dis))); // WM_DRAWITEM
@@ -330,12 +419,50 @@ fn statusProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
                 }
                 // a separator between parts this bar draws (owner-drawn
                 // ones are the parent's, edge to edge):
-                if (i + 1 < st.count and !st.owner[i] and !st.owner[i + 1]) fill(dc, .{ .left = right, .top = r.top + px(h, 5), .right = right + @max(1, px(h, 1)), .bottom = r.bottom - px(h, 5) }, w.colorref(t.border));
-                left = right + px(h, 8);
+                if (i + 1 < st.count and !st.owner[i] and !st.owner[i + 1]) fill(dc, .{ .left = right, .top = r.top + 2 * line(h, 1), .right = right + line(h, 1), .bottom = r.bottom - line(h, 1) }, w.colorref(mix(t.border, t.panel, 128)));
             }
+            if (gripRect(h)) |g| drawGrip(h, dc, g, w.colorref(t.text_dim));
             _ = user.EndPaint(h, &ps);
             return 0;
         },
+        w.WM_SETCURSOR => {
+            if (!onGrip(h)) return user.DefWindowProcW(h, msg, wp, lp);
+            _ = user.SetCursor(user.LoadCursorW(0, 32642)); // IDC_SIZENWSE
+            return 1;
+        },
+        w.WM_LBUTTONDOWN => {
+            if (!onGrip(h)) return user.DefWindowProcW(h, msg, wp, lp);
+            var r: w.RECT = undefined;
+            var p: w.POINT = undefined;
+            _ = user.GetWindowRect(user.GetParent(h), &r);
+            _ = user.GetCursorPos(&p);
+            st.held = .{ .x = r.right - p.x, .y = r.bottom - p.y };
+            _ = user.SetCapture(h);
+        },
+        w.WM_MOUSEMOVE => if (st.held) |from| {
+            const parent = user.GetParent(h);
+            var r: w.RECT = undefined;
+            var p: w.POINT = undefined;
+            _ = user.GetWindowRect(parent, &r);
+            _ = user.GetCursorPos(&p);
+            // SM_CXMINTRACK, SM_CYMINTRACK; SWP_NOMOVE | SWP_NOZORDER |
+            // SWP_NOACTIVATE:
+            const cx = @max(user.GetSystemMetrics(34), p.x + from.x - r.left);
+            const cy = @max(user.GetSystemMetrics(35), p.y + from.y - r.top);
+            if (cx != r.width() or cy != r.height()) _ = user.SetWindowPos(parent, 0, 0, 0, cx, cy, 0x2 | 0x4 | 0x10);
+        },
+        w.WM_LBUTTONUP => if (st.held != null) {
+            st.held = null;
+            _ = user.ReleaseCapture();
+        } else {
+            _ = statusClick(h, st, lp, NM_CLICK);
+        },
+        w.WM_LBUTTONDBLCLK => if (!onGrip(h)) {
+            _ = statusClick(h, st, lp, NM_DBLCLK);
+        },
+        w.WM_RBUTTONDBLCLK => _ = statusClick(h, st, lp, NM_RDBLCLK),
+        // not taken: WM_CONTEXTMENU (DefWindowProc's):
+        w.WM_RBUTTONUP => if (statusClick(h, st, lp, NM_RCLICK) == 0) return user.DefWindowProcW(h, msg, wp, lp),
         SB_SETPARTS => {
             st.count = @min(@max(wp, 1), max_parts);
             if (lp != 0) {
@@ -376,9 +503,8 @@ fn statusProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
             var r: w.RECT = undefined;
             _ = user.GetClientRect(h, &r);
             const out: *w.RECT = @ptrFromInt(@as(usize, @bitCast(lp)));
-            const left = if (wp == 0) r.left else if (st.edges[wp - 1] < 0) r.right else st.edges[wp - 1];
-            const right = if (st.edges[wp] < 0) r.right else st.edges[wp];
-            out.* = .{ .left = left, .top = r.top, .right = @max(left, right), .bottom = r.bottom };
+            const part = st.span(wp, r.right);
+            out.* = .{ .left = part[0], .top = r.top, .right = part[1], .bottom = r.bottom };
             return 1;
         },
         // the borders: none around, the room between parts:

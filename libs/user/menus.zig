@@ -18,6 +18,7 @@ const BOOL = w.BOOL;
 const UINT = w.UINT;
 
 pub const bar_height = 24; // logical
+const bar_row = 20; // each more row of it
 const bar_pad = 7; // an item's text in from its edges
 
 const Item = struct {
@@ -160,18 +161,24 @@ pub fn SetMenu(hwnd: HWND, h: HANDLE) callconv(cc) BOOL {
     const x = core.wndOf(hwnd) orelse return 0;
     if (x.parent != null or (h != 0 and menuOf(h) == null)) return 0;
     x.menu = h;
+    _ = fitBar(x);
+    barChanged(x);
+    return 1;
+}
+
+// The bar's height is another: the client area too
+fn barChanged(x: *Wnd) void {
     core.invalidateTree(x);
     drawBar(x);
     const sz = x.clientSize();
     _ = core.send(x, w.WM_SIZE, w.SIZE_RESTORED, w.makelparam(sz[0], sz[1]));
     // the client area changed, its frame (SWP_FRAMECHANGED):
     core.posChanged(x, w.SWP_NOMOVE | w.SWP_NOSIZE | 0x0020);
-    return 1;
 }
 
 pub fn DrawMenuBar(hwnd: HWND) callconv(cc) BOOL {
     const x = core.wndOf(hwnd) orelse return 0;
-    drawBar(x);
+    if (fitBar(x)) barChanged(x) else drawBar(x);
     return 1;
 }
 
@@ -210,27 +217,81 @@ fn textAt(c: *gdi.Canvas, f: *gdi.Font, r: Rect, x: i32, t: []const u8, color: u
 var bar_hot: ?struct { win: *Wnd, i: usize } = null;
 var bar_open: ?struct { win: *Wnd, i: usize } = null;
 
+// MF_HELP: from this item on, at the bar's right end
+const MFT_RIGHTJUSTIFY = 0x4000;
+
 // Item i's place in the bar (the picture's coordinates)
-fn barItem(x: *Wnd, i: usize) ?Rect {
+fn barItem(x: *const Wnd, i: usize) ?Rect {
+    const at = barWalk(x, i) orelse return null;
+    return at.rect;
+}
+
+// The rows the bar needs at the window's width; true: not as before
+pub fn fitBar(x: *Wnd) bool {
+    const was = x.menu_rows;
+    x.menu_rows = 1;
+    if (x.parent == null) if (menuOf(x.menu)) |m| if (m.items.items.len > 0) {
+        if (barWalk(x, m.items.items.len - 1)) |last| x.menu_rows = last.row + 1;
+    };
+    return x.menu_rows != was;
+}
+
+pub fn barHeight(s: gdi.Scale, rows: i32) i32 {
+    return s.px(bar_height) + (rows - 1) * s.px(bar_row);
+}
+
+// The items placed up to i: rows as wide as the window (as Windows
+// wraps its bar), the right-justified ones at their rows' ends
+fn barWalk(x: *const Wnd, i: usize) ?struct { rect: Rect, row: i32 } {
     const m = menuOf(x.menu) orelse return null;
     const f = font() orelse return null;
     const s = core.scale();
-    var left = s.px(2);
-    const h = x.menuHeight();
-    for (m.items.items, 0..) |it, k| {
-        var buf: [256]u8 = undefined;
-        // as Windows' bar: 7 each side of the text:
-        const wd = f.measure(label(it.text, &buf)) + 2 * s.px(bar_pad);
-        if (k == i) return .{ .left = left, .top = s.px(2), .right = left + wd, .bottom = h - s.px(3) };
+    const items = m.items.items;
+    const start = s.px(2);
+    const end = if (x.zw) |z| z.surface.width - start else std.math.maxInt(i32) / 2;
+    var left = start;
+    var row: i32 = 0;
+    var first = true; // in its row
+    var right = false;
+    for (items, 0..) |it, k| {
+        const wd = barWidth(f, s, it.text);
+        if (!first and left + wd > end) {
+            row += 1;
+            left = start;
+            first = true;
+        }
+        const turns = !right and it.flags & MFT_RIGHTJUSTIFY != 0;
+        if (turns) right = true;
+        if (turns or (right and first)) {
+            // those that fit in this row:
+            var rest = wd;
+            for (items[k + 1 ..]) |r| {
+                const rw = barWidth(f, s, r.text);
+                if (left + rest + rw > end) break;
+                rest += rw;
+            }
+            left = @max(left, end - rest);
+        }
+        if (k == i) {
+            const top = row * s.px(bar_row);
+            return .{ .rect = .{ .left = left, .top = top + s.px(2), .right = left + wd, .bottom = top + s.px(bar_height) - s.px(3) }, .row = row };
+        }
         left += wd;
+        first = false;
     }
     return null;
+}
+
+// An item's width: as Windows' bar, 7 each side of the text
+fn barWidth(f: *gdi.Font, s: gdi.Scale, text: []const u8) i32 {
+    var buf: [256]u8 = undefined;
+    return f.measure(label(text, &buf)) + 2 * s.px(bar_pad);
 }
 
 fn barAt(x: *Wnd, px: i32, py: i32) ?usize {
     const m = menuOf(x.menu) orelse return null;
     for (0..m.items.items.len) |i| {
-        if (barItem(x, i)) |r| if (r.contains(px, @max(py, r.top))) return i;
+        if (barItem(x, i)) |r| if (r.contains(px, if (r.top == core.scale().px(2)) @max(py, r.top) else py)) return i;
     }
     return null;
 }
@@ -586,6 +647,9 @@ const Tracker = struct {
     pending: ?zwin.Event = null,
     // the mouse on a scrolled menu's arrow: its level and way
     arrow: ?struct { level: usize, by: i32 } = null,
+    // opened with a button still down (a double click): where; its
+    // release there picks nothing
+    press: ?w.POINT = null,
 
     fn closeFrom(tr: *Tracker, from: usize) void {
         while (tr.depth > from) {
@@ -623,7 +687,8 @@ const Tracker = struct {
         if (it.sub == 0 or it.flags & (w.MF_GRAYED | w.MF_DISABLED) != 0) return;
         const r = barItem(x, i) orelse return;
         const z = x.zw.?;
-        tr.openMenu(it.sub, i, z.x + r.left, z.y + x.menuHeight(), z.x + r.right, z.y);
+        const s = core.scale();
+        tr.openMenu(it.sub, i, z.x + r.left, z.y + r.bottom + s.px(3), z.x + r.right, z.y + r.top - s.px(2));
     }
 
     // The submenu of the deepest popup's hot row, if it has one
@@ -693,7 +758,13 @@ const Tracker = struct {
                     tr.closeFrom(lv + 1);
                     _ = tr.openSub(false);
                 },
-                K.button_up => if (e.a == 1) if (rowAt(p, e.y)) |row| tr.choose(p, row),
+                K.button_up => {
+                    core.buttons &= ~e.a;
+                    const from = tr.press;
+                    tr.press = null;
+                    if (from) |f| if (@abs(p.win.x + e.x - f.x) <= 4 and @abs(p.win.y + e.y - f.y) <= 4) return;
+                    if (e.a == 1) if (rowAt(p, e.y)) |row| tr.choose(p, row);
+                },
                 K.wheel => if (p.menu == 0) {
                     const d: i32 = @bitCast(e.a);
                     const most = p.count() -| p.rows;
@@ -742,7 +813,10 @@ const Tracker = struct {
                 tr.done = true;
                 core.event(e);
             },
-            else => core.event(e),
+            else => {
+                if (e.kind == K.button_up) tr.press = null;
+                core.event(e);
+            },
         }
     }
 
@@ -824,7 +898,7 @@ pub fn EndMenu() callconv(cc) BOOL {
 pub fn TrackPopupMenu(h: HANDLE, flags: UINT, x: i32, y: i32, _: i32, hwnd: HWND, _: ?*const w.RECT) callconv(cc) BOOL {
     const owner = core.wndOf(hwnd) orelse return 0;
     if (menuOf(h) == null) return 0;
-    var tr: Tracker = .{ .owner = owner };
+    var tr: Tracker = .{ .owner = owner, .press = if (core.buttons != 0) core.pointer else null };
     const size = measure(h, &.{}, 0, 0);
     const px = if (flags & w.TPM_RIGHTALIGN != 0) x - size[0] else x;
     const py = if (flags & w.TPM_BOTTOMALIGN != 0) y - size[1] else y;

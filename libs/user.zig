@@ -78,10 +78,17 @@ pub const zdos_library: Api = blk: {
 pub var client: zwin.Client = undefined;
 pub var gdi_t: *const GdiApi = undefined;
 pub var info: zwin.Reply = .{};
-pub var theme: *const Theme = &gdi.dark;
+pub var screen_dpi: u32 = 96; // ZWIN's, a DPI-unaware program's too
+pub var theme: *const Theme = &gdi.dark; // the system's
+// The program's own look, as it asked (its title bars' DWM calls,
+// UXTHEME's preferred app mode); null: the system's
+pub var app_dark: ?bool = null;
+// It handles dark mode itself (it asked for a look): its system colors
+// light, as Windows keeps them in dark mode
+var aware = false;
 // Focus rings once the keyboard moved the focus, till a click
 pub var cues = false;
-var ready = false;
+pub var ready = false;
 
 // A GUI program that says it knows no DPI: its windows in 96 DPI
 // pixels, scaled by ZWIN
@@ -202,6 +209,7 @@ pub fn ensure() bool {
     _ = gdiTable() orelse return false;
     client = zwin.Client.connect() catch return false;
     info = client.info() catch return false;
+    screen_dpi = info.dpi;
     if (unaware) info.dpi = 96;
     if (client.look()) |lk| applyTheme(lk.light) else |_| {}
     queue_mutex = zdos.system.Mutex.create() catch null;
@@ -220,28 +228,58 @@ const immersive = std.unicode.utf8ToUtf16LeStringLiteral("ImmersiveColorSet");
 
 fn applyTheme(light: bool) void {
     theme = if (light) &gdi.light else &gdi.dark;
-    gdi_t.zdos_gdi_dark(@intFromBool(!light));
+    gdi_t.zdos_gdi_dark(@intFromBool(sysTheme() == &gdi.dark));
 }
 
-// A window's look: ZDOS's, or the dark theme for one a program made
-// dark (SetWindowTheme's DarkMode_* classes, DWM's dark title bar)
+// GDI's look: its system colors and the DCs of windows in it
+fn sysTheme() *const Theme {
+    return if (aware) &gdi.light else theme;
+}
+
+// The program's look: its own, else the system's (its windows that
+// set none; their system colors sysTheme's)
+pub fn appTheme() *const Theme {
+    const d = app_dark orelse return theme;
+    return if (d) &gdi.dark else &gdi.light;
+}
+
+// keep: the look as it is (the program only told it handles it)
+fn setAppDark(want: ?bool, keep: bool) void {
+    const new = if (keep) app_dark else want;
+    if (aware and std.meta.eql(app_dark, new)) return;
+    aware = true;
+    app_dark = new;
+    if (!ready) return;
+    gdi_t.zdos_gdi_dark(@intFromBool(sysTheme() == &gdi.dark));
+    for (slots.items) |s_| {
+        const x = s_ orelse continue;
+        if (x.dead or x.parent != null) continue;
+        invalidateTree(x);
+        if (x.zw != null) menus.drawBar(x);
+    }
+}
+
+// A window's look: as a program set it for the window (SetWindowTheme's
+// DarkMode_* classes), else the program's
 pub fn themeOf(x: *const Wnd) *const Theme {
     // the nearest look a program set (the control's, its dialog's
-    // ...), else the system's:
+    // ...), else the program's:
     var c: ?*const Wnd = x;
     while (c) |n| : (c = n.parent) {
         if (n.dark) |d| return if (d) &gdi.dark else &gdi.light;
     }
-    return theme;
+    return appTheme();
 }
 
-// A DC's look (DcSetup): 0 as the system's theme, 1 dark, 2 light
+// A DC's look (DcSetup): 0 as GDI's (the program's), 1 dark, 2 light
 fn lookOf(x: *const Wnd) u32 {
     const t = themeOf(x);
-    if (t == theme) return 0;
+    if (t == sysTheme()) return 0;
     return if (t == &gdi.dark) 1 else 2;
 }
 
+// A window's look; no window: the system's (UXTHEME's and the
+// registry's answers)
 pub fn zdos_user_look(h: HWND) callconv(cc) BOOL {
     const x = wndOf(h) orelse return @intFromBool(theme == &gdi.dark);
     return @intFromBool(themeOf(x) == &gdi.dark);
@@ -249,11 +287,23 @@ pub fn zdos_user_look(h: HWND) callconv(cc) BOOL {
 
 // UXTHEME's and DWMAPI's: a window drawn dark or not, as Windows' dark
 // mode draws controls given its dark theme classes; a top-level one:
-// its menu bar and menus
+// its menu bar and menus. on's bit 4 (DWMAPI's): its title bar and
+// the program's look, not its client area (as Windows); without a
+// window: the program's look alone, 2 kept (UXTHEME's app mode)
 pub fn zdos_user_dark(h: HWND, on: BOOL) callconv(cc) BOOL {
-    const x = wndOf(h) orelse return 0;
     // 1 dark, 0 light, 2 the system's (its parent's):
-    const want: ?bool = if (on == 2) null else on != 0;
+    const how = on & 3;
+    const want: ?bool = if (how == 2) null else how != 0;
+    const x = wndOf(h) orelse {
+        if (h != 0 or on & 4 == 0) return 0;
+        setAppDark(want, how == 2);
+        return 1;
+    };
+    if (on & 4 != 0) {
+        if (x.zw) |*z| client.setFrameLook(z, want) catch {};
+        setAppDark(want, false);
+        return 1;
+    }
     if (std.meta.eql(x.dark, want)) return 1;
     x.dark = want;
     invalidateTree(x);
@@ -469,11 +519,12 @@ pub const Wnd = struct {
     // UpdateLayeredWindow gave its picture: no WM_PAINT draws over it
     layered_picture: bool = false,
     help_id: DWORD = 0, // SetWindowContextHelpId's
+    menu_rows: i32 = 1, // the menu bar's (menus.fitBar)
 
     // The menu bar's height: above the client area, in the picture
     pub fn menuHeight(self: *const Wnd) i32 {
         if (self.parent != null or self.menu == 0) return 0;
-        return scale().px(menus.bar_height);
+        return menus.barHeight(scale(), self.menu_rows);
     }
 
     pub fn top(self: *Wnd) *Wnd {
@@ -743,6 +794,7 @@ fn topWindow(wn: *Wnd, title: []const u8, x: i32, y: i32, cx: i32, cy: i32) !voi
     const px = if (x == w.CW_USEDEFAULT) -1 else x - f.left;
     const py = if (x == w.CW_USEDEFAULT or y == w.CW_USEDEFAULT) -1 else y - f.top;
     wn.zw = try client.create(title, px, py, cw, ch, flags);
+    _ = menus.fitBar(wn);
     // an owned one (a dialog): above its owner, modal while that is
     // disabled (as Windows' modal dialogs and message boxes):
     if (wn.owner) |o| if (o.top().zw) |oz| {
@@ -1744,7 +1796,10 @@ pub fn place(x: *Wnd, asked_: Rect, sized_: bool, moved: bool) void {
         const f = outer(.{}, x.style, z.dpi, false);
         const c = Rect{ .left = r.left - f.left, .top = r.top - f.top, .right = r.right - f.right, .bottom = r.bottom - f.bottom };
         client.move(z, c.left, c.top, @max(1, c.width()), @max(1, c.height())) catch return;
-        if (sized) invalidateTree(x);
+        if (sized) {
+            _ = menus.fitBar(x);
+            invalidateTree(x);
+        }
     } else if (x.parent) |p| {
         // where it is already, nothing to paint:
         if (std.meta.eql(x.rect, r)) return;
@@ -1916,10 +1971,19 @@ fn ShowOwnedPopups(_: HWND, _: BOOL) callconv(cc) BOOL {
 }
 
 // Whole windows see-through: not here (opaque, as asked or not)
-// The dark frame and such (WCA_USEDARKMODECOLORS): the frames follow
-// the theme already
-fn SetWindowCompositionAttribute(h: HWND, _: ?*anyopaque) callconv(cc) BOOL {
-    return @intFromBool(wndOf(h) != null);
+// A dark or light frame (WCA_USEDARKMODECOLORS): as
+// DwmSetWindowAttribute's; the other attributes: accepted
+const WCA_USEDARKMODECOLORS = 26;
+const WINDOWCOMPOSITIONATTRIBDATA = extern struct { Attrib: u32, pvData: ?*const anyopaque, cbData: usize };
+
+fn SetWindowCompositionAttribute(h: HWND, data: ?*anyopaque) callconv(cc) BOOL {
+    if (wndOf(h) == null) return 0;
+    const d: *align(1) const WINDOWCOMPOSITIONATTRIBDATA = @ptrCast(data orelse return 0);
+    if (d.Attrib == WCA_USEDARKMODECOLORS and d.cbData >= 4) if (d.pvData) |v| {
+        const dark: *align(1) const u32 = @ptrCast(v);
+        _ = zdos_user_dark(h, @as(BOOL, @intFromBool(dark.* != 0)) | 4);
+    };
+    return 1;
 }
 
 fn AdjustWindowRectEx(r: *w.RECT, style: DWORD, menu: BOOL, _: DWORD) callconv(cc) BOOL {
@@ -2049,6 +2113,7 @@ fn setStyle(x: *Wnd, i: i32, v: u32) void {
     const which: WPARAM = @bitCast(@as(isize, i));
     _ = send(x, 0x007C, which, @bitCast(@intFromPtr(&ss)));
     slot.* = ss.styleNew;
+    if (i == w.GWL_EXSTYLE) layered.exChanged(x, ss.styleOld);
     _ = send(x, 0x007D, which, @bitCast(@intFromPtr(&ss)));
 }
 
@@ -2402,6 +2467,7 @@ pub fn event(e: zwin.Event) void {
             var zz = z;
             client.refresh(&zz) catch return;
             t.zw = zz;
+            _ = menus.fitBar(t);
             if (e.a & 1 == 0) t.zoomed = null else if (t.zoomed == null) t.zoomed = before;
             if (t.zoomed != null or t.normal != null) t.style |= w.WS_MAXIMIZE else t.style &= ~w.WS_MAXIMIZE;
             invalidateTree(t);
@@ -2447,12 +2513,19 @@ fn settingsChanged(light: bool, dpi: u32) void {
     applyTheme(light);
     info = client.info() catch info;
     tellScreen();
+    // the program's own cursor at the new scale:
+    if (dpi != screen_dpi) {
+        screen_dpi = dpi;
+        picture_now = 0;
+    }
     if (unaware) info.dpi = 96;
+    pointerChanged();
     for (slots.items) |s_| {
         const x = s_ orelse continue;
         if (x.dead) continue;
         if (x.zw) |*z| {
             client.refresh(z) catch {};
+            _ = menus.fitBar(x);
             menus.drawBar(x);
         }
         invalidateTree(x);
@@ -2792,9 +2865,8 @@ pub fn GetSystemMetrics(i: i32) callconv(cc) i32 {
         w.SM_CYCAPTION => m.title,
         w.SM_CXBORDER, w.SM_CYBORDER, w.SM_CXDLGFRAME, w.SM_CYDLGFRAME, w.SM_CXFRAME, w.SM_CYFRAME => m.b,
         w.SM_CXICON, w.SM_CYICON => s.px(32),
-        // ZWIN's pointer as it draws it (its info), else 32 pixels,
-        // twice from 192 DPI, three times from 288:
-        w.SM_CXCURSOR, w.SM_CYCURSOR => if (info.len > 0) @intCast(info.len) else 32 * @as(i32, if (info.dpi >= 288) 3 else if (info.dpi >= 192) 2 else 1),
+        // the cell a cursor is drawn in, the arrow smaller:
+        w.SM_CXCURSOR, w.SM_CYCURSOR => s.px(32),
         w.SM_CXSMICON, w.SM_CYSMICON => s.px(16),
         w.SM_CYMENU => s.px(menus.bar_height),
         w.SM_CXSIZE, w.SM_CYSIZE => s.px(Theme.caption_width),
@@ -2958,7 +3030,7 @@ fn SystemParametersInfoForDpi(what: UINT, ui: UINT, p: usize, _: UINT, dpi: UINT
     return systemParameters(what, ui, p, dpi);
 }
 
-// CURSORS: ZWIN's shapes, their handles 1 (the arrow) to 7, as
+// CURSORS: ZWIN's shapes, their handles 1 (the arrow) to 7 and 9, as
 // zwin.Client.Pointer has them (the arrow for the other system ones);
 // a program's own (its resources, a .cur, CreateCursor) an icon with
 // a point, its picture given to ZWIN
@@ -2970,19 +3042,20 @@ pub fn systemCursor(name: usize) HANDLE {
         32643 => 5, // IDC_SIZENESW
         32649 => 6, // IDC_HAND
         32513 => 7, // IDC_IBEAM
+        32700 => 9, // IDC_ZDOS_REVERSEARROW
         else => 1,
     };
 }
 
 fn LoadCursorW(inst: HANDLE, name: usize) callconv(cc) HANDLE {
     if (inst == 0) return systemCursor(name);
-    const h = icons.cursorFromResource(inst, name, true);
+    const h = icons.cursorFromResource(inst, name, true, GetSystemMetrics(w.SM_CXCURSOR));
     return if (h != 0) h else 1;
 }
 
 fn LoadCursorA(inst: HANDLE, name: usize) callconv(cc) HANDLE {
     if (inst == 0) return systemCursor(name);
-    const h = icons.cursorFromResource(inst, name, false);
+    const h = icons.cursorFromResource(inst, name, false, GetSystemMetrics(w.SM_CXCURSOR));
     return if (h != 0) h else 1;
 }
 
@@ -3010,12 +3083,15 @@ pub var picture_now: HANDLE = 0; // the icon whose picture ZWIN has
 
 fn pointerChanged() void {
     const on = cursor != 0 and cursor_count >= 0;
-    const own = if (on and cursor > 8) icons.iconOf(cursor) else null;
-    const shape: u32 = if (!on) 0 else if (own != null) 8 else if (cursor <= 7) @intCast(cursor) else 1;
+    const own = if (on and cursor > 9) icons.iconOf(cursor) else null;
+    const shape: u32 = if (!on) 0 else if (own != null) 8 else if (cursor <= 7 or cursor == 9) @intCast(cursor) else 1;
     if (!ensure()) return;
     if (own) |i| {
         if (picture_now != cursor) {
-            client.setPointerImage(i.px, i.w, i.h, @intCast(i.hot_x), @intCast(i.hot_y)) catch return;
+            const fitted = icons.forScreen(i);
+            defer if (fitted) |f| icons.free(f);
+            const p = fitted orelse i;
+            client.setPointerImage(p.px, p.w, p.h, @intCast(p.hot_x), @intCast(p.hot_y)) catch return;
             picture_now = cursor;
             shape_now = 8;
         }

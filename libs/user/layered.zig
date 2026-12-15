@@ -121,6 +121,19 @@ pub fn SetLayeredWindowAttributes(h: HWND, key: COLORREF, alpha: u8, flags: DWOR
     return 1;
 }
 
+// WS_EX_LAYERED taken away (SetWindowLong): opaque again, its
+// attributes forgotten (as Windows: added back, it shows nothing
+// until they are set again)
+pub fn exChanged(x: *core.Wnd, old: DWORD) void {
+    if (old & WS_EX_LAYERED == 0 or x.ex & WS_EX_LAYERED != 0) return;
+    for (attrs.items, 0..) |at, i| if (at.hwnd == x.hwnd) {
+        _ = attrs.swapRemove(i);
+        break;
+    };
+    x.layered_picture = false;
+    if (x.zw) |*z| core.client.setLayered(z, 0, 255, 0) catch {};
+}
+
 // Only what SetLayeredWindowAttributes set (Windows: not after
 // UpdateLayeredWindow)
 pub fn GetLayeredWindowAttributes(h: HWND, key: ?*COLORREF, alpha: ?*u8, flags: ?*DWORD) callconv(cc) BOOL {

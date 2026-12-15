@@ -280,6 +280,7 @@ const RT_BITMAP = 2;
 const IMAGE_BITMAP = 0;
 const IMAGE_ICON = 1;
 const IMAGE_CURSOR = 2;
+const LR_DEFAULTSIZE = 0x40;
 const LR_LOADFROMFILE = 0x0010;
 
 var kernel: ?*const zdos.kernel_api.Api = null;
@@ -390,14 +391,16 @@ fn bmpFile(path: []const u8) HANDLE {
 fn loadImage(inst: HANDLE, name: usize, kind: UINT, cx: i32, cy: i32, flags: UINT, wide: bool) HANDLE {
     // cursors: the system's shapes (OCR_ numbers as IDC_'s):
     if (kind == IMAGE_CURSOR) {
+        // 0 without LR_DEFAULTSIZE: the image's own size:
+        const size = if (cx > 0) cx else if (flags & LR_DEFAULTSIZE != 0) core.GetSystemMetrics(w.SM_CXCURSOR) else 0;
         if (flags & LR_LOADFROMFILE != 0) {
             var buf: [600]u8 = undefined;
             const path = if (wide) w.fromWide(@ptrFromInt(name), -1, &buf) else std.mem.span(@as([*:0]const u8, @ptrFromInt(name)));
-            const h = icons.cursorFromFile(path);
+            const h = icons.cursorFromFile(path, size);
             return if (h != 0) h else 1;
         }
         if (inst == 0) return core.systemCursor(name);
-        const h = icons.cursorFromResource(inst, name, wide);
+        const h = icons.cursorFromResource(inst, name, wide, size);
         return if (h != 0) h else 1;
     }
     if (kind > IMAGE_CURSOR) return 1;
@@ -465,7 +468,7 @@ pub fn CopyIcon(h: HANDLE) callconv(cc) HANDLE {
 }
 
 pub fn CopyImage(h: HANDLE, kind: UINT, cx: i32, cy: i32, _: UINT) callconv(cc) HANDLE {
-    return if (kind == IMAGE_ICON) icons.copy(h, cx, cy) else h;
+    return if (kind == IMAGE_ICON or kind == IMAGE_CURSOR) icons.copy(h, cx, cy) else h;
 }
 
 // GDI and USER objects in use: not counted here
