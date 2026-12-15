@@ -53,6 +53,9 @@ pub fn run() noreturn {
     fonts.apply();
     keyb.apply();
     drivers.loadAll(); // \SYSTEM\DRIVERS\*.SYS (metal, BIOS)
+    // File system drivers for volumes none reads yet; then the
+    // letters again in disk order, as from the start:
+    if (drivers.fileSystemsNeeded()) fs.init();
     reserveHeap(); // RTHEAP=
     if (env.get("VOLUME")) |v| {
         const p = std.fmt.parseInt(u32, std.mem.trim(u8, v, " \t%"), 10) catch 101;

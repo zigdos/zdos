@@ -10,7 +10,6 @@
 import os
 import re
 import shutil
-import socket
 import subprocess
 import sys
 import time
@@ -29,10 +28,6 @@ PARTS = [("script", 2048, 64 * MIB), ("minix", 2048 + 64 * MIB, 96 * MIB),
          ("fat", 2048 + 160 * MIB, 64 * MIB)]
 DISK_SECTORS = 2048 + 224 * MIB + MIB
 LABELS = {"script": "ZADMSCR", "fat": "ZADMFAT"}
-WAIT = 60 * h.SLOW  # seconds for one command
-
-ANSI = re.compile(r"\x1b(\[[0-9;?]*[A-Za-z]|[()][0-9A-Za-z]|[=>])")
-PROMPT = re.compile(r"\n[A-Z]:[^\n>]*>[ ]?$")
 
 
 def make_disk():
@@ -54,91 +49,6 @@ def make_disk():
     h.gpt_from_parts(DISK, DISK_SECTORS, parts)
     for part, *_ in parts:
         os.remove(part)
-
-
-class Console:
-    # The serial console: lines typed, output read back
-    def __init__(self, path, log):
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        for _ in range(100):
-            try:
-                self.sock.connect(path)
-                break
-            except OSError:
-                time.sleep(0.2)
-        else:
-            raise SystemExit(f"no serial console at {path}")
-        self.sock.settimeout(0.2)
-        self.raw = bytearray()
-        self.log = open(log, "wb")
-
-    def text(self):
-        # Escapes gone; a line rewritten after CR keeps its last text:
-        s = ANSI.sub("", self.raw.decode("utf-8", "replace")).replace("\x08 \x08", "")
-        return "\n".join(line.rstrip("\r").rsplit("\r", 1)[-1] for line in s.split("\n"))
-
-    def pump(self):
-        try:
-            data = self.sock.recv(65536)
-        except socket.timeout:
-            return False
-        if not data:
-            raise ConnectionError("serial console closed")
-        self.raw += data
-        self.log.write(data)
-        self.log.flush()
-        return True
-
-    def send(self, line):
-        for ch in line:
-            self.sock.sendall(ch.encode())
-            time.sleep(0.005)
-        self.sock.sendall(b"\r")
-
-    def expect(self, pattern, since, timeout=WAIT):
-        # The first match in the text after since (a text length):
-        deadline = time.time() + timeout
-        while True:
-            m = re.search(pattern, self.text()[since:], re.M)
-            if m:
-                return m
-            if time.time() > deadline:
-                return None
-            self.pump()
-
-    def wait_prompt(self, since, timeout=WAIT):
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            if PROMPT.search(self.text()[since:]):
-                return True
-            self.pump()
-        return False
-
-    def answer(self, answers, since, timeout=WAIT):
-        # Each (prompt pattern, text): the text once the prompt is there:
-        for pattern, reply in answers:
-            m = self.expect(pattern, since, timeout)
-            if not m:
-                return False
-            since += m.end()
-            self.send(reply)
-        return True
-
-    def run(self, line, answers=(), timeout=WAIT):
-        # A command line, its answers ((prompt pattern, text) each) and
-        # its output; with %ERRORLEVEL% after it (None: timeout):
-        since = len(self.text())
-        self.send(line)
-        if not self.answer(answers, since, timeout):
-            return self.text()[since:], None
-        if not self.wait_prompt(since, timeout):
-            return self.text()[since:], None
-        out = self.text()[since:]
-        mark = len(self.text())
-        self.send("ECHO @@RC %ERRORLEVEL%")
-        m = self.expect(r"^@@RC (\d+)\s*$", mark)
-        self.wait_prompt(mark)
-        return out, int(m.group(1)) if m else None
 
 
 class Suite:
@@ -475,7 +385,7 @@ def main():
     proc = subprocess.Popen(args, cwd=h.ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     s = None
     try:
-        con = Console(serial, os.path.join(OUT, "serial.txt"))
+        con = h.Console(serial, os.path.join(OUT, "serial.txt"))
         s = Suite(con)
         if not con.wait_prompt(0, 120 * h.SLOW):
             raise SystemExit("no prompt on the serial console: see serial.txt")

@@ -5,9 +5,10 @@
 const std = @import("std");
 const platform = @import("../platform.zig");
 const fat = @import("fat.zig");
-const ext2 = @import("ext2.zig");
 const mfs = @import("mfs.zig");
 const unreadable = @import("unreadable.zig");
+// The drivers in .SYS files (drv.Fs), as one:
+pub const loaded = @import("loaded.zig");
 
 const Error = platform.Error;
 
@@ -21,7 +22,7 @@ pub const FlushFn = ?*const fn (ctx: *const anyopaque) Error!void;
 // functions and types; its Volume has dev, start,
 // total_sectors, serial and generation. unreadable takes any
 // partition the others didn't.
-const Fs = enum { fat, mfs, ext2, unreadable };
+const Fs = enum { fat, mfs, loaded, unreadable };
 
 // Each driver is the file-level constant named as its tag.
 fn Driver(comptime fs: Fs) type {
@@ -36,7 +37,7 @@ fn driverOf(comptime tag: anytype) type {
 pub const Volume = union(Fs) {
     fat: fat.Volume,
     mfs: mfs.Volume,
-    ext2: ext2.Volume,
+    loaded: loaded.Volume,
     unreadable: unreadable.Volume,
 };
 
@@ -44,7 +45,7 @@ pub const OpenFile = union(enum) {
     free,
     fat: fat.File,
     mfs: mfs.File,
-    ext2: ext2.File,
+    loaded: loaded.File,
     unreadable: unreadable.File,
 };
 
@@ -52,7 +53,7 @@ pub const OpenDir = union(enum) {
     free,
     fat: fat.Dir,
     mfs: mfs.Dir,
-    ext2: ext2.Dir,
+    loaded: loaded.Dir,
     unreadable: unreadable.Dir,
 };
 
@@ -114,7 +115,11 @@ pub fn generationOf(v: *Volume) *u32 {
 // Minix and ext2 names take all but 0 and '/'
 // (as on Unix); FAT's take far less
 pub fn unixNames(v: *const Volume) bool {
-    return v.* == .mfs or v.* == .ext2;
+    return switch (v.*) {
+        .mfs => true,
+        .loaded => |*x| loaded.unixNames(x),
+        else => false,
+    };
 }
 
 // Read only until checked: not cleanly unmounted
@@ -240,7 +245,7 @@ pub fn fileKey(f: *const OpenFile) FileKey {
     return switch (f.*) {
         .fat => |*x| .{ .volume = @intFromPtr(x.v), .id = @as(u64, x.dir) << 32 | x.slot },
         .mfs => |*x| .{ .volume = @intFromPtr(x.v), .id = x.ino },
-        .ext2 => |*x| .{ .volume = @intFromPtr(x.v), .id = x.ino },
+        .loaded => |*x| .{ .volume = @intFromPtr(x.v), .id = x.id },
         .free, .unreadable => .{ .volume = @intFromPtr(f), .id = 0 },
     };
 }
@@ -299,6 +304,7 @@ pub fn readDir(d: *OpenDir, out: *platform.EntryInfo) Error!bool {
 }
 
 pub fn closeDir(d: *OpenDir) void {
+    if (d.* == .loaded) loaded.closeDir(&d.loaded);
     d.* = .free;
 }
 
@@ -338,8 +344,8 @@ pub fn setLabel(v: *Volume, label: []const u8) Error!void {
     };
 }
 
-// ext2's; NotSupported from the others (the kernel then makes
-// them up from the read-only attribute).
+// Minix and the loaded ones; NotSupported from the others (the
+// kernel then makes them up from the read-only attribute).
 pub fn permissions(v: *Volume, path: []const u8) Error!platform.Permissions {
     return switch (v.*) {
         inline else => |*x, tag| if (@hasDecl(driverOf(tag), "permissions")) driverOf(tag).permissions(x, path) else error.NotSupported,

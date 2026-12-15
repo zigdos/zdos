@@ -58,7 +58,7 @@ The code is split so that one layer can be replaced, for the BIOS and metal edit
 - **UEFI backend** (`src/platform/uefi/`): those functions on firmware services.
 - **BIOS backend** (`src/platform/bios/`, see [BIOS.md](BIOS.md)): on the BIOS and `src/drivers/`.
 - **Metal backend** (`src/platform/metal/`): on `src/drivers/` alone.
-- **Drivers** (`src/drivers/`): FAT, ext2, Minix, partition tables, ATA, NVMe/AHCI, USB, virtio, network cards, PS/2 keyboard and mouse, CMOS clock. No firmware needed.
+- **Drivers** (`src/drivers/`): FAT, Minix, the file systems of `.SYS` drivers (`loaded.zig`), partition tables, ATA, NVMe/AHCI, USB, virtio, network cards, PS/2 keyboard and mouse, CMOS clock. No firmware needed.
 - **CPU code** (`src/arch/x86_64.zig`, `x86.zig`, `arm64.zig`; `src/arch.zig` picks one): timer, switching to a program's stack, instruction cache sync.
 - **Program API** (`src/kernel/abi.zig`): the table and its types. Depends on nothing but `std`.
 - **Program libraries** (`apps/zdos/zdos.zig`, `system.zig`, `gfx.zig`, `sdk/src/zdos.h`): wrappers and entry point for Zig and C programs. They follow `abi.zig`; the C header mirrors it.
@@ -305,7 +305,7 @@ Ported games are built by their own scripts into the same folders ([ports](../po
 - `apps/`: ZDOS's programs, the command interpreter (`command/`), Ash (`ash/`), the Zig library (`zdos/`), C programs on the SDK (`posix/`), third-party code (`vendor/`).
 - `games/`: the games.
 - `libs/`: libraries (`.ZDL`).
-- `sys/`: drivers (`.SYS`).
+- `sys/`: drivers (`.SYS`), ext2 among them (`sys/ext2.zig`).
 - `sdk/`: the C and C++ SDK ([sdk/README.md](../sdk/README.md)).
 - `ports/`: programs and libraries from elsewhere ([ports/README.md](../ports/README.md)).
 - `tools/`: the build's tools (`build/`, `disk/`) and `zlint.zig`, a check of the sources (`zig run tools/zlint.zig`): errors for whole arrays copied (`a[f(x)]`, `for (a)`: Zig copies the array; index first, or `for (&a) |*x|`), warnings for slow work under a lock or with interrupts off (`// zlint ok: reason` on the line or the one above accepts one); `tests/lint/` runs it with the rest; `tests/`: the tests in QEMU (`tests/win32/`: a suite per Win32 library; `tests/sdk/`: the C library at run time; `run-all.py` runs both with the rest); `zig build test`: the libraries' pure parts on the host (`libs/*/tests.zig`).

@@ -255,7 +255,7 @@ Jobs on the other cores (group `cores`), sharing the program's memory. A job mus
 
 ## Drivers (.SYS)
 
-`\SYSTEM\DRIVERS\*.SYS`, loaded at startup on metal and BIOS for the PCI devices their `zdos_driver_ids` name. `zdos_driver_init(api, device)` gets the driver interface (`src/kernel/drv.zig`): logging, time, DMA pages, register mapping, PCI configuration, firmware files, registering a network or sound card, and interrupts: `attach_interrupt` (MSI-X or MSI on metal, the wired line on BIOS, shared) and, for network cards, `net_interrupts`, which lets ZDOS connect the card's interrupts where the network runs. Writing one: [SYS.md](SYS.md).
+`\SYSTEM\DRIVERS\*.SYS`, loaded at startup on metal and BIOS for the PCI devices their `zdos_driver_ids` name. `zdos_driver_init(api, device)` gets the driver interface (`src/kernel/drv.zig`): logging, time, DMA pages, register mapping, PCI configuration, firmware files, registering a network or sound card or a file system, and interrupts: `attach_interrupt` (MSI-X or MSI on metal, the wired line on BIOS, shared) and, for network cards, `net_interrupts`, which lets ZDOS connect the card's interrupts where the network runs. Writing one: [SYS.md](SYS.md).
 
 ## Graphics, game keys and mouse (gfx.zig)
 

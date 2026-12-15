@@ -12,6 +12,8 @@ export fn zdos_driver_init(api: *const drv.Api, dev: *const drv.Device) callconv
 
 A network card stays polled unless the driver also calls `api.net_interrupts(&card, dev, &control)`: ZDOS then connects the card's interrupt when the network starts and asks `control` to enable, acknowledge (clear and mask the card's causes, in the interrupt) and rearm (unmask once the frames are taken). For a bridge, a driver gives `api.net_promiscuous(&card, &on)`: ZDOS calls `on` when the card becomes a bridge port, and the card takes every frame from then on. Check `api.slots` first, so the driver still loads on an older ZDOS.
 
+A file system driver names file systems instead of devices (`drv.fsId("ext2")`, or `drv.fs_any` for any partition no other driver reads) and registers a `drv.Fs` table with `api.register_fs` (`sys/ext2.zig`). ZDOS loads it on every edition when a partition no driver reads turns up, then mounts that disk again; one that mounts nothing is unloaded. The file systems ZDOS boots from (FAT, Minix) stay built in.
+
 Every `sys/*.zig` becomes a driver, so files a driver imports go in a folder of its own (`sys/rtl8169/phy.zig`).
 
 See [API](API.md#drivers-sys).

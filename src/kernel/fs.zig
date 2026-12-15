@@ -2,6 +2,7 @@
 // Each volume is a drive with its
 // own current directory, as DOS.
 const std = @import("std");
+const drivers = @import("drivers.zig");
 const tasks = @import("tasks.zig");
 const platform = @import("../platform.zig");
 const storage = platform.storage;
@@ -310,7 +311,13 @@ fn nextLetter() u8 {
 // After a partition table changed (FDISK): drives whose volume
 // is gone are dropped, new normal volumes (and ones that became
 // readable) get the next letter, the others keep theirs.
+// A volume no driver reads may then load a file system driver.
 pub fn volumesChanged() void {
+    rescanVolumes();
+    _ = drivers.fileSystemsNeeded();
+}
+
+pub fn rescanVolumes() void {
     // No storage call runs on a drive of the table meanwhile (one
     // waiting for its disk has given up the
     // kernel lock, not the storage lock)

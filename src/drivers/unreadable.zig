@@ -45,8 +45,8 @@ pub fn mount(dev: Device, start: u64, sectors: u64) ?Volume {
         if (std.mem.eql(u8, b[3..11], "EXFAT   ")) v.fs_name = "exFAT";
     } else |_| {}
     if (v.fs_name.len > 0) return v;
-    // ext2/3/4: the superblock at byte 1024. ext2.zig refused it:
-    // ext4, or an ext3 whose journal needs replaying:
+    // ext2/3/4: the superblock at byte 1024. No driver took it:
+    // EXT2.SYS not loaded, ext4, or a journal to replay:
     if (sectors >= 4 and if (dev.read(dev.ctx, start + 2, 2, &b)) true else |_| false) {
         if (std.mem.readInt(u16, b[56..58], .little) == 0xEF53) {
             const compat = std.mem.readInt(u32, b[92..96], .little);

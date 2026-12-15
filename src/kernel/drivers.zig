@@ -1,6 +1,7 @@
 // \SYSTEM\DRIVERS\*.SYS on the boot drive, loaded at startup on
 // metal and BIOS for the PCI devices their ID tables name.
-// One that drives nothing is unloaded again.
+// One that drives nothing is unloaded again. File system
+// drivers load on any edition, when a volume needs one.
 const std = @import("std");
 const platform = @import("../platform.zig");
 const fs = @import("fs.zig");
@@ -8,6 +9,7 @@ const con = @import("console.zig");
 const loader = @import("loader.zig");
 const drv = @import("drv.zig");
 const pci = @import("../drivers/pcie/pci.zig");
+const fsd = @import("../drivers/filesystems.zig");
 
 pub const available = platform.has_own_drivers;
 const folder = "\\SYSTEM\\DRIVERS";
@@ -47,6 +49,10 @@ pub fn loadAll() void {
         if (!std.ascii.endsWithIgnoreCase(name, ".SYS")) continue;
         var buf: [fs.max_path]u8 = undefined;
         const file = std.fmt.bufPrint(&buf, "{s}\\{s}", .{ folder, name }) catch continue;
+        // File system drivers: fileSystemsNeeded
+        var ids: [32]drv.PciId = undefined;
+        const n = peekIds(d, file, &ids);
+        if (n > 0 and ids[0].vendor == drv.fs_vendor) continue;
         loadOne(d, file, name);
     }
 }
@@ -146,6 +152,8 @@ const api: drv.Api = .{
     .attach_interrupt = attachInterrupt,
     .net_interrupts = netInterrupts,
     .net_promiscuous = netPromiscuous,
+    .register_fs = registerFs,
+    .now = now,
 };
 
 // The PCI device a driver was started for
@@ -217,8 +225,11 @@ fn millis() callconv(drv.cc) u64 {
     return platform.clock.millis();
 }
 
+// UEFI (file system drivers only): to the next millisecond
 fn delayUs(us: u32) callconv(drv.cc) void {
-    platform.clock.delayUs(us);
+    if (@hasDecl(platform.clock, "delayUs")) return platform.clock.delayUs(us);
+    const until = platform.clock.millis() + (us + 999) / 1000;
+    while (platform.clock.millis() < until) std.atomic.spinLoopHint();
 }
 
 fn allocPages(count: usize) callconv(drv.cc) ?[*]align(4096) u8 {
@@ -232,6 +243,7 @@ fn freePages(pages: [*]align(4096) u8, count: usize) callconv(drv.cc) void {
 }
 
 fn mapDevice(phys: u64, len: u64) callconv(drv.cc) bool {
+    if (!@hasDecl(platform.own_drivers, "mapDevice")) return false;
     return platform.own_drivers.mapDevice(phys, len);
 }
 
@@ -278,4 +290,151 @@ fn registerNet(card: *const drv.NetCard) callconv(drv.cc) bool {
     net_cards[net_card_count] = card;
     net_card_count += 1;
     return true;
+}
+
+// FILE SYSTEM DRIVERS
+// Loaded when a volume no driver reads turns up, if their IDs
+// name its kind (drv.fsId of the name unreadable.zig found) or
+// take any (drv.fs_any); then its disk is mounted again. One
+// that mounts nothing is unloaded again.
+
+const max_fs_drivers = 8;
+const FsDriver = struct {
+    img: loader.Image,
+    fs: *const drv.Fs,
+    file: [16]u8,
+    file_len: usize,
+};
+var fs_drivers: [max_fs_drivers]FsDriver = undefined;
+var fs_driver_count: usize = 0;
+var registered: ?*const drv.Fs = null; // by the start now running
+var unreadable_seen: u64 = 0; // what the last look found
+var looking = false;
+
+fn registerFs(t: *const drv.Fs) callconv(drv.cc) bool {
+    if (!fsd.loaded.register(t)) return false;
+    registered = t;
+    return true;
+}
+
+fn now() callconv(drv.cc) drv.FsTime {
+    const t = platform.clock.now() orelse return .{};
+    return fsd.loaded.toTime(t);
+}
+
+// At startup and in fs.volumesChanged; true if one loaded
+pub fn fileSystemsNeeded() bool {
+    if (looking) return false;
+    looking = true;
+    defer looking = false;
+    // The kinds of the volumes no driver reads:
+    var kinds: [32]u16 = undefined;
+    var n: usize = 0;
+    var seen: u64 = 0;
+    for (fs.drives) |*dr| {
+        if (!dr.is_unreadable or n == kinds.len) continue;
+        const info = platform.storage.volumeInfo(dr.vol) orelse continue;
+        kinds[n] = if (info.fs_name.len == 0) drv.fs_any.device else drv.fsHash(info.fs_name);
+        seen = seen *% 31 +% (@intFromPtr(dr.vol) ^ kinds[n]);
+        n += 1;
+    }
+    if (n == 0 or seen == unreadable_seen) return false;
+    unreadable_seen = seen;
+    const d = fs.bootDrive() orelse return false;
+    var path: fs.Path = .{};
+    path.set(folder);
+    var it = fs.openDir(d, &path) catch return false;
+    const first = fs_driver_count;
+    while (it.next() catch null) |e| {
+        const name = e.name();
+        if (!std.ascii.endsWithIgnoreCase(name, ".SYS") or name.len > 16 or isLoaded(name)) continue;
+        var buf: [fs.max_path]u8 = undefined;
+        const file = std.fmt.bufPrint(&buf, "{s}\\{s}", .{ folder, name }) catch continue;
+        if (!wanted(d, file, kinds[0..n])) continue;
+        loadFs(d, file, name);
+    }
+    it.close();
+    if (fs_driver_count == first) return false;
+    // The disks of those volumes mounted again:
+    var done: [32]u32 = undefined;
+    var disks: usize = 0;
+    for (fs.drives) |*dr| {
+        if (!dr.is_unreadable) continue;
+        const where = platform.storage.location(dr.vol) orelse continue;
+        if (std.mem.indexOfScalar(u32, done[0..disks], where.disk) != null or disks == done.len) continue;
+        done[disks] = where.disk;
+        disks += 1;
+        platform.storage.diskChanged(where.disk);
+    }
+    fs.rescanVolumes();
+    // One that mounted nothing:
+    var i = first;
+    while (i < fs_driver_count) {
+        const f = &fs_drivers[i];
+        if (!fsd.loaded.unregister(f.fs)) {
+            con.printf("Drivers: {s}\n", .{f.file[0..f.file_len]});
+            i += 1;
+            continue;
+        }
+        f.img.free();
+        fs_drivers[i] = fs_drivers[fs_driver_count - 1];
+        fs_driver_count -= 1;
+    }
+    return fs_driver_count > first;
+}
+
+fn isLoaded(name: []const u8) bool {
+    for (fs_drivers[0..fs_driver_count]) |*f| {
+        if (std.ascii.eqlIgnoreCase(f.file[0..f.file_len], name)) return true;
+    }
+    return false;
+}
+
+// The first IDs of a driver, read without loading it
+fn peekIds(d: *const fs.Drive, file: []const u8, ids: *[32]drv.PciId) usize {
+    const f = fs.openFile(d, file, .read) catch return 0;
+    defer fs.close(f);
+    var header: [at_ids + 8]u8 = undefined;
+    fs.readAll(f, &header) catch return 0;
+    if (std.mem.readInt(u32, header[0..4], .little) != loader.driver_magic) return 0;
+    const at = std.mem.readInt(u64, header[at_ids..][0..8], .little);
+    if (at == 0) return 0;
+    platform.storage.seek(f, at) catch return 0;
+    const got = platform.storage.read(f, std.mem.sliceAsBytes(ids)) catch return 0;
+    const n = got / @sizeOf(drv.PciId);
+    return for (ids[0..n], 0..) |id, i| {
+        if (id.vendor == 0) break i;
+    } else n;
+}
+
+// Its IDs name a kind of these volumes
+fn wanted(d: *const fs.Drive, file: []const u8, kinds: []const u16) bool {
+    var ids: [32]drv.PciId = undefined;
+    const n = peekIds(d, file, &ids);
+    for (ids[0..n]) |id| {
+        if (id.vendor != drv.fs_vendor) continue;
+        for (kinds) |k| {
+            if (id.device == k or id.device == drv.fs_any.device) return true;
+        }
+    }
+    return false;
+}
+
+fn loadFs(d: *const fs.Drive, file: []const u8, name: []const u8) void {
+    if (fs_driver_count == max_fs_drivers) return;
+    const img = loader.loadImage(d, file, loader.driver_magic) catch |err| {
+        con.printf("Drivers: {s}: {s}\n", .{ name, @errorName(err) });
+        return;
+    };
+    const init: drv.Init = @ptrFromInt(img.base() + @as(usize, @intCast(img.header.entry)));
+    const none: drv.Device = .{ .segment = 0, .bus = 0, .slot = 0, .func = 0, .vendor = drv.fs_vendor, .device = 0, .class = 0, .subclass = 0, .prog_if = 0, .bars = @splat(0) };
+    registered = null;
+    if (!init(&api, &none) or registered == null) {
+        img.free();
+        return;
+    }
+    const f = &fs_drivers[fs_driver_count];
+    f.* = .{ .img = img, .fs = registered.?, .file = undefined, .file_len = name.len };
+    @memcpy(f.file[0..name.len], name);
+    fs_driver_count += 1;
 }

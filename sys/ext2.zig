@@ -1,15 +1,440 @@
-// ext2 (and ext3 with a clean journal), blocks of 1 to 64 KB:
-// the file and directory functions of platform.storage, as
-// fat.zig has them. Volumes with features it can't keep
-// consistent, or not cleanly unmounted, are read only.
+// EXT2.SYS: ext2, and ext3 with a clean journal, blocks of 1 to
+// 64 KB. Volumes with features it can't keep consistent, or not
+// cleanly unmounted, are read only.
 const std = @import("std");
 const builtin = @import("builtin");
-const platform = @import("../platform.zig");
+const drv = @import("drv");
+
+// THE DRIVER INTERFACE
+
+export const zdos_driver_ids = [_]drv.PciId{
+    drv.fsId("ext2"),
+    drv.fsId("ext3"),
+    .{ .vendor = 0, .device = 0 },
+};
+
+export fn zdos_driver_init(api: *const drv.Api, dev: *const drv.Device) callconv(drv.cc) bool {
+    if (dev.vendor != drv.fs_vendor or api.slots < drv.slotsOf(drv.Api)) return false;
+    platform.api = api;
+    return api.register_fs(&fs_table);
+}
+
+const fs_table: drv.Fs = .{
+    .slots = drv.slotsOf(drv.Fs),
+    .mount = fsMount,
+    .unmount = fsUnmount,
+    .forget = fsForget,
+    .sync = fsSync,
+    .info = fsInfo,
+    .set_label = fsSetLabel,
+    .stat = fsStat,
+    .open = fsOpen,
+    .read = fsRead,
+    .write = fsWrite,
+    .set_size = fsSetSize,
+    .commit = fsCommit,
+    .close = fsClose,
+    .fstat = fsFstat,
+    .fset = fsFset,
+    .open_dir = fsOpenDir,
+    .read_dir = fsReadDir,
+    .close_dir = fsCloseDir,
+    .make_dir = fsMakeDir,
+    .remove = fsRemove,
+    .rename = fsRename,
+    .set = fsSet,
+    .link = null,
+    .symlink = null,
+    .read_link = null,
+    .get_xattr = null,
+    .set_xattr = null,
+    .list_xattr = null,
+    .remove_xattr = null,
+};
+
+// A volume: the device as ZDOS gave it (the ext2 code reads
+// through it) and its state, in pages of its own
+const Vol = struct {
+    dev: drv.FsDevice,
+    v: Volume,
+};
+const vol_pages = (@sizeOf(Vol) + 4095) / 4096;
+
+var open_files = [_]File{.{}} ** 128;
+var open_dirs = [_]Dir{.{}} ** 64;
+
+fn fsVolOf(p: *anyopaque) *Vol {
+    return @ptrCast(@alignCast(p));
+}
+
+fn fsCode(result: anyerror!void) u32 {
+    result catch |err| return drv.errorCode(err);
+    return 0;
+}
+
+fn fsStr(p: [*]const u8, len: usize) []const u8 {
+    return p[0..len];
+}
+
+// DEVICE
+
+fn fsDevRead(ctx: *const anyopaque, lba: u64, count: usize, buf: []u8) platform.Error!void {
+    const d: *const drv.FsDevice = @ptrCast(@alignCast(ctx));
+    if (d.read(d.ctx, lba, count, buf.ptr) != 0) return error.DeviceError;
+}
+
+fn fsDevWrite(ctx: *const anyopaque, lba: u64, count: usize, data: []const u8) platform.Error!void {
+    const d: *const drv.FsDevice = @ptrCast(@alignCast(ctx));
+    if (d.write(d.ctx, lba, count, data.ptr) != 0) return error.DeviceError;
+}
+
+fn fsDevFlush(ctx: *const anyopaque) platform.Error!void {
+    const d: *const drv.FsDevice = @ptrCast(@alignCast(ctx));
+    const f = d.flush orelse return;
+    if (f(d.ctx) != 0) return error.DeviceError;
+}
+
+// VOLUMES
+
+fn fsMount(dev: *const drv.FsDevice, reuse: ?*anyopaque) callconv(drv.cc) ?*anyopaque {
+    if (dev.sector_size != sector_size) return null;
+    const vol: *Vol = if (reuse) |r| fsVolOf(r) else blk: {
+        const pages = platform.api.alloc_pages(vol_pages) orelse return null;
+        break :blk @ptrCast(pages);
+    };
+    vol.dev = dev.*;
+    const e2dev: Device = .{ .ctx = &vol.dev, .read = fsDevRead, .write = fsDevWrite, .flush = if (dev.flush != null) fsDevFlush else null };
+    vol.v = mount(e2dev, dev.start, dev.sectors) orelse {
+        if (reuse == null) platform.api.free_pages(@ptrCast(@alignCast(vol)), vol_pages);
+        return null;
+    };
+    return vol;
+}
+
+fn fsUnmount(p: *anyopaque) callconv(drv.cc) void {
+    const vol = fsVolOf(p);
+    forget(&vol.dev);
+    for (&open_files) |*f| {
+        if (f.in_use and f.v == &vol.v) f.in_use = false;
+    }
+    for (&open_dirs) |*d| {
+        if (d.in_use and d.v == &vol.v) d.in_use = false;
+    }
+    platform.api.free_pages(@ptrCast(@alignCast(vol)), vol_pages);
+}
+
+fn fsForget(p: *anyopaque) callconv(drv.cc) void {
+    forget(&fsVolOf(p).dev);
+}
+
+fn fsSync(p: *anyopaque) callconv(drv.cc) u32 {
+    return fsCode(sync(&fsVolOf(p).v));
+}
+
+fn fsInfo(p: *anyopaque, out: *drv.FsVolumeInfo) callconv(drv.cc) void {
+    const v = &fsVolOf(p).v;
+    const F = drv.FsVolumeFlag;
+    out.* = .{
+        .size = sizeBytes(v),
+        .free = freeBytes(v),
+        .block_size = blockBytes(v),
+        .flags = F.unix_names | F.owners,
+    };
+    if (v.serial) |s| {
+        out.serial = s;
+        out.flags |= F.has_serial;
+    }
+    if (notClean(v)) out.flags |= F.not_clean;
+    out.label_len = @intCast(label(v, &out.label));
+    const name = fsName(v);
+    @memcpy(out.name[0..name.len], name);
+}
+
+fn fsSetLabel(p: *anyopaque, text: [*]const u8, len: usize) callconv(drv.cc) u32 {
+    return fsCode(setLabel(&fsVolOf(p).v, fsStr(text, len)));
+}
+
+// ENTRIES
+
+fn fsFill(e: *const platform.EntryInfo, out: *drv.FsEntry) void {
+    const name = out.name;
+    const cap = out.name_cap;
+    out.* = .{ .name = name, .name_cap = cap };
+    if (name) |n| {
+        const len = @min(e.name_len, cap);
+        @memcpy(n[0..len], e.name_buf[0..len]);
+        out.name_len = @intCast(len);
+    }
+    out.kind = if (e.is_dir) drv.FsKind.dir else drv.FsKind.file;
+    out.attrs = e.attrs;
+    out.size = e.size;
+    out.modified = platform.timeOf(e.modified);
+    out.accessed = platform.timeOf(e.accessed);
+    if (e.unix) |u| {
+        out.flags = drv.FsEntryFlag.unix;
+        out.mode = u.mode;
+        out.uid = u.uid;
+        out.gid = u.gid;
+        out.links = u.links;
+        out.blocks = u.blocks;
+        out.id = u.ino;
+        out.changed = platform.timeOf(u.changed);
+    }
+}
+
+fn fsStat(p: *anyopaque, path: [*]const u8, len: usize, out: *drv.FsEntry) callconv(drv.cc) u32 {
+    var e: platform.EntryInfo = .{};
+    stat(&fsVolOf(p).v, fsStr(path, len), &e) catch |err| return drv.errorCode(err);
+    fsFill(&e, out);
+    return 0;
+}
+
+// The ext2 code makes files 0o644, folders 0o755: other bits after
+fn fsMade(v: *Volume, path: []const u8, create: *const drv.FsCreate, usual: u32) void {
+    if (create.mode != usual) setMode(v, path, @truncate(create.mode)) catch {};
+}
+
+fn fsExists(v: *Volume, path: []const u8) bool {
+    var e: platform.EntryInfo = .{};
+    stat(v, path, &e) catch return false;
+    return true;
+}
+
+// FILES
+
+fn fsOpen(p: *anyopaque, path: [*]const u8, len: usize, mode: u32, create: *const drv.FsCreate, out: *?*anyopaque) callconv(drv.cc) u32 {
+    const v = &fsVolOf(p).v;
+    const how: platform.OpenMode = switch (mode) {
+        drv.FsOpen.read => .read,
+        drv.FsOpen.write => .write,
+        drv.FsOpen.update => .update,
+        else => return drv.errorCode(error.InvalidArgument),
+    };
+    const f = for (&open_files) |*f| {
+        if (!f.in_use) break f;
+    } else return drv.errorCode(error.TooManyOpen);
+    const name = fsStr(path, len);
+    const new = how != .read and create.mode != 0o644 and !fsExists(v, name);
+    platform.new_owner = .{ .uid = create.uid, .gid = create.gid };
+    openFile(v, name, how, f) catch |err| return drv.errorCode(err);
+    if (new) fsMade(v, name, create, 0o644);
+    out.* = f;
+    return 0;
+}
+
+fn fsFileOf(p: *anyopaque) *File {
+    return @ptrCast(@alignCast(p));
+}
+
+fn fsRead(p: *anyopaque, at: u64, buf: [*]u8, len: usize, got: *usize) callconv(drv.cc) u32 {
+    const f = fsFileOf(p);
+    seek(f, at) catch |err| return drv.errorCode(err);
+    got.* = read(f, buf[0..len]) catch |err| return drv.errorCode(err);
+    return 0;
+}
+
+fn fsWrite(p: *anyopaque, at: u64, data: [*]const u8, len: usize, got: *usize) callconv(drv.cc) u32 {
+    const f = fsFileOf(p);
+    seek(f, at) catch |err| return drv.errorCode(err);
+    got.* = write(f, data[0..len]) catch |err| return drv.errorCode(err);
+    return 0;
+}
+
+fn fsSetSize(p: *anyopaque, size: u64) callconv(drv.cc) u32 {
+    return fsCode(setSize(fsFileOf(p), size));
+}
+
+fn fsCommit(p: *anyopaque) callconv(drv.cc) u32 {
+    return fsCode(commit(fsFileOf(p)));
+}
+
+fn fsClose(p: *anyopaque) callconv(drv.cc) u32 {
+    const f = fsFileOf(p);
+    if (!f.in_use) return 0;
+    return fsCode(close(f));
+}
+
+fn fsFstat(p: *anyopaque, out: *drv.FsEntry) callconv(drv.cc) u32 {
+    var e: platform.EntryInfo = .{};
+    fstat(fsFileOf(p), &e) catch |err| return drv.errorCode(err);
+    fsFill(&e, out);
+    return 0;
+}
+
+fn fsFset(p: *anyopaque, s: *const drv.FsSet) callconv(drv.cc) u32 {
+    if (s.mask != drv.FsSetBit.modified) return drv.errorCode(error.NotSupported);
+    return fsCode(setModifiedOpen(fsFileOf(p), platform.dateOf(s.modified)));
+}
+
+// FOLDERS
+
+fn fsOpenDir(p: *anyopaque, path: [*]const u8, len: usize, out: *?*anyopaque) callconv(drv.cc) u32 {
+    const d = for (&open_dirs) |*d| {
+        if (!d.in_use) break d;
+    } else return drv.errorCode(error.TooManyOpen);
+    openDir(&fsVolOf(p).v, fsStr(path, len), d) catch |err| return drv.errorCode(err);
+    out.* = d;
+    return 0;
+}
+
+fn fsReadDir(p: *anyopaque, out: *drv.FsEntry) callconv(drv.cc) u32 {
+    var e: platform.EntryInfo = .{};
+    const more = readDir(@ptrCast(@alignCast(p)), &e) catch |err| return drv.errorCode(err);
+    if (!more) return drv.fs_end;
+    fsFill(&e, out);
+    return 0;
+}
+
+fn fsCloseDir(p: *anyopaque) callconv(drv.cc) void {
+    const d: *Dir = @ptrCast(@alignCast(p));
+    d.in_use = false;
+}
+
+fn fsMakeDir(p: *anyopaque, path: [*]const u8, len: usize, create: *const drv.FsCreate) callconv(drv.cc) u32 {
+    const v = &fsVolOf(p).v;
+    platform.new_owner = .{ .uid = create.uid, .gid = create.gid };
+    makeDir(v, fsStr(path, len)) catch |err| return drv.errorCode(err);
+    fsMade(v, fsStr(path, len), create, 0o755);
+    return 0;
+}
+
+fn fsRemove(p: *anyopaque, path: [*]const u8, len: usize) callconv(drv.cc) u32 {
+    return fsCode(delete(&fsVolOf(p).v, fsStr(path, len)));
+}
+
+fn fsRename(p: *anyopaque, from: [*]const u8, from_len: usize, to: [*]const u8, to_len: usize) callconv(drv.cc) u32 {
+    return fsCode(rename(&fsVolOf(p).v, fsStr(from, from_len), fsStr(to, to_len)));
+}
+
+fn fsSet(p: *anyopaque, path: [*]const u8, len: usize, s: *const drv.FsSet) callconv(drv.cc) u32 {
+    const v = &fsVolOf(p).v;
+    const name = fsStr(path, len);
+    const B = drv.FsSetBit;
+    if (s.mask & ~@as(u32, B.attrs | B.mode | B.uid | B.gid | B.modified) != 0) return drv.errorCode(error.NotSupported);
+    if (s.mask & B.attrs != 0) setAttributes(v, name, s.attrs) catch |err| return drv.errorCode(err);
+    if (s.mask & B.mode != 0) setMode(v, name, @truncate(s.mode)) catch |err| return drv.errorCode(err);
+    if (s.mask & (B.uid | B.gid) != 0) {
+        const uid: ?u32 = if (s.mask & B.uid != 0) s.uid else null;
+        const gid: ?u32 = if (s.mask & B.gid != 0) s.gid else null;
+        setOwner(v, name, uid, gid) catch |err| return drv.errorCode(err);
+    }
+    if (s.mask & B.modified != 0) setModified(v, name, platform.dateOf(s.modified)) catch |err| return drv.errorCode(err);
+    return 0;
+}
+
+// What the ext2 code below takes from platform.zig of the
+// kernel, under the same names, on the driver interface
+const platform = struct {
+    pub const Error = error{
+        NotFound,
+        PathNotFound,
+        AlreadyExists,
+        AccessDenied,
+        WriteProtected,
+        DiskFull,
+        TooManyOpen,
+        InvalidHandle,
+        OutOfMemory,
+        InvalidName,
+        NameTooLong,
+        DeviceError,
+        NotSupported,
+        NotADirectory,
+        IsADirectory,
+        DirNotEmpty,
+        InvalidArgument,
+    };
+
+    pub const DateTime = struct {
+        year: u16,
+        month: u8, // 1-12
+        day: u8,
+        hour: u8,
+        minute: u8,
+        second: u8,
+    };
+
+    pub const no_date: DateTime = .{ .year = 0, .month = 0, .day = 0, .hour = 0, .minute = 0, .second = 0 };
+
+    pub const OpenMode = enum { read, write, update };
+
+    pub const seek_end = std.math.maxInt(u64);
+    pub const max_name = 768;
+
+    pub const Attr = struct {
+        pub const read_only = 0x01;
+        pub const hidden = 0x02;
+        pub const system = 0x04;
+        pub const archive = 0x20;
+    };
+
+    pub const Permissions = struct {
+        mode: u16,
+        uid: u32,
+        gid: u32,
+    };
+
+    pub const UnixInfo = struct {
+        mode: u16,
+        uid: u32,
+        gid: u32,
+        ino: u64,
+        links: u32,
+        blocks: u64,
+        changed: DateTime = no_date,
+    };
+
+    pub const EntryInfo = struct {
+        name_buf: [max_name]u8 = undefined,
+        name_len: usize = 0,
+        is_dir: bool = false,
+        attrs: u8 = 0,
+        size: u64 = 0,
+        modified: DateTime = no_date,
+        created: DateTime = no_date,
+        accessed: DateTime = no_date,
+        unix: ?UnixInfo = null,
+
+        pub fn name(self: *const EntryInfo) []const u8 {
+            return self.name_buf[0..self.name_len];
+        }
+    };
+
+    // The owner and group of what is made next, from the caller
+    pub var new_owner: struct { uid: u32 = 0, gid: u32 = 0 } = .{};
+
+    // The interface ZDOS gave (zdos_driver_init)
+    pub var api: *const drv.Api = undefined;
+
+    pub const clock = struct {
+        pub fn millis() u64 {
+            return api.millis();
+        }
+
+        pub fn now() ?DateTime {
+            const c = drv.civilOf(api.now());
+            if (c.year == 0) return null;
+            return .{ .year = c.year, .month = c.month, .day = c.day, .hour = c.hour, .minute = c.minute, .second = c.second };
+        }
+    };
+
+    pub fn timeOf(t: DateTime) drv.FsTime {
+        return drv.timeOf(.{ .year = t.year, .month = t.month, .day = t.day, .hour = t.hour, .minute = t.minute, .second = t.second });
+    }
+
+    pub fn dateOf(t: drv.FsTime) DateTime {
+        const c = drv.civilOf(t);
+        if (c.year == 0) return no_date;
+        return .{ .year = c.year, .month = c.month, .day = c.day, .hour = c.hour, .minute = c.minute, .second = c.second };
+    }
+};
+
+// EXT2
 
 const Error = platform.Error;
 
 comptime {
-    if (builtin.cpu.arch.endian() != .little) @compileError("ext2.zig copies inodes as they are on disk: little-endian only");
+    if (builtin.cpu.arch.endian() != .little) @compileError("EXT2.SYS copies inodes as they are on disk: little-endian only");
 }
 
 pub const sector_size = 512;
