@@ -189,6 +189,33 @@ pub fn checkEntry(d: *const fs.Drive, path: *const fs.Path) Error!void {
     try check(d, &folder, write | exec);
 }
 
+// Removing or renaming the entry path names: as for
+// checkEntry, and in a sticky folder (1777, as /tmp)
+// only for the owner of the entry or of the folder
+pub fn checkRemove(d: *const fs.Drive, path: *const fs.Path) Error!void {
+    try checkEntry(d, path);
+    if (isRoot() or path.len <= 1) return;
+    const f = (try folderBits(d, path)) orelse return;
+    if (f.mode & sticky == 0) return;
+    const me = current().uid;
+    if (me == f.uid or (try ownerOf(d, path)).uid == me) return;
+    return error.AccessDenied;
+}
+
+pub const sticky = 0o1000;
+pub const setgid = 0o2000;
+
+// Owner and mode of the folder holding path (null
+// on FAT, which keeps none)
+fn folderBits(d: *const fs.Drive, path: *const fs.Path) Error!?platform.Permissions {
+    var folder = path.*;
+    folder.pop();
+    return fs.permissions(d, &folder) catch |err| switch (err) {
+        error.NotSupported => null,
+        else => err,
+    };
+}
+
 // Changing the mode, times or attributes: the owner or root
 pub fn checkOwner(d: *const fs.Drive, path: *const fs.Path) Error!void {
     if (isRoot()) return;
@@ -199,7 +226,7 @@ pub fn checkOwner(d: *const fs.Drive, path: *const fs.Path) Error!void {
 // Opening a file: read, or write (an
 // existing file) / its folder (a new one)
 pub fn checkOpen(d: *const fs.Drive, path: *const fs.Path, mode: platform.OpenMode) Error!void {
-    setCreator();
+    setCreatorIn(d, path);
     if (isRoot()) return;
     const exists = (fs.kindOf(d, path) catch null) != null;
     switch (mode) {
@@ -214,6 +241,24 @@ pub fn checkOpen(d: *const fs.Drive, path: *const fs.Path, mode: platform.OpenMo
 pub fn setCreator() void {
     const me = current();
     platform.new_owner = .{ .uid = me.uid, .gid = me.gid };
+}
+
+// New entries at path: in a setgid folder (2775)
+// they get the group of the folder
+pub fn setCreatorIn(d: *const fs.Drive, path: *const fs.Path) void {
+    setCreator();
+    if (path.len <= 1) return;
+    const f = (folderBits(d, path) catch return) orelse return;
+    if (f.mode & setgid != 0) platform.new_owner.gid = f.gid;
+}
+
+// A new folder in a setgid folder is setgid too, as on Unix
+pub fn inheritSetgid(d: *const fs.Drive, path: *const fs.Path) void {
+    if (path.len <= 1) return;
+    const f = (folderBits(d, path) catch return) orelse return;
+    if (f.mode & setgid == 0) return;
+    const p = fs.permissions(d, path) catch return;
+    fs.setMode(d, path, @intCast((p.mode & 0o7777) | setgid)) catch {};
 }
 
 // A PROGRAM'S IDS WHEN IT STARTS

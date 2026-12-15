@@ -362,6 +362,38 @@ def tests(s, d):
         s.check("minix-bob-read-700", f"TYPE {mfs}:\\shared\\alice\\a.txt", want=[r"denied"], refuse=[r"^mine$"])
         s.leave()
     s.check("minix-root-reads", f"TYPE {mfs}:\\shared\\alice\\a.txt", want=[r"^mine$"], expect="root reads anything")
+    # Sticky folder: entries only for their owners
+    s.check("sticky-make", f"MD {mfs}:\\tmp", rc=0)
+    s.check("sticky-chmod", f"{ash} chmod 1777 /{mfs}:/tmp", rc=0)
+    s.check("sticky-mode", f"{ash} ls -ld /{mfs}:/tmp", rc=0, want=[r"^drwxrwxrwt"])
+    if s.enter("alice"):
+        s.check("sticky-alice", f"ECHO hers > {mfs}:\\tmp\\a.txt", refuse=[r"denied"])
+        s.leave()
+    if s.enter("bob"):
+        s.check("sticky-bob-delete", f"DEL -q {mfs}:\\tmp\\a.txt", want=[r"denied"])
+        s.check("sticky-bob-rename", f"MOVE {mfs}:\\tmp\\a.txt {mfs}:\\tmp\\b.txt", want=[r"denied"])
+        s.check("sticky-bob-own", f"ECHO his > {mfs}:\\tmp\\c.txt", refuse=[r"denied"])
+        s.check("sticky-bob-own-delete", f"DEL -q {mfs}:\\tmp\\c.txt", refuse=[r"denied"])
+        s.leave()
+    s.check("sticky-kept", f"DIR {mfs}:\\tmp", want=[r"a\.txt"], refuse=[r"b\.txt", r"c\.txt"])
+    s.check("sticky-alice-delete", f"SU alice -c DEL -q {mfs}:\\tmp\\a.txt", refuse=[r"denied"])
+    s.check("sticky-gone", f"DIR {mfs}:\\tmp", refuse=[r"a\.txt"])
+    # Setgid folder: new entries get its group (staff, 100)
+    s.check("setgid-make", f"MD {mfs}:\\team", rc=0)
+    s.check("setgid-chown", f"{ash} chown 0:100 /{mfs}:/team", rc=0)
+    s.check("setgid-chmod", f"{ash} chmod 2777 /{mfs}:/team", rc=0)
+    if s.enter("alice"):
+        s.check("setgid-file", f"ECHO team > {mfs}:\\team\\a.txt", refuse=[r"denied"])
+        s.check("setgid-file-group", f"{ash} ls -l /{mfs}:/team/a.txt", rc=0, want=[r"\s1000\s+100\s"],
+                expect="owner alice, group staff (alice is not a member)")
+        s.check("setgid-dir", f"MD {mfs}:\\team\\sub", refuse=[r"denied"])
+        s.check("setgid-dir-mode", f"{ash} ls -ld /{mfs}:/team/sub", rc=0, want=[r"^drwxr-sr-x\s.*\s1000\s+100\s"],
+                expect="group staff, setgid too")
+        s.check("setgid-deeper", f"ECHO deep > {mfs}:\\team\\sub\\b.txt", refuse=[r"denied"])
+        s.check("setgid-deeper-group", f"{ash} ls -l /{mfs}:/team/sub/b.txt", rc=0, want=[r"\s1000\s+100\s"])
+        s.check("plain-group", f"{ash} ls -l /{mfs}:/shared/alice/a.txt", rc=0, want=[r"\s1000\s+1000\s"],
+                expect="outside setgid folders: the main group")
+        s.leave()
     # FAT: open to all; each user sees the files as theirs
     if s.enter("alice"):
         s.check("fat-alice-file", f"ECHO fat > {fat}:\\afile.txt", refuse=[r"denied"])

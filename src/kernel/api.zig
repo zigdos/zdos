@@ -2849,7 +2849,7 @@ fn delete(path: [*]const u8, len: usize) callconv(abi.cc) bool {
 
 fn deleteFile(path: [*]const u8, len: usize) Error!void {
     const r = try resolve(path, len);
-    try perm.checkEntry(r.drive, &r.path);
+    try perm.checkRemove(r.drive, &r.path);
     return fs.deleteFile(r.drive, r.path.slice());
 }
 
@@ -2956,8 +2956,9 @@ fn makeDir(path: [*]const u8, len: usize) callconv(abi.cc) bool {
 fn makeDirectory(path: [*]const u8, len: usize) Error!void {
     const r = try resolve(path, len);
     try perm.checkEntry(r.drive, &r.path);
-    perm.setCreator();
-    return fs.makeDir(r.drive, &r.path);
+    perm.setCreatorIn(r.drive, &r.path);
+    try fs.makeDir(r.drive, &r.path);
+    perm.inheritSetgid(r.drive, &r.path);
 }
 
 // Within one drive: a rename (which also handles case-only changes)
@@ -2975,7 +2976,7 @@ fn renameOnDrive(src: *const Resolved, dst: *const Resolved, to: []const u8) Err
     }
     try fs.mustNotExist(dst.drive, &dst.path);
     if (fs.isInside(dst.path.slice(), src.path.slice())) return error.InvalidArgument; // a folder into itself
-    try perm.checkEntry(src.drive, &src.path);
+    try perm.checkRemove(src.drive, &src.path);
     try perm.checkEntry(dst.drive, &dst.path);
     return fs.rename(src.drive, &src.path, &dst.path);
 }
@@ -2998,7 +2999,7 @@ fn deleteWholeTree(path: [*]const u8, len: usize) Error!void {
 // and, not being root, owning it (what
 // is inside isn't checked one by one)
 fn checkTreeRemoval(d: *const fs.Drive, path: *const fs.Path) Error!void {
-    try perm.checkEntry(d, path);
+    try perm.checkRemove(d, path);
     try perm.checkOwner(d, path);
 }
 
@@ -3013,7 +3014,7 @@ fn copyTree(from: [*]const u8, from_len: usize, to: [*]const u8, to_len: usize) 
     if (src.drive == dst.drive and fs.isInside(dst.path.slice(), src.path.slice())) return error.InvalidArgument; // into itself
     try perm.check(src.drive, &src.path, perm.read);
     try perm.checkEntry(dst.drive, &dst.path);
-    perm.setCreator();
+    perm.setCreatorIn(dst.drive, &dst.path);
     return fs.copyTree(src.drive, &src.path, dst.drive, &dst.path);
 }
 
@@ -3036,7 +3037,7 @@ fn moveTree(from: [*]const u8, from_len: usize, to: [*]const u8, to_len: usize) 
     try perm.check(src.drive, &src.path, perm.read);
     try checkTreeRemoval(src.drive, &src.path);
     try perm.checkEntry(dst.drive, &dst.path);
-    perm.setCreator();
+    perm.setCreatorIn(dst.drive, &dst.path);
     try fs.copyTree(src.drive, &src.path, dst.drive, &dst.path);
     defer fs.leaveRemoved(src.drive, &src.path);
     return fs.deleteTree(src.drive, &src.path);
