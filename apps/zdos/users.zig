@@ -332,6 +332,12 @@ pub const Groups = struct {
         return hasMember(g.members, user);
     }
 
+    // As member, or as main group (the user number is the group):
+    pub fn inGroup(self: *Groups, group: []const u8, user: []const u8, uid: u32) bool {
+        const g = self.find(group) orelse return false;
+        return g.gid == uid or hasMember(g.members, user);
+    }
+
     // Besides their own, as numbers.
     pub fn gidsOf(self: *Groups, user: []const u8, out: []u32) usize {
         var n: usize = 0;
@@ -352,22 +358,54 @@ pub const Groups = struct {
         return out;
     }
 
-    // Exactly the groups in list ("ADMINS,games"); new ones are
-    // made (from 100). False if one is unusable.
-    pub fn setMembership(self: *Groups, user: []const u8, list: []const u8) bool {
+    // From 100, below user groups (1000 and up); user numbers are
+    // skipped, else the group would be the main group of that user.
+    pub fn nextGid(self: *Groups, list: *List) u32 {
+        var gid: u32 = 100;
+        for (self.groups[0..self.count]) |g| {
+            if (g.gid >= 100 and g.gid < 1000) gid = @max(gid, g.gid + 1);
+        }
+        while (list.findUid(gid) != null or self.findGid(gid) != null) gid += 1;
+        return gid;
+    }
+
+    pub fn findGid(self: *Groups, gid: u32) ?*Group {
+        for (self.groups[0..self.count]) |*g| {
+            if (g.gid == gid) return g;
+        }
+        return null;
+    }
+
+    pub fn add(self: *Groups, name: []const u8, gid: u32) bool {
+        if (self.count == max_groups) return false;
+        self.groups[self.count] = .{ .name = self.keep(name) orelse return false, .gid = gid, .members = "" };
+        self.count += 1;
+        return true;
+    }
+
+    pub fn remove(self: *Groups, name: []const u8) bool {
+        for (self.groups[0..self.count], 0..) |g, i| {
+            if (!std.ascii.eqlIgnoreCase(g.name, name)) continue;
+            std.mem.copyForwards(Group, self.groups[i .. self.count - 1], self.groups[i + 1 .. self.count]);
+            self.count -= 1;
+            return true;
+        }
+        return false;
+    }
+
+    // The first name in list ("ADMINS,games") that is no group.
+    pub fn unknown(self: *Groups, list: []const u8) ?[]const u8 {
         var it = std.mem.tokenizeScalar(u8, list, ',');
         while (it.next()) |name| {
-            if (!validName(name)) return false;
-            if (self.find(name) == null) {
-                if (self.count == max_groups) return false;
-                var gid: u32 = 100;
-                for (self.groups[0..self.count]) |g| {
-                    if (g.gid >= 100 and g.gid < 1000) gid = @max(gid, g.gid + 1);
-                }
-                self.groups[self.count] = .{ .name = self.keep(name) orelse return false, .gid = gid, .members = "" };
-                self.count += 1;
-            }
+            if (self.find(name) == null) return name;
         }
+        return null;
+    }
+
+    // Exactly the groups in list, all existing (see unknown); false
+    // if a member list grows too long.
+    pub fn setMembership(self: *Groups, user: []const u8, list: []const u8) bool {
+        if (self.unknown(list) != null) return false;
         for (self.groups[0..self.count]) |*g| {
             const wanted = hasMember(list, g.name);
             if (wanted == hasMember(g.members, user)) continue;

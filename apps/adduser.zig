@@ -20,9 +20,14 @@ pub fn main(args: []const u8) u8 {
         for (list.users[0..list.count]) |u| {
             const has_pw = if (!list.passwords_known) "?" else if (u.password.len > 0) "yes" else "no";
             zdos.printf("{s:<9} {d:>4}  {s:<8} {s:<20} ", .{ u.name, u.uid, has_pw, if (u.shell.len > 0) u.shell else "(COMMAND)" });
+            // The main group first, where the number is a group:
             var first = true;
+            if (groups.findGid(u.uid)) |g| {
+                zdos.print(g.name);
+                first = false;
+            }
             for (groups.groups[0..groups.count]) |g| {
-                if (!groups.isMember(g.name, u.name)) continue;
+                if (g.gid == u.uid or !groups.isMember(g.name, u.name)) continue;
                 zdos.printf("{s}{s}", .{ if (first) "" else ",", g.name });
                 first = false;
             }
@@ -58,6 +63,14 @@ pub fn main(args: []const u8) u8 {
         zdos.printf("ADDUSER: {s} exists (USERMOD changes a user)\n", .{name});
         return 1;
     }
+    if (groups.find(name) != null) {
+        zdos.printf("ADDUSER: {s} is a group name\n", .{name});
+        return 1;
+    }
+    if (groups.unknown(group_list)) |g| {
+        zdos.printf("ADDUSER: no group {s} (GROUPADD makes one)\n", .{g});
+        return 1;
+    }
     if (!validShell(shell)) return 1;
     if (uid) |n| {
         if (list.findUid(n)) |other| {
@@ -81,14 +94,17 @@ pub fn main(args: []const u8) u8 {
         return 1;
     }
     if (!groups.setMembership(user.name, group_list)) {
-        zdos.print("ADDUSER: unusable group names, or too many groups\n");
+        zdos.print("ADDUSER: a member list is too long\n");
         return 1;
     }
     users.save(&list) catch |err| return failed(err);
     users.saveGroups(&groups) catch |err| return failed(err);
     var home_buf: [300]u8 = undefined;
     const home = users.makeHome(&user, &home_buf);
-    zdos.printf("User {s} added (uid {d}), home {s}\n", .{ user.name, user.uid, home });
+    zdos.printf("User {s} added (uid {d}), home {s}", .{ user.name, user.uid, home });
+    // A group of that number is the main group, not an own one:
+    if (groups.findGid(user.uid)) |g| zdos.printf(", group {s}", .{g.name});
+    zdos.print("\n");
     return 0;
 }
 

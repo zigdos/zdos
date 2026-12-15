@@ -109,6 +109,7 @@ HOST = [
     ("ports", "ffmpeg", "ports/ffmpeg-tests.py", ("metal-x86_64",)),
     ("sdk", "libc", "sdk/sdk-tests.py", ALL),
     ("win32", "win32", "win32/win32-tests.py", ALL),
+    ("admin", "users", "admin/users-tests.py", ALL),
     ("lint", "zlint", "lint/zlint-tests.py", ALL),  # sources only, no QEMU
     ("lint", "freetype", "freetype/freetype-tests.py", ALL),  # host only, no QEMU
 ]

@@ -35,6 +35,8 @@ The disk tools (`CHKDSK`, `CHKMFS`, `CHKEXT2`, `FORMAT`, `MKE2FS`, `MKMFS3`, `FD
 [FIND](#find)  
 [FINDSTR](#findstr)  
 [FORMAT](#format)  
+[GROUPADD](USERS.md#commands)  
+[GROUPDEL](USERS.md#commands)  
 [HELP](#help)  
 [ID](USERS.md#commands)  
 [KEYB](#keyb)  

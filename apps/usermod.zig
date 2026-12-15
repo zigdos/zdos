@@ -43,6 +43,10 @@ pub fn main(args: []const u8) u8 {
         zdos.printf("USERMOD: no user {s}\n", .{name});
         return 1;
     };
+    if (groups.unknown(group_list orelse "")) |g| {
+        zdos.printf("USERMOD: no group {s} (GROUPADD makes one)\n", .{g});
+        return 1;
+    }
     if (shell) |s| {
         if (std.mem.indexOfScalar(u8, s, ':')) |colon| {
             if (colon != 1 or std.mem.indexOfScalarPos(u8, s, 2, ':') != null) {
@@ -67,16 +71,16 @@ pub fn main(args: []const u8) u8 {
         const old = u.uid;
         u.uid = n;
         users.save(&list) catch |err| return failed(err);
-        // The home folder follows (where owners are kept), group too if it was
-        // the user's own:
+        // The home folder follows, owner and group (where kept):
         var home_buf: [300]u8 = undefined;
         const home = users.homeOf(u.name, &home_buf);
         zdos.setOwner(home, n, n) catch {};
         zdos.printf("{s}: number {d} -> {d}; other files of {d} keep it (chown -R {s} PATH)\n", .{ u.name, old, n, old, u.name });
+        if (groups.findGid(n)) |g| zdos.printf("{s}: main group {s}\n", .{ u.name, g.name });
     }
     if (group_list) |g| {
         if (!groups.setMembership(u.name, g)) {
-            zdos.print("USERMOD: unusable group names, or too many groups\n");
+            zdos.print("USERMOD: a member list is too long\n");
             return 1;
         }
         users.saveGroups(&groups) catch |err| return failed(err);

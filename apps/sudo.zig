@@ -44,7 +44,7 @@ pub fn main(args: []const u8) u8 {
         zdos.delete(stampPath(caller.name, &stamp_buf)) catch {};
         if (rest.len == 0) return 0;
     }
-    if (caller.uid != 0 and !groups.isMember(users.admins, caller.name)) {
+    if (caller.uid != 0 and !groups.inGroup(users.admins, caller.name, caller.uid)) {
         zdos.printf("SUDO: {s} is not in the group ADMINS\n", .{caller.name});
         return 1;
     }

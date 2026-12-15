@@ -15,7 +15,7 @@
 - [ ] Event queue filters - under question.
 - [ ] BIOS: Run DOS programs and games on the real CPU - under question.
 - [ ] Run programs compiled for some other OS.
-- [ ] `GROUPADD`, `GROUPDEL`.
+- [x] `GROUPADD`, `GROUPDEL`.
 - [ ] Real and retro hardware tests: Pentium II / III / IV; ARM64; network cards, HDA codecs, USB hubs.
 - [ ] `/dev` as a folder (`ls /dev`).
 

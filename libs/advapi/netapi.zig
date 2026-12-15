@@ -208,7 +208,7 @@ fn isAdmin(name: []const u8, uid: u32) bool {
     defer a.destroy(g);
     g.* = .{};
     zdos.users.loadGroups(g) catch return false;
-    return g.isMember(zdos.users.admins, name);
+    return g.inGroup(zdos.users.admins, name, uid);
 }
 
 pub fn NetUserGetInfo(server: ?[*:0]const u16, user: ?[*:0]const u16, level: u32, out: ?*?*anyopaque) callconv(cc) u32 {

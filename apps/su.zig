@@ -44,7 +44,7 @@ pub fn main(args: []const u8) u8 {
         return 1;
     };
     if (caller.uid != 0) {
-        if (target.uid == 0 and !groups.isMember(users.admins, caller.name)) {
+        if (target.uid == 0 and !groups.inGroup(users.admins, caller.name, caller.uid)) {
             zdos.print("SU: only the group ADMINS may become root\n");
             return 1;
         }
