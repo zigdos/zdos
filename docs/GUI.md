@@ -349,7 +349,7 @@ EXPLORER sets the theme and scale in ZWIN at its start and alone writes the file
 
 **File types** are in the registry, as on Windows (`HKEY_CURRENT_USER\Software\Classes`: `.ext` naming a class, its `shell\open\command` `"C:\APPS\KILO.APP" "%1"`; a scheme such as `https` a class with `URL Protocol`), those of the user before those of every user, matched without regard to case. EXPLORER, `ShellExecute` in `SHELL.ZDL` and Settings use them; the class EXPLORER writes for an extension is its own (`ZDOS.txt`). `[open]` (`TXT,LOG=KILO %f`) and `[protocols]` (`HTTP,HTTPS=NETSURF %u`) of an older file move there on the first start of EXPLORER.
 
-The defaults are added at each start for the extensions the registry lacks: text and sources LITE, else KILO; pictures PICTVIEW; WAV and MIDI PLAY; MP3, M4A, AVI, MKV, MOV, MP4 FFPLAY; documents MUPDF; HTML, `http` and `https` NETSURF.
+The defaults are added at each start for the extensions the registry lacks: text and sources Notepad++ (`C:\PROGRAMS\Notepad++`), else LITE, else KILO; pictures PICTVIEW; WAV and MIDI PLAY; MP3, M4A, AVI, MKV, MOV, MP4 FFPLAY; documents MUPDF; HTML, `http` and `https` NETSURF.
 
 ## Settings
 

@@ -553,9 +553,11 @@ pub fn open(path: []const u8) void {
             var ab: [700]u8 = undefined;
             const line = zdos.assoc.split(cmd, path, &pb, &ab) orelse return;
             _ = zdos.stat(line.program) catch {
-                // the text editor's port not built: KILO:
-                if (!std.ascii.endsWithIgnoreCase(line.program, "\\LITE.APP")) return;
+                // the text editor port not built: Lite XL, else KILO:
+                const npp = std.ascii.endsWithIgnoreCase(line.program, "\\Notepad++.APP");
+                if (!npp and !std.ascii.endsWithIgnoreCase(line.program, "\\LITE.APP")) return;
                 var kb: [300]u8 = undefined;
+                if (npp) if (findProgram("LITE", &kb)) |lite| return run(lite, line.args, null);
                 const kilo = findProgram("KILO", &kb) orelse return;
                 return run(kilo, line.args, null);
             };
@@ -694,9 +696,9 @@ pub const config = struct {
         \\
     ;
 
-    // text and sources Lite XL's (KILO's when it isn't there, open)
+    // Text and sources to Notepad++ (missing: Lite XL, then KILO)
     const default_open =
-        \\TXT,CFG,INI,LOG,MD,CMD,ZIG,C,H,CPP,GO,JS,SH,LUA,RS,S,LD,PY,CSS,JSON=LITE %f
+        \\TXT,CFG,INI,LOG,MD,CMD,ZIG,C,H,CPP,GO,JS,SH,LUA,RS,S,LD,PY,CSS,JSON=C:\PROGRAMS\Notepad++\Notepad++.APP %f
         \\BMP,GIF,PNG,JPG,JPEG=PICTVIEW %f
         \\WAV,MID=PLAY %f
         \\MP3,M4A,AVI,MKV,MOV,MP4=FFPLAY %f
@@ -804,12 +806,7 @@ pub const config = struct {
     pub fn migrate() void {
         if (zdos.assoc.userFlag(flag_key, "Associations") == 1) {
             in_registry = true;
-            // defaults changed since, where the old one is still set;
-            // added since: those the registry lacks:
-            if ((zdos.assoc.userFlag(flag_key, "Defaults") orelse 1) < 2) {
-                renew(old_defaults);
-                _ = zdos.assoc.setUserFlag(flag_key, "Defaults", 2);
-            }
+            // defaults added since, where the registry lacks them:
             moveAll(default_open, false);
             moveAll(default_protocols, true);
         } else {
@@ -825,34 +822,6 @@ pub const config = struct {
             proto_len = 0;
         }
         if (missing) save();
-    }
-
-    // Earlier defaults: ext=old program,new program
-    const old_defaults =
-        \\TXT,CFG,INI,LOG,MD,CMD,ZIG,C,H=KILO,LITE
-        \\MP3=PLAY,FFPLAY
-        \\
-    ;
-
-    // An extension still on its old default: the new one
-    fn renew(text: []const u8) void {
-        var lines = std.mem.tokenizeScalar(u8, text, '\n');
-        while (lines.next()) |line| {
-            const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-            const comma = std.mem.indexOfScalarPos(u8, line, eq, ',') orelse continue;
-            var ob: [400]u8 = undefined;
-            var nb: [400]u8 = undefined;
-            var oc: [40]u8 = undefined;
-            var nc: [40]u8 = undefined;
-            const old = windowsCommand(std.fmt.bufPrint(&oc, "{s} %f", .{line[eq + 1 .. comma]}) catch continue, &ob) orelse continue;
-            const new = windowsCommand(std.fmt.bufPrint(&nc, "{s} %f", .{line[comma + 1 ..]}) catch continue, &nb) orelse continue;
-            var names = std.mem.tokenizeAny(u8, line[0..eq], ", ");
-            while (names.next()) |x| {
-                var rb: [600]u8 = undefined;
-                const now = zdos.assoc.command(x, &rb) orelse continue;
-                if (std.ascii.eqlIgnoreCase(now, old)) _ = zdos.assoc.setExtension(x, new);
-            }
-        }
     }
 
     fn moveAll(text: []const u8, protocols: bool) void {
