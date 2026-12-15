@@ -3,7 +3,7 @@
 A real-time operating system in the spirit of DOS with GUI. For 64-bit PCs and 64-bit ARM machines with UEFI firmware; written in Zig. It implements partial POSIX support and partial Win32 API. It also has an edition for old 32-bit BIOS PCs.
 
 ```
-ZDOS version 0.2 METAL
+ZDOS version 0.4 METAL
 
 Drives:
   C:              minix       512 MB
@@ -157,11 +157,11 @@ In a release folder the run script runs the image beside it, and `install.sh` in
 
 ### Running on bare metal
 
-ZDOS boots from a FAT32 USB stick or partition; drive C: may be FAT, ext2 or Minix (V3). Drive C: can be on that USB or disk. To create the boot media:
-1. Format a USB stick as FAT32 and mount it. Or, to have C: on its own partition, make two: a FAT32 one (a few MB are enough for the boot files) and one with FAT, ext2 (`mkfs.ext2`) or Minix (`mkfs.minix -3`, or `build/host/mkmfs3` from `zig build mkmfs3`), and mount both.
-2. Build the stick folder (`zig build usb-metal-x86_64`: the edition and `build/usb-metal-x86_64`, the folder of its release zip), then run `./install.sh metal-x86_64 /run/media/$USER/ZDOS` (example of a folder where the stick is mounted - use your correct path), or with C: apart `sudo ./install.sh metal-x86_64 /run/media/$USER/EFI /run/media/$USER/ZDOS`. It copies system files and drive C:, skipping files already there with the same size and time, and shows its progress. It refuses a boot folder that is not on FAT or is this PC's own EFI System Partition. On ext2 or Minix it makes everything root's, with the modes of the images (it must run as root then); macOS can write FAT only.
+ZDOS boots from a FAT32 USB stick or partition; drive C: may be FAT or Minix (V3). Drive C: can be on that USB or disk. To create the boot media:
+1. Format a USB stick as FAT32 and mount it. Or, to have C: on its own partition, make two: a FAT32 one (a few MB are enough for the boot files) and one with FAT or Minix (`mkfs.minix -3`, or `build/host/mkmfs3` from `zig build mkmfs3`), and mount both.
+2. Build the stick folder (`zig build usb-metal-x86_64`: the edition and `build/usb-metal-x86_64`, the folder of its release zip), then run `./install.sh metal-x86_64 /run/media/$USER/ZDOS` (example of a folder where the stick is mounted - use your correct path), or with C: apart `sudo ./install.sh metal-x86_64 /run/media/$USER/EFI /run/media/$USER/ZDOS`. It copies system files and drive C:, skipping files already there with the same size and time, and shows its progress. It refuses a boot folder that is not on FAT or is this PC's own EFI System Partition. On Minix it makes everything root's, with the modes of the images (it must run as root then); macOS can write FAT only.
 3. In the PC's firmware setup, **disable Secure Boot** (ZDOS is not signed), then boot from the stick, usually via the boot menu key (F12, F11, Esc or F8 depending on the manufacturer).
-4. You can install ZDOS onto an SSD or HDD by calling `SYS` command and copying applications and all other system files of the ZDOS release to the first Minix V3 or ext2 or FAT (non-ESP) partition which will become drive C:.
+4. You can install ZDOS onto an SSD or HDD by calling `SYS` command and copying applications and all other system files of the ZDOS release to the first Minix V3 or FAT (non-ESP) partition, which will become drive C:.
 
 For a Raspberry Pi 4, use `./install.sh uefi-rpi4u <card>`; see [docs/ARM64.md](docs/ARM64.md#raspberry-pi-4-also-pi-400-cm4).
 
@@ -181,7 +181,7 @@ D:\TOOLS>..\myprog             relative path
 ```
 
 - Without an extension, ZDOS tries `.APP`, then `.CMD` and `.BAT`.
-- Program names are found in any letter case, even on ext2 and Minix drives, where names are case-sensitive: `posixtest` runs `POSIXTEST.APP`.
+- Program names are found in any letter case, even on Unix file systems (Minix, ext2, ZFS), where names are case-sensitive: `posixtest` runs `POSIXTEST.APP`.
 - A program given **by name only** (no drive, no folder) is looked for in the current directory first, then in each folder of `PATH` (`C:\APPS` unless changed). Put your programs there to run them from anywhere. With a drive or folder in the name, only that place is searched.
 - If a program returns a non-zero exit code, ZDOS shows `Program exited with code N`.
 - Files a program left open and memory it did not free are released automatically.
@@ -206,7 +206,7 @@ To write your own programs, see [docs/DEVELOPER.md](docs/DEVELOPER.md).
 
 ### Drives
 
-At startup ZDOS finds FAT12/16/32, Minix V3, ext2 partitions and gives them letters:
+At startup ZDOS finds FAT12/16/32 and Minix V3 partitions, and those of the file systems in `\SYSTEM\DRIVERS` (ext2, ZFS), and gives them letters:
 
 - **A:, B:** are floppy drives (BIOS/x86 version), as in DOS. Booted from a floppy, ZDOS starts on A: and runs command interpreter from there.
 - **C:** is the first non-ESP partition that holds `\APPS` and other system files or the USB stick when ZDOS is booted from one. A boot partition that holds only the boot files, with the system on a second partition gives C: to the partition that has `\APPS`, and gets D: itself. Only if there is no normal partition at all does the ESP become C:.
@@ -225,6 +225,8 @@ USB sticks can be plugged in while ZDOS runs: they get the next free letters (on
 
 An ext2 or Minix drive left in the middle of a change (a crash or power cut while ZDOS was writing, or a disk last used by Linux or Minix and not unmounted) is mounted read only; the startup list says so and names the check: `CHKEXT2 D: -F` or `CHKMFS D: -F` repairs it, and after a restart it's writable again. FAT drives are always writable: run `CHKDSK D:` after a crash.
 
+A ZFS pool on one disk is writable when it has no feature flags in use, no snapshots, and an empty intent log (as `tools/zfs/make-image.sh` makes one); others are read only.
+
 Type a drive letter and a colon to switch drives: `D:`. Each drive remembers its own current directory, as in DOS.
 
 ### Paths
@@ -232,8 +234,8 @@ Type a drive letter and a colon to switch drives: `D:`. Each drive remembers its
 - Both `\` and `/` work as separators: `DOCS\WORK` and `DOCS/WORK` are the same.
 - `.` is the current directory, `..` the parent, a leading `\` the root of the drive.
 - A path can start with a drive: `E:\OLD.TXT`, or `D:REPORT.TXT` (in D:'s current directory). For POSIX compatibility: `/E:/OLD.TXT` works as `E:\OLD.TXT`.
-- On FAT drives names are not case-sensitive: `readme.txt` finds `README.TXT`. On ext2 and Minix drives letter case counts, as on Linux: `readme.txt` and `README.TXT` are two files.
-- Names on ext2 and Minix drives may hold any character but `\`, `/` and the 0 byte, as on Unix; names on FAT drives can not hold `" * : < > ? |`. A name that starts with one letter and `:` reads as a drive: write `.\a:b`.
+- On FAT drives names are not case-sensitive: `readme.txt` finds `README.TXT`. On Unix file systems letter case counts, as on Linux: `readme.txt` and `README.TXT` are two files.
+- Names on Unix file systems may hold any character but `\`, `/` and the 0 byte; names on FAT drives can not hold `" * : < > ? |`. A name that starts with one letter and `:` reads as a drive: write `.\a:b`.
 - For programs ported from Unix, `/dev/null` is `NUL`, `/dev/tty` the keyboard and screen, `/dev/stdin`, `/dev/stdout` and `/dev/stderr` the program's standard streams, and `/tmp` (and what is in it) the `TEMP` folder (`C:\TEMP` if other `TEMP` is not set).
 - **Quotes are optional.** Everything after a command is taken as the name, so `cd My Folder` works. `COPY` and `MOVE` work with two names as well. Quotes may stand anywhere in a name and are simply left out, as in Windows: `"My Folder"\Sub`, `"C:\My Folder"` and `C:\"My Folder"` are the same.
 
@@ -290,7 +292,7 @@ As in DOS, **Ctrl+C** stops what is running; `^C` is shown at once:
 
 ## Feature matrix
 
-ZDOS has three editions: BIOS (x86-32), UEFI (x86-64, ARM64) and Metal (x86-64, ARM64). File systems: FAT12/16/32, ext2/ext3 and Minix V3. Core features: C, C++ and Rust SDKs, networking, multitasking, multiprocessor support, real time, multiple users with permissions, graphics and sound. [•] indicates implemented features.
+ZDOS has three editions: BIOS (x86-32), UEFI (x86-64, ARM64) and Metal (x86-64, ARM64). File systems: FAT12/16/32, Minix V3, ext2/ext3, and ZFS. Core features: C, C++ and Rust SDKs, networking, multitasking, multiprocessor support, real time, multiple users with permissions, graphics and sound. [•] indicates implemented features.
 
 | Feature                 | BIOS | UEFI | Metal |
 | ----------------------- | :-:  | :-:  |  :-:  |

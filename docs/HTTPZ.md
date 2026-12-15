@@ -50,7 +50,7 @@ The certificate is a PEM file: the server's certificate, then its chain. The key
 
 ## CGI
 
-In `CGI_DIR`, an address names a script without its extension: `/functions/hello?x=1` runs `hello.lua` (through `CGI lua=`), `hello.py`, or the program `hello.app`. What follows the name is `PATH_INFO` (`/functions/hello/a/b`). Scripts and programs there are never sent as files; other files there are. On Minix and ext2 a program needs execute permission for `USER` (`chmod 755`), a script read permission; one that can't be started answers 500 with the reason.
+In `CGI_DIR`, an address names a script without its extension: `/functions/hello?x=1` runs `hello.lua` (through `CGI lua=`), `hello.py`, or the program `hello.app`. What follows the name is `PATH_INFO` (`/functions/hello/a/b`). Scripts and programs there are never sent as files; other files there are. On Unix file systems a program needs execute permission for `USER` (`chmod 755`), a script read permission; one that can't be started answers 500 with the reason.
 
 The script gets the CGI variables (`REQUEST_METHOD`, `QUERY_STRING`, `PATH_INFO`, `SCRIPT_NAME`, `CONTENT_TYPE`, `CONTENT_LENGTH`, `REMOTE_ADDR`, `HTTPS`, `HTTP_*` for the headers ...), the request body as its input, and its folder as the current one. Its output is the reply: headers (`Content-Type`, `Status: 404 Not Found`, `Location` for a redirect ...), an empty line, the body. Without a `Content-Length` the body goes in chunks. A script that takes longer than `CGI_TIMEOUT` is stopped (504).
 

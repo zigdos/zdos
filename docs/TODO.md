@@ -39,7 +39,7 @@
 - [ ] 4Kn disks (4096-byte logical sectors).
 - [ ] exFAT, read and write.
 - [ ] ISO 9660 with Joliet and Rock Ridge, read only, with ATAPI for real drives.
-- [ ] ZFS filesystem simplified support.
+- [x] ZFS filesystem simplified support.
 - [ ] GPT disk (partition) editor in FDISK (or GDISK).
 - [ ] SD cards (Raspberry Pi).
 

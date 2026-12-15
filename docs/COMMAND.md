@@ -738,7 +738,7 @@ A file is copied under a temporary name first, so a failed copy leaves the old o
 
 ## VOL
 
-`VOL [X:]` *(program)*: shows the label, the serial number, the file system, its block size (a FAT cluster, an ext2 or Minix block) and the space: total, used (with the percentage) and available, in bytes and in KB, MB, GB or TB.
+`VOL [X:]` *(program)*: shows the label, the serial number, the file system, its block size (a FAT cluster, or a block of a Unix file system) and the space: total, used (with the percentage) and available, in bytes and in KB, MB, GB or TB.
 
 ```
 C:\>vol d:
@@ -865,7 +865,7 @@ C:\>find "error" log.txt > nul
 - `*` matches any characters, also none: `*.TXT`, `REPORT*`, `*` (everything).
 - `?` matches exactly one character: `FILE?.TXT` matches `FILE1.TXT`, not `FILE10.TXT`.
 
-Matching ignores case, as in DOS, on every drive (on ext2 and Minix drives too, where names themselves are case-sensitive: `DEL *.TXT` also matches `report.txt`). Patterns match directories too, so `DEL *` empties the current directory completely (after asking). `.` and `..` never match.
+Matching ignores case, as in DOS, on every drive (on Unix file systems too, where names themselves are case-sensitive: `DEL *.TXT` also matches `report.txt`). Patterns match directories too, so `DEL *` empties the current directory completely (after asking). `.` and `..` never match.
 
 ## Batch files
 

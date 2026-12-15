@@ -1,7 +1,7 @@
 #!/bin/bash
 # Installs ZDOS onto a mounted USB stick or SD card (becomes C:). The
-# file systems aren't checked: ZDOS boots from FAT; C: may be FAT, ext2
-# or Minix.
+# file systems aren't checked: ZDOS boots from FAT; C: may be FAT or
+# Minix.
 #   ./install.sh BOOT_PARTITION [C_PARTITION]            (a release folder)
 #   ./install.sh STICK BOOT_PARTITION [C_PARTITION]      (the sources,
 #       after zig build usb-STICK)
@@ -60,7 +60,7 @@ if [ "$(uname)" != Darwin ]; then
     esac
 fi
 
-# A C: other than FAT (ext2, Minix): its files root's
+# A C: other than FAT (Minix): its files root's
 unix_c=""
 if [ "$SYSTEM" != "$DEST" ] && [ "$(uname)" != Darwin ]; then
     case "$(stat -f -c %T "$SYSTEM")" in
