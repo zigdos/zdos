@@ -15,6 +15,7 @@ const is_bios = builtin.os.tag == .freestanding and builtin.cpu.arch == .x86;
 // Passed in by build.zig:
 const vbr16: []const u8 = if (is_bios) @embedFile("vbr16.bin") else "";
 const vbr32: []const u8 = if (is_bios) @embedFile("vbr32.bin") else "";
+const vbrmfs: []const u8 = if (is_bios) @embedFile("vbrmfs.bin") else "";
 
 const usage = "Usage: SYS X: [-O]\n  -O  replace the files without asking, in place (no temporary copy)\n";
 // The fallback boot file of removable disks and ESPs:
@@ -186,10 +187,12 @@ fn biosSys(letter: u8) u8 {
         zdos.printf("Cannot read the boot sector of drive {c}:\n", .{letter});
         return 1;
     };
-    const layout = sys.parseLayout(where.start, &boot_sector) orelse {
-        zdos.printf("Drive {c}: is not a FAT volume\n", .{letter});
+    // FAT, else Minix V3 (layout null):
+    const layout = sys.parseLayout(where.start, &boot_sector);
+    if (layout == null and !isMinix(where.disk, where.start)) {
+        zdos.printf("Drive {c}: is neither FAT nor Minix V3\n", .{letter});
         return 1;
-    };
+    }
     // The boot code finds the volume through "hidden sectors", 32 bits:
     if (where.start > std.math.maxInt(u32)) {
         zdos.printf("Drive {c}: starts beyond 2 TB on its disk: the BIOS can't start ZDOS from it\n", .{letter});
@@ -200,11 +203,11 @@ fn biosSys(letter: u8) u8 {
         zdos.printf("Drive {c}: is on a GPT disk: the BIOS can't start ZDOS from it\n", .{letter});
         return 1;
     }
-    if (!bootCodeFits(&boot_sector, layout)) {
+    if (layout != null and !bootCodeFits(&boot_sector, layout.?)) {
         zdos.printf("Drive {c}: has no room for ZDOS's boot code: format it again\n", .{letter});
         return 1;
     }
-    const target = Target{ .disk = where.disk, .layout = layout };
+    const target = Target{ .disk = where.disk, .start = where.start, .layout = layout };
     const boot = bootLetter() orelse {
         zdos.print("No drive was started from: cannot copy ZIGDOS.SYS\n");
         return 1;
@@ -215,10 +218,12 @@ fn biosSys(letter: u8) u8 {
     const src = std.fmt.bufPrint(&src_buf, "{c}:\\ZIGDOS.SYS", .{boot}) catch return 1;
     const dst = std.fmt.bufPrint(&dst_buf, "{c}:\\ZIGDOS.SYS", .{letter}) catch return 1;
     if (!mayReplace(dst, src)) return 1;
-    if (!overwrite) zdos.printf("Make {c}: bootable? Disk {d}, from sector {d}:\nits boot sector is written and ZIGDOS.SYS is copied. (Y/N) ", .{ letter, target.disk, target.layout.start });
+    if (!overwrite) zdos.printf("Make {c}: bootable? Disk {d}, from sector {d}:\nits boot sector is written and ZIGDOS.SYS is copied. (Y/N) ", .{ letter, target.disk, target.start });
     if (!confirm()) return 1;
     // The file first: if it fails, the volume is as it was:
-    if (!copyFile(src, dst, zdos.Attr.system | zdos.Attr.hidden | zdos.Attr.read_only)) return 1;
+    // Minix keeps only read-only (the write bits):
+    const attrs: u8 = if (layout == null) zdos.Attr.read_only else zdos.Attr.system | zdos.Attr.hidden | zdos.Attr.read_only;
+    if (!copyFile(src, dst, attrs)) return 1;
     sys.syncDisk(target.disk) catch {
         zdos.print("Cannot sync the disk before writing its boot sector\n");
         return 1;
@@ -244,7 +249,15 @@ fn onGpt(disk: u32) bool {
     return false;
 }
 
-const Target = struct { disk: u32, layout: sys.Layout };
+// layout null: Minix V3
+const Target = struct { disk: u32, start: u64, layout: ?sys.Layout };
+
+// The superblock of Minix V3 (at byte 1024) by its magic
+fn isMinix(disk: u32, start: u64) bool {
+    var b: [sys.sector]u8 = undefined;
+    sys.readSectors(disk, start + 2, &b) catch return false;
+    return sys.rd16(&b, 24) == 0x4D5A;
+}
 
 // FAT12/16 needs an extended BPB (its type string); FAT32 needs sectors
 // 2 and 8 free (not FSInfo) and the backup boot sector, if any, at 6.
@@ -271,9 +284,16 @@ fn bootLetter() ?u8 {
 
 // Keeps the BPB (as build.sh's make_bootable); on FAT32 also the backup
 // and sectors 2 and 8. Sets hidden sectors and, on FAT12/16, the type.
+// Minix: the boot block, its first 1 KiB.
 fn writeBootCode(t: Target) bool {
-    const l = t.layout;
     var buf: [sys.sector]u8 = undefined;
+    const l = t.layout orelse {
+        for (0..2) |i| {
+            copyRange(&buf, 0, vbrmfs, i * sys.sector, (i + 1) * sys.sector);
+            if (!writeAt(t.disk, t.start + i, &buf)) return false;
+        }
+        return true;
+    };
     switch (l.kind) {
         .fat12, .fat16 => {
             if (!readAt(t.disk, l.start, &buf)) return false;

@@ -710,7 +710,7 @@ C:\>type names.txt | sort > sorted.txt
 
 `SYS X: [-O]` *(program)*: makes a drive bootable. `-O`: no questions; existing files (another system's fallback file too) are replaced in place, without a temporary copy.
 
-**BIOS version:** writes ZDOS's boot code into the FAT volume's boot sector (its BPB kept) and copies `ZIGDOS.SYS` from the boot drive.
+**BIOS version:** writes ZDOS's boot code into the FAT volume's boot sector (its BPB kept), or into the boot block of a Minix V3 volume, and copies `ZIGDOS.SYS` from the boot drive.
 
 - The MBR and the active partition aren't changed: the partition must be the active one (`FDISK`). `build/bios-x86/mbr.bin` is ZDOS's MBR.
 - Refused: GPT disks; volumes starting beyond 2 TB; FAT12/16 without the extended BPB (DOS 3 and older); FAT32 whose reserved sectors 2 and 8 aren't free. `FORMAT` it again.

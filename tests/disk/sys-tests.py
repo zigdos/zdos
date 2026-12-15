@@ -7,7 +7,9 @@
 # entry, then booted from it), one with older files and -O, and a
 # plain FAT one (BOOTX64.EFI or BOOTAA64.EFI). BIOS: an active FAT16 partition behind ZDOS's MBR
 # (boot sector, ZIGDOS.SYS, then booted from it: AUTOEXEC.CMD writes
-# BOOTED.TXT). Results in build/sys-tests-<edition>/RESULTS.md.
+# BOOTED.TXT), and an active Minix one (boot block, ZIGDOS.SYS, then
+# booted from it: AUTOEXEC.CMD echoes to the serial console).
+# Results in build/sys-tests-<edition>/RESULTS.md.
 
 import json
 import os
@@ -156,6 +158,45 @@ def bios_case(results):
     results.append(("fat16: it starts ZDOS (AUTOEXEC.CMD ran)", "booted" in booted, "", "", [("booted", "after the boot")]))
 
 
+def minix_case(results):
+    # ZDOS's MBR, one active Minix partition with the floppy's files
+    # and an AUTOEXEC.CMD that says so on the serial console:
+    tree = os.path.join(D, "mfstree")
+    for name in ("/APPS/COMMAND.APP", "/CONF/SYSTEM.CFG"):
+        os.makedirs(tree + os.path.dirname(name), exist_ok=True)
+        with open(tree + name, "wb") as f:
+            f.write(mread(h.FLOPPY_IMG, 0, name))
+    os.makedirs(os.path.join(tree, "SCRIPTS"))
+    with open(os.path.join(tree, "SCRIPTS", "AUTOEXEC.CMD"), "wb") as f:
+        f.write(b"@ECHO OFF\r\nECHO booted from Minix\r\n")
+    part = os.path.join(D, "minix.part")
+    h.mfsdir(part, 32 * MIB, tree)
+    disk = os.path.join(D, "minix.img")
+    h.make_disk(disk, 34 * MIB)
+    with open(h.MBR_BIN, "rb") as f:
+        code = f.read()[:440]
+    with open(disk, "r+b") as f:
+        f.write(code)
+    h.write_table(disk, 0, [(0x81, MIB, 32 * MIB, 0x80)])
+    with open(disk, "r+b") as d, open(part, "rb") as p:
+        d.seek(MIB * 512)
+        shutil.copyfileobj(p, d)
+    case = os.path.join(D, "minix")
+    os.makedirs(case)
+    sock = os.path.join(case, "m.sock")
+    h.run_qemu(h.qemu_args(sock, test=disk), h.command(f"SYS {h.TEST_LETTER}: -O", 8) + [("shot", "sys")], case, sock)
+    with open(os.path.join(h.BIOS, "vbrmfs.bin"), "rb") as f:
+        block = f.read()
+    results.append(("minix: boot block written", h.read_sector(disk, MIB, 2) == block, "", "",
+                    [("sys", f"SYS {h.TEST_LETTER}: -O")]))
+    serial = os.path.join(case, "serial.txt")
+    h.run_qemu(h.qemu_args(sock, system=disk, system_snapshot=False) + ["-serial", f"file:{serial}"],
+               [("wait", 10), ("shot", "booted")], case, sock)
+    text = open(serial, errors="replace").read() if os.path.exists(serial) else ""
+    results.append(("minix: it starts ZDOS (AUTOEXEC.CMD ran)", "booted from Minix" in text, "", "",
+                    [("booted", "after the boot")]))
+
+
 def main():
     shutil.rmtree(D, ignore_errors=True)
     os.makedirs(D)
@@ -163,6 +204,7 @@ def main():
     if h.EDITION == "bios":
         h.require(h.SYSTEM_IMG, h.FLOPPY_IMG, h.MBR_BIN)
         bios_case(results)
+        minix_case(results)
     else:
         h.require_system()
         efi_cases(results)

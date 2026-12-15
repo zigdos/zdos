@@ -141,9 +141,9 @@ fn compile(b: *std.Build, e: Edition, binutils: []const u8) *std.Build.Step {
         run.addArg(binutils);
         run.addFileArg(kernel.getEmittedBin());
         run.addDirectoryArg(b.path("src/boot/bios"));
-        for ([_][]const u8{ "stage2.s", "mbr.s", "vbr16.s", "vbr32.s" }) |s| run.addFileInput(b.path(b.fmt("src/boot/bios/{s}", .{s})));
+        for ([_][]const u8{ "stage2.s", "mbr.s", "vbr16.s", "vbr32.s", "vbrmfs.s" }) |s| run.addFileInput(b.path(b.fmt("src/boot/bios/{s}", .{s})));
         const files = run.addOutputDirectoryArg("bios-boot");
-        for ([_][]const u8{ "ZIGDOS.SYS", "mbr.bin", "vbr16.bin", "vbr32.bin" }) |f| out.addCopyFileToSource(files.path(b, f), b.fmt("{s}/{s}", .{ dir, f }));
+        for ([_][]const u8{ "ZIGDOS.SYS", "mbr.bin", "vbr16.bin", "vbr32.bin", "vbrmfs.bin" }) |f| out.addCopyFileToSource(files.path(b, f), b.fmt("{s}/{s}", .{ dir, f }));
         boot_code = files;
     } else {
         const name = if (e.arch == .x86_64) "BOOTX64" else "BOOTAA64";
@@ -195,6 +195,7 @@ fn compile(b: *std.Build, e: Edition, binutils: []const u8) *std.Build.Step {
                     if (std.mem.eql(u8, stem, "sys")) {
                         mod.addAnonymousImport("vbr16.bin", .{ .root_source_file = code.path(b, "vbr16.bin") });
                         mod.addAnonymousImport("vbr32.bin", .{ .root_source_file = code.path(b, "vbr32.bin") });
+                        mod.addAnonymousImport("vbrmfs.bin", .{ .root_source_file = code.path(b, "vbrmfs.bin") });
                     }
                     if (std.mem.eql(u8, stem, "fdisk")) {
                         mod.addAnonymousImport("mbr.bin", .{ .root_source_file = code.path(b, "mbr.bin") });

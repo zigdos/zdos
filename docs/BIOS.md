@@ -3,7 +3,7 @@
 The edition for old PCs that boot with a BIOS: **32-bit, any i686 CPU (Pentium Pro, Pentium II and later)**. The kernel, the program API and `COMMAND.APP` are the same as on UEFI; the boot loader, the platform backend and the drivers are its own.
 
 ```
-ZDOS version 0.2 BIOS
+ZDOS version 0.4 BIOS
 
 Drives:
   A:  ZIGDOS      FAT12         1 MB
@@ -22,8 +22,8 @@ Type HELP for a list of commands
 
 ## Status
 
-- [x] QEMU (SeaBIOS) booted from FAT12, FAT16 and FAT32, from hard disks, USB sticks and floppies.
-- [x] ext2 and Minix V3 partitions as further drives, read and write (ZDOS boots from FAT only).
+- [x] QEMU (SeaBIOS) booted from FAT12, FAT16, and FAT32, from hard disks, USB sticks, and floppies, and from Minix V3 partitions.
+- [x] ext2 and Minix V3 partitions as further drives, read and write.
 - [ ] Retro hardware (Pentium II / III / IV): not tested yet.
 - [x] Keyboard: full support, with key releases and modifier keys on their own (UEFI can't do either). Num Lock starts as the BIOS left it.
 - [x] PS/2 mouse with wheel; USB keyboards and mice through the BIOS's legacy emulation.
@@ -54,12 +54,12 @@ QEMU has no Pentium 4 model: `run-bios-x86.sh` makes one from its Pentium III wi
 - `ZIGDOS.SYS`: ZDOS itself, stage 2 of the boot loader followed by the kernel (LZ4).
 - `system.img`: the boot disk, an MBR and one active FAT32 partition (C:) with `ZIGDOS.SYS` and the usual folders (see [Building](../README.md#building)).
 - `floppy.img`: a bootable 1.44 MB floppy (FAT12), a showcase: `ZIGDOS.SYS`, `COMMAND.APP` and `SYS.APP`, `\CONF` and `\SCRIPTS\AUTOEXEC.CMD`. Booted from, it is A: and ZDOS sets `PATH=A:\APPS`.
-- `mbr.bin`, `vbr16.bin`, `vbr32.bin`: the boot code, for installing by hand (below).
+- `mbr.bin`, `vbr16.bin`, `vbr32.bin`, `vbrmfs.bin`: the boot code, for installing by hand (below).
 - `data.img`, made by `zig build test-disks` or `zig build x86 -Dtest-disks`: a second disk with an empty ext2 partition (D:) and a hidden FAT16 logical partition (no letter, shown by `DRIVES`).
 
 ## Installing on a real PC
 
-ZDOS boots like DOS: the MBR starts the active partition, whose boot sector loads `ZIGDOS.SYS` from the root directory.
+ZDOS boots like DOS: the MBR starts the active partition, whose boot sector (on Minix its boot block) loads `ZIGDOS.SYS` from the root directory.
 
 **Whole disk** (hard disk, CompactFlash card or USB stick; everything on it is replaced):
 
@@ -69,7 +69,7 @@ sudo dd if=build/bios-x86/system.img of=/dev/sdX bs=1M conv=fsync
 
 **Floppy:** `sudo dd if=build/bios-x86/floppy.img of=/dev/fd0`.
 
-**An existing FAT partition**, like DOS's `SYS`. From ZDOS itself, `SYS D:` does it. From Linux: the partition must have been formatted with its start sector as "hidden sectors" (`mkfs.fat -h START` does that), then:
+**An existing FAT or Minix V3 partition**, like DOS's `SYS`. From ZDOS itself, `SYS D:` does it. From Linux: a FAT partition must have been formatted with its start sector as "hidden sectors" (`mkfs.fat -h START` does that), then:
 
 1. Write the boot code, keeping the partition's BPB.
    - FAT12 / FAT16:
@@ -85,10 +85,14 @@ sudo dd if=build/bios-x86/system.img of=/dev/sdX bs=1M conv=fsync
        sudo dd if=build/bios-x86/vbr32.bin of=/dev/sdX1 bs=512 skip=1 seek=$((b+2)) count=1 conv=notrunc
      done
      ```
+   - Minix V3: the boot block, the first 1 KiB of the partition (the BIOS must have LBA extensions):
+     ```sh
+     sudo dd if=build/bios-x86/vbrmfs.bin of=/dev/sdX1 bs=1024 count=1 conv=notrunc
+     ```
 2. Copy `ZIGDOS.SYS` to the root directory.
 3. Mark the partition active, with an MBR that starts it (any DOS / Windows MBR, or the 440 bytes of `mbr.bin` in the disk's first sector). GRUB or Windows' boot menu can chain-load the partition instead.
 
-**Updating ZDOS** is copying a new `ZIGDOS.SYS` over the old one. It is read-only, system and hidden, and ZDOS refuses to overwrite, delete, rename or move it until `ATTRIB` clears that:
+**Updating ZDOS** is copying a new `ZIGDOS.SYS` over the old one. It is read-only, system, and hidden (on Minix only read-only), and ZDOS refuses to overwrite, delete, rename or move it until `ATTRIB` clears that:
 
 ```
 C:\>attrib -r -s -h zigdos.sys
@@ -101,13 +105,14 @@ C:\>attrib +r +s +h zigdos.sys
 ### Boot
 
 ```
-BIOS -> MBR -> boot sector of the active FAT partition -> ZIGDOS.SYS: stage 2 -> kernel
+BIOS -> MBR -> boot sector of the active FAT or Minix partition -> ZIGDOS.SYS: stage 2 -> kernel
 ```
 
 1. The **MBR** (`src/boot/bios/mbr.s`) moves itself to `0000:0600`, loads the active partition's first sector to `0000:7C00` and jumps to it. A floppy has no MBR; the BIOS loads its boot sector directly.
 2. The **boot sector** finds `ZIGDOS.SYS` in the root directory and loads it, fragmented or not, to `0000:8000`. It uses LBA reads, or cylinder / head / sector where the BIOS has no LBA (it then trusts the BPB's geometry, as DOS did), with retries for floppies.
    - `vbr16.s`, FAT12 and FAT16: one sector.
    - `vbr32.s`, FAT32: the boot sector has room for 420 bytes of code only, so it first loads a second code sector from the reserved sector 2, as Microsoft's FAT32 boot code does.
+   - `vbrmfs.s`, Minix V3: the 1 KiB boot block; its first sector loads the second. It takes the volume start from the partition entry the MBR passes, reads the root folder and the zones of `ZIGDOS.SYS` (up to double indirect), and needs LBA.
 3. **Stage 2** (`stage2.s`, the first 4 KiB of `ZIGDOS.SYS`) sets 80 x 25 text mode, enables A20 (BIOS, keyboard controller, port 0x92), collects the memory map (E820, E801, 88h), switches to protected mode, unpacks the kernel to 1 MiB and jumps to it, telling it which partition it came from (C:).
 4. The **kernel** (`src/main_bios.zig`) clears its `.bss`, installs the CPU exception handlers, turns on the FPU and SSE, and starts `COMMAND.APP` from `A:\APPS` after booting from a floppy, else from `C:\APPS`.
 

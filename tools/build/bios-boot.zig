@@ -1,6 +1,7 @@
 // The BIOS edition's boot code from the kernel, for build.zig:
 //   bios-boot <binutils prefix> <kernel ELF> <src/boot/bios> <out>
-// Makes ZIGDOS.SYS (stage 2 + LZ4 kernel), mbr.bin, vbr16.bin, vbr32.bin.
+// Makes ZIGDOS.SYS (stage 2 + LZ4 kernel), mbr.bin, vbr16.bin, vbr32.bin,
+// vbrmfs.bin.
 const std = @import("std");
 const files = @import("files.zig");
 const fmt = files.fmt;
@@ -49,6 +50,7 @@ pub fn main() void {
     if (assemble("mbr", "0x0600", null).len != 440) fail("mbr.bin is not 440 bytes", .{});
     if (assemble("vbr16", "0x7C00", null).len != 512) fail("vbr16.bin is not 512 bytes", .{});
     if (assemble("vbr32", "0x7C00", null).len != 1024) fail("vbr32.bin is not 1024 bytes", .{});
+    if (assemble("vbrmfs", "0x7C00", null).len != 1024) fail("vbrmfs.bin is not 1024 bytes", .{});
 }
 
 // Linked at address as <out>/<name>.bin. Only .text: as adds a
