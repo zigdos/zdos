@@ -42,6 +42,8 @@ VERSION_FLAGS="-DZDOS_FFMPEG_MAJOR=$v1 -DZDOS_FFMPEG_MINOR=$v2 -DZDOS_FFMPEG_PAT
 printf '#define ZDOS_FFMPEG_MAJOR %d\n#define ZDOS_FFMPEG_MINOR %d\n#define ZDOS_FFMPEG_PATCH %d\n' \
     "$v1" "$v2" "$v3" >"$BUILD/version-zdos.h"
 cmp -s "$BUILD/version-zdos.h" "$SRC/fftools/version-zdos.h" || cp "$BUILD/version-zdos.h" "$SRC/fftools/version-zdos.h"
+# The FFPLAY control bar, included by ffplay.c:
+cmp -s "$PORT/ffplay_bar.c" "$SRC/fftools/ffplay_bar.c" || cp "$PORT/ffplay_bar.c" "$SRC/fftools/ffplay_bar.c"
 
 COMPONENTS=(
     --enable-decoder=h264,hevc,mpeg4,mpeg1video,mpeg2video,vp8,vp9,av1,msmpeg4v1,msmpeg4v2,msmpeg4v3,h263,mjpeg,prores,dnxhd,ffv1,huffyuv,qtrle,rawvideo,v210,v210x

@@ -86,7 +86,41 @@
      ; load as many variables in registers as possible; for the rest, store
 --- a/fftools/ffplay.c
 +++ b/fftools/ffplay.c
-@@ -1924,6 +1924,13 @@
+@@ -1249,6 +1249,8 @@
+     }
+ }
+ 
++#include "ffplay_bar.c"
++
+ static void stream_component_close(VideoState *is, int stream_index)
+ {
+     AVFormatContext *ic = is->ic;
+@@ -1301,6 +1303,7 @@
+     case AVMEDIA_TYPE_SUBTITLE:
+         is->subtitle_st = NULL;
+         is->subtitle_stream = -1;
++        bar_subtitles(is);
+         break;
+     default:
+         break;
+@@ -1422,6 +1425,7 @@
+         video_audio_display(is);
+     else if (is->video_st)
+         video_image_display(is);
++    bar_draw(is);
+     SDL_RenderPresent(renderer);
+ }
+ 
+@@ -1565,7 +1569,7 @@
+ {
+     double volume_level = is->audio_volume ? (20 * log(is->audio_volume / (double)SDL_MIX_MAXVOLUME) / log(10)) : -1000.0;
+     int new_volume = lrint(SDL_MIX_MAXVOLUME * pow(10.0, (volume_level + sign * step) / 20.0));
+-    is->audio_volume = av_clip(is->audio_volume == new_volume ? (is->audio_volume + sign) : new_volume, 0, SDL_MIX_MAXVOLUME);
++    is->audio_volume = av_clip(is->audio_volume == new_volume ? (is->audio_volume + sign) : new_volume, 0, BAR_VOLUME_MAX);
+ }
+ 
+ static void step_to_next_frame(VideoState *is)
+@@ -1924,6 +1928,13 @@
              }
          }
      }
@@ -100,6 +134,105 @@
  
      while ((e = av_dict_iterate(sws_dict, e))) {
          if (!strcmp(e->key, "sws_flags")) {
+@@ -2230,6 +2241,7 @@
+     enum AVPixelFormat last_format = -2;
+     int last_serial = -1;
+     int last_vfilter_idx = 0;
++    int last_text_sub = -1;
+ 
+     if (!frame)
+         return AVERROR(ENOMEM);
+@@ -2245,7 +2257,9 @@
+             || last_h != frame->height
+             || last_format != frame->format
+             || last_serial != is->viddec.pkt_serial
+-            || last_vfilter_idx != is->vfilter_idx) {
++            || last_vfilter_idx != is->vfilter_idx
++            || last_text_sub != bar_text_sub) {
++            const char *vf = vfilters_list ? vfilters_list[is->vfilter_idx] : NULL;
+             av_log(NULL, AV_LOG_DEBUG,
+                    "Video frame changed from size:%dx%d format:%s serial:%d to size:%dx%d format:%s serial:%d\n",
+                    last_w, last_h,
+@@ -2259,7 +2273,20 @@
+                 goto the_end;
+             }
+             graph->nb_threads = filter_nbthreads;
+-            if ((ret = configure_video_filters(graph, is, vfilters_list ? vfilters_list[is->vfilter_idx] : NULL, frame)) < 0) {
++            last_text_sub = bar_text_sub;
++            ret = configure_video_filters(graph, is, bar_filters(vf, last_text_sub), frame);
++            if (ret < 0 && last_text_sub >= 0) {
++                /* the video without the text subtitles: */
++                avfilter_graph_free(&graph);
++                graph = avfilter_graph_alloc();
++                if (!graph) {
++                    ret = AVERROR(ENOMEM);
++                    goto the_end;
++                }
++                graph->nb_threads = filter_nbthreads;
++                ret = configure_video_filters(graph, is, vf, frame);
++            }
++            if (ret < 0) {
+                 SDL_Event event;
+                 event.type = FF_QUIT_EVENT;
+                 event.user.data1 = is;
+@@ -2426,7 +2453,8 @@
+     int wanted_nb_samples;
+     Frame *af;
+ 
+-    if (is->paused)
++    /* silent while a paused seek steps to its frame: */
++    if (is->paused || is->step)
+         return -1;
+ 
+     do {
+@@ -2558,7 +2586,7 @@
+         else {
+             memset(stream, 0, len1);
+             if (!is->muted && is->audio_buf)
+-                SDL_MixAudioFormat(stream, (uint8_t *)is->audio_buf + is->audio_buf_index, AUDIO_S16SYS, len1, is->audio_volume);
++                bar_mix(stream, (uint8_t *)is->audio_buf + is->audio_buf_index, len1, is->audio_volume);
+         }
+         len -= len1;
+         stream += len1;
+@@ -2825,6 +2853,7 @@
+     case AVMEDIA_TYPE_SUBTITLE:
+         is->subtitle_stream = stream_index;
+         is->subtitle_st = ic->streams[stream_index];
++        bar_subtitles(is);
+ 
+         if ((ret = decoder_init(&is->subdec, avctx, &is->subtitleq, is->continue_read_thread)) < 0)
+             goto fail;
+@@ -3116,7 +3145,8 @@
+             is->seek_req = 0;
+             is->queue_attachments_req = 1;
+             is->eof = 0;
+-            if (is->paused)
++            /* without video no frame ends the step: */
++            if (is->paused && is->video_st)
+                 step_to_next_frame(is);
+         }
+         if (is->queue_attachments_req) {
+@@ -3403,9 +3433,10 @@
+     double remaining_time = 0.0;
+     SDL_PumpEvents();
+     while (!SDL_PeepEvents(event, 1, SDL_GETEVENT, SDL_FIRSTEVENT, SDL_LASTEVENT)) {
+-        if (!cursor_hidden && av_gettime_relative() - cursor_last_shown > CURSOR_HIDE_DELAY) {
++        if (!cursor_hidden && !bar_hold(is) && av_gettime_relative() - cursor_last_shown > CURSOR_HIDE_DELAY) {
+             SDL_ShowCursor(0);
+             cursor_hidden = 1;
++            is->force_refresh = 1;
+         }
+         if (remaining_time > 0.0)
+             av_usleep((int64_t)(remaining_time * 1000000.0));
+@@ -3452,6 +3483,8 @@
+     for (;;) {
+         double x;
+         refresh_loop_wait_event(cur_stream, &event);
++        if (bar_event(cur_stream, &event))
++            continue;
+         switch (event.type) {
+         case SDL_KEYDOWN:
+             if (exit_on_keydown || event.key.keysym.sym == SDLK_ESCAPE || event.key.keysym.sym == SDLK_q) {
 --- a/libavfilter/vf_subtitles.c
 +++ b/libavfilter/vf_subtitles.c
 @@ -28,6 +28,7 @@

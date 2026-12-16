@@ -12,10 +12,7 @@ Sources: FFmpeg's git clone in `$ZDOS_PORTS_SRC/FFmpeg` (`../FFmpeg` when that v
 ## How it is made
 
 - FFmpeg's own `configure` and `make`, `zdos-cc` as the compiler (`--target-os=none --enable-cross-compile`), static libraries.
-- `ffmpeg-zdos.patch`, the only change to the sources:
-  - x86-64: two pieces of assembly (H.264's intra deblocking, swresample's resampler) kept data in the red zone below the stack pointer, where ZDOS's interrupts write; they get stack space instead. `build.sh` stops if another such piece appears.
-  - ffplay offers yuv420p first, so SDL converts its frames with SSE2 instead of ffplay with swscale in C.
-  - The `subtitles` filter finds fonts through libass's provider of `C:\SYSTEM\TTF` (`Arimo-Regular.ttf` for what no font has) and keeps a file's track and fonts for the next filter of the same file: ffplay builds its filters anew after every seek.
+- `ffmpeg-zdos.patch` and `ffplay_bar.c` of [ffmpeg264](../ffmpeg264/README.md), the only changes to the sources (the `subtitles` filter part is not built here; the control bar switches bitmap subtitles only).
 - `FFMPEG9.ZDL`: `ffmpeg_zdl.c` (the export table) linked with libavfilter, libavformat, libavcodec, libswresample, libswscale and libavutil (`--gc-sections`).
 - The table: the functions FFmpeg's export maps make public (`libavcodec/libavcodec.v` ...: `av*`, `avcodec_*`, `sws_*`, `swr_*` ...), without the libraries' private `avpriv_*`, in the order of `exports.def` (sorted when made, 1023 functions). It only grows at its end: `build.sh` stops when the libraries have a public function `exports.def` lacks; append it there.
 - Data can't be imported (the table holds functions): the exported constants `av_aes_size`, `av_md5_size`, `av_sha_size` ... (the `av_*_size` of the hash and cipher modules) and the version strings `av_*_ffversion`, `swr_ffversion` are not reachable from programs; the tools use none of them. `av_*_alloc` of those modules works.

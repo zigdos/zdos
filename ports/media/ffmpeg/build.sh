@@ -8,6 +8,8 @@ echo "=== FFmpeg LGPL ==="
 
 source "$(dirname "$0")/../../common.sh"
 PORT=$ZIGDOS/ports/media/ffmpeg
+# The patch and the FFPLAY control bar come from the x264 port:
+SHARED=$ZIGDOS/ports/media/ffmpeg264
 FFMPEG_SRC=${FFMPEG_SRC:-$SRC_ROOT/FFmpeg}
 TAG=n9.0.2
 BUILD=$ZIGDOS/build/ffmpeg
@@ -17,7 +19,7 @@ BUILD=$ZIGDOS/build/ffmpeg
 # build/ffmpeg/src, with ffmpeg-zdos.patch: x86-64 assembly using the
 # red zone, where ZDOS's interrupts write, gets stack space
 SRC=$BUILD/src
-stamp="$TAG $(cksum <"$PORT/ffmpeg-zdos.patch")"
+stamp="$TAG $(cksum <"$SHARED/ffmpeg-zdos.patch")"
 if [ "$(cat "$SRC/.stamp" 2>/dev/null)" != "$stamp" ]; then
     rm -rf "$SRC"
     mkdir -p "$SRC"
@@ -26,7 +28,7 @@ if [ "$(cat "$SRC/.stamp" 2>/dev/null)" != "$stamp" ]; then
     else
         cp -R "$FFMPEG_SRC"/. "$SRC"/
     fi
-    patch -s -d "$SRC" -p1 <"$PORT/ffmpeg-zdos.patch" || die "ffmpeg-zdos.patch doesn't apply"
+    patch -s -d "$SRC" -p1 <"$SHARED/ffmpeg-zdos.patch" || die "ffmpeg-zdos.patch doesn't apply"
     echo "$stamp" >"$SRC/.stamp"
 fi
 red=$(cd "$SRC" && grep -rlE '\[(rsp|rstk) *- *[0-9]' --include='*.asm' libav* libsw* || true)
@@ -39,6 +41,7 @@ VERSION_FLAGS="-DZDOS_FFMPEG_MAJOR=$v1 -DZDOS_FFMPEG_MINOR=$v2 -DZDOS_FFMPEG_PAT
 printf '#define ZDOS_FFMPEG_MAJOR %d\n#define ZDOS_FFMPEG_MINOR %d\n#define ZDOS_FFMPEG_PATCH %d\n' \
     "$v1" "$v2" "$v3" >"$BUILD/version-zdos.h"
 cmp -s "$BUILD/version-zdos.h" "$SRC/fftools/version-zdos.h" || cp "$BUILD/version-zdos.h" "$SRC/fftools/version-zdos.h"
+cmp -s "$SHARED/ffplay_bar.c" "$SRC/fftools/ffplay_bar.c" || cp "$SHARED/ffplay_bar.c" "$SRC/fftools/ffplay_bar.c"
 
 COMPONENTS=(
     --enable-decoder=h264,hevc,mpeg4,mpeg1video,mpeg2video,vp8,vp9,av1,msmpeg4v1,msmpeg4v2,msmpeg4v3,h263,mjpeg,prores,dnxhd,ffv1,huffyuv,qtrle,rawvideo,v210,v210x

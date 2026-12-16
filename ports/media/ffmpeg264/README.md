@@ -15,6 +15,7 @@ Sources: FFmpeg's git clone in `$ZDOS_PORTS_SRC/FFmpeg` (`../FFmpeg` when that v
 - `ffmpeg-zdos.patch`, the only change to the sources:
   - x86-64: two pieces of assembly (H.264's intra deblocking, swresample's resampler) kept data in the red zone below the stack pointer, where ZDOS's interrupts write; they get stack space instead. `build.sh` stops if another such piece appears.
   - ffplay offers yuv420p first, so SDL converts its frames with SSE2 instead of ffplay with swscale in C.
+  - ffplay includes `ffplay_bar.c` (copied in by `build.sh`): the control bar, volume above 100% (mixed by ffplay, as the SDL mixer wraps samples there), and a chosen text subtitle track as the `subtitles` filter in the video filters. A seek while paused stays paused and silent.
   - The `subtitles` filter finds fonts through libass's provider of `C:\SYSTEM\TTF` (`Arimo-Regular.ttf` for what no font has) and keeps a file's track and fonts for the next filter of the same file: ffplay builds its filters anew after every seek.
 - `FFMPEG9.ZDL`: `ffmpeg_zdl.c` (the export table) linked with libavfilter, libavformat, libavcodec, libswresample, libswscale and libavutil (`--gc-sections`).
 - The table: the functions FFmpeg's export maps make public (`libavcodec/libavcodec.v` ...: `av*`, `avcodec_*`, `sws_*`, `swr_*` ...), without the libraries' private `avpriv_*`, in the order of `exports.def` (sorted when made, 1023 functions). It only grows at its end: `build.sh` stops when the libraries have a public function `exports.def` lacks; append it there.
@@ -49,6 +50,8 @@ FFMPEG -i VIDEO.MKV -f null -          # decode only (-benchmark: the times)
 FFPLAY -autoexit VIDEO.MP4             # in a tab of its own, with sound
 ```
 
+`FFPLAY` shows a control bar along the bottom of its window while the pointer moves or rests on it: the position across the full width (click or drag to seek), and under it play or pause, stop (back to the start, paused), loop (on: the file plays endlessly, as `-loop 0`), the audio and subtitle tracks (a click takes the next one, as the `a` and `t` keys do; text ones through the `subtitles` filter, which reads the whole file the first time), and the volume, up to 200% (the `9` and `0` keys go there too).
+
 `FFMPEG` reads keys from standard input (`q` ends it): in batch files give it `-nostdin`. In a program: `zdos-cc prog.c -lavformat -lavcodec -lavutil -o PROG.APP` (`#include <libavformat/avformat.h>`).
 
 ## Limits
@@ -56,7 +59,7 @@ FFPLAY -autoexit VIDEO.MP4             # in a tab of its own, with sound
 - x86, x86-64, and ARM64 builds and links verified; x264, LAME and WebP encoding tested on x86-64 ZDOS (metal under KVM, `tests/ports/ffmpeg-tests.py`).
 - No network protocols, no hardware decoding.
 - Sound with more channels (AC-3 5.1) is mixed down to stereo: ZDOS's SDL opens at most two channels, ffplay's swresample converts.
-- Text subtitles (SubRip, ASS, inside MKV or MP4) are drawn by the `subtitles` filter (libass, `ports/libs/libass`), asked for with `-vf`: `FFPLAY -vf subtitles=FILM.SRT FILM.MP4`, or `-vf subtitles=FILM.MKV FILM.MKV` for the film's own; `FFMPEG -i FILM.MP4 -vf subtitles=FILM.SRT OUT.MP4` burns them in. Their fonts come from `C:\SYSTEM\TTF`: Arial is Arimo, Times New Roman Tinos (the same widths), with their bold and italic; fonts the subtitles carry come first. Bitmap subtitles (DVD, PGS) `FFPLAY` shows by itself. `FFMPEG` also writes text subtitles out (`-c:s srt`, WebVTT, ASS).
+- Text subtitles (SubRip, ASS, inside MKV or MP4) are drawn by the `subtitles` filter (libass, `ports/libs/libass`), asked for with `-vf`: `FFPLAY -vf subtitles=FILM.SRT FILM.MP4`, or `-vf subtitles=FILM.MKV FILM.MKV` for the film's own (`t` and the control bar pick those too); `FFMPEG -i FILM.MP4 -vf subtitles=FILM.SRT OUT.MP4` burns them in. Their fonts come from `C:\SYSTEM\TTF`: Arial is Arimo, Times New Roman Tinos (the same widths), with their bold and italic; fonts the subtitles carry come first. Bitmap subtitles (DVD, PGS) `FFPLAY` shows by itself. `FFMPEG` also writes text subtitles out (`-c:s srt`, WebVTT, ASS).
 - FFmpeg's `FILE` streams and descriptors are the library's own (a copy of the C library inside): `pipe:0` / `pipe:1` are the program's standard input and output all the same, as ZDOS gives both copies the same ones.
 - `FFPLAY` draws through SDL's software renderer ("Failed to initialize a hardware accelerated renderer" is SDL's first try); yuv420p frames go to it as they are (SDL converts them, SSE2 on x86-64), others through swscale first.
 - Without `-c` FFmpeg takes the format's default encoder, which this build lacks for WebM (VP9) and Ogg (Theora): name one. Vorbis and Opus encoders are FFmpeg's experimental ones: `-strict -2`.
