@@ -326,7 +326,8 @@ TCP/IP over IPv4 (lwIP in the kernel), group `net`, when `SYSTEM.CFG` has `NETWO
 Group `sound`. Zig programs import `apps/zdos/sound.zig`; C programs use `zdos->sound`.
 
 - `tone(hz)`, `softTone(hz)`, `beep(hz, ms)`: the PC speaker (x86), a square wave of 20-20000 Hz until the next call (0: silence); `softTone` a quieter pulse.
-- `open(rate, channels, bits)` -> `Output` (`write`, `queued`, `close(drop)`), `setVolume`: samples to the sound card a driver registered, 8000-192000 Hz, mono or stereo, 8 or 16 bits, converted for the card. One program at a time (`AccessDenied`); `NotSupported` without a card.
+- `open(rate, channels, bits)` -> `Output` (`write`, `queued`, `setVolume` of its own, `close(drop)`), `setVolume` of the card: samples to the sound card a driver registered, 8000-192000 Hz, mono or stereo, 8 or 16 bits, converted for the card and mixed with other streams (`AccessDenied` while 16 are open, or with `MIXER=false` while another program plays); `NotSupported` without a card.
+- `configure(mixer, rate)`: `MIXER=` and `SOUNDRATE=` until the next start, for admins (`AccessDenied` for others): mixing for the next `open`, the rate once no program plays.
 
 ## Errors
 

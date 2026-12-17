@@ -10,7 +10,7 @@ comptime {
     _ = zdos;
 }
 
-pub const zdos_file_version = [4]u8{ 0, 6, 1, 0 };
+pub const zdos_file_version = [4]u8{ 0, 6, 2, 0 };
 
 const Format = struct {
     tag: u16 = 0, // 1 PCM, 3 float
@@ -21,6 +21,8 @@ const Format = struct {
 };
 
 var in_buf: [64 * 1024]u8 = undefined;
+// Its own volume, from the command line (none: 100)
+var volume: ?u32 = null;
 var out_buf: [128 * 1024]u8 = undefined; // 8-bit, 3+ channels doubles
 
 pub fn main(args: []const u8) u8 {
@@ -49,7 +51,7 @@ pub fn main(args: []const u8) u8 {
             zdos.print("PLAY: the volume is a number, 0-100\n");
             return 1;
         };
-        sound.setVolume(percent) catch {};
+        volume = percent;
     }
     const f = zdos.open(name, .read) catch |err| {
         zdos.printf("PLAY: {s}: {s}\n", .{ name, zdos.message(err) });
@@ -95,6 +97,7 @@ pub fn main(args: []const u8) u8 {
         zdos.printf("PLAY: no sound output: {s}\n", .{zdos.message(err)});
         return 1;
     };
+    if (volume) |v| out.setVolume(v) catch {};
     const secs = data_len / (@as(u64, fmt.rate) * fmt.block);
     zdos.printf("{s}: {d} Hz, {d} bits{s}, {s}, {d}:{d:0>2}  (Ctrl+C stops)\n", .{
         name,                                                                                       fmt.rate,  fmt.bits,  if (fmt.tag == 3) " float" else "",
@@ -166,6 +169,7 @@ fn playMidi(f: zdos.File, name: []const u8) u8 {
         zdos.printf("PLAY: no sound output: {s}\n", .{zdos.message(err)});
         return 1;
     };
+    if (volume) |v| out.setVolume(v) catch {};
     const secs = lib.length_ms(m) / 1000;
     zdos.printf("{s}: MIDI, {s}, {d}:{d:0>2}  (Ctrl+C stops)\n", .{
         name, if (lib.synth(m) == midi_fm) "FM" else "SoundFont", secs / 60, secs % 60,
@@ -182,8 +186,8 @@ fn playMidi(f: zdos.File, name: []const u8) u8 {
     return 0;
 }
 
-// Into the card 50 ms at a time while it holds less than
-// 100 ms (less than the SB16's ring: a write doesn't wait);
+// Into the stream 50 ms at a time while it holds less than
+// 100 ms (less than the stream ring: a write doesn't wait);
 // meanwhile PLAY waits itself and looks for Ctrl+C, which
 // drops what is queued
 const Sent = enum { more, ctrl_c, failed };

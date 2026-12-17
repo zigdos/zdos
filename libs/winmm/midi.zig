@@ -6,6 +6,7 @@
 const std = @import("std");
 const zdos = @import("zdos");
 const core = @import("../winmm.zig");
+const program_volume = @import("volume.zig");
 const w = zdos.win32;
 const m = zdos.winmm_api;
 const cc = w.cc;
@@ -420,6 +421,7 @@ pub fn open(use: Use) OpenError!*Out {
         a.destroy(o);
         return error.NoMemory;
     }
+    program_volume.track(h);
     return o;
 }
 
@@ -429,6 +431,7 @@ pub fn close(o: *Out) void {
     _ = K().WaitForSingleObject(o.thread, 5000);
     _ = K().CloseHandle(o.thread);
     _ = K().CloseHandle(o.wake);
+    program_volume.untrack(o.sound);
     zdos.table().sound.close(o.sound, false);
     lib.?.close(o.synth);
     o.queue.deinit(a);

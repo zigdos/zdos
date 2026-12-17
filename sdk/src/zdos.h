@@ -1321,8 +1321,9 @@ typedef struct {
 
     /* Samples: rate Hz, channels 1-2, bits 8 (unsigned) or
        16 (signed), interleaved: a handle or -1
-       (NOT_SUPPORTED without a card, ACCESS_DENIED while
-       another program has it) */
+       (NOT_SUPPORTED without a card, ACCESS_DENIED while all
+       16 are open). With MIXER=false one program plays at a
+       time (ACCESS_DENIED for others); else all play, mixed. */
     int32_t (ZDOS_CALL *open)(uint32_t rate, uint32_t channels, uint32_t bits);
     /* Queues samples, waiting while the queue is full: bytes taken or -1 */
     intptr_t (ZDOS_CALL *write)(int32_t handle, const void *data, size_t len);
@@ -1333,7 +1334,14 @@ typedef struct {
     /* The card's output volume, 0-100 (volume: -1 without a card) */
     bool (ZDOS_CALL *set_volume)(uint32_t percent);
     int32_t (ZDOS_CALL *volume)(void);
-    zdos_reserved reserved_samples[6];
+    /* A stream volume, 0-100: linear, under the card volume,
+       100 at open. stream_volume: -1 for a bad handle. */
+    bool (ZDOS_CALL *set_stream_volume)(int32_t handle, uint32_t percent);
+    int32_t (ZDOS_CALL *stream_volume)(int32_t handle);
+    /* MIXER= and SOUNDRATE= until the next start (admins; Settings):
+       mixing for the next open, the rate when nothing plays */
+    bool (ZDOS_CALL *configure)(bool mixer, const char *rate, size_t len);
+    zdos_reserved reserved_samples[3];
 } zdos_sound_api;
 
 /* Services (group "services"): SERVICES.CFG's programs, run by ZDOS as root,

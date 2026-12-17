@@ -332,7 +332,7 @@ pub const exec_protect = if (@hasDecl(backend, "exec_protect")) backend.exec_pro
 };
 
 // Task switching: start, newContext, yield, interrupts, idle.
-// Metal preempts; UEFI and BIOS are cooperative.
+// Metal and BIOS preempt; UEFI is cooperative.
 pub const has_switching = @hasDecl(backend, "switching");
 pub const switching = if (has_switching) backend.switching else struct {};
 

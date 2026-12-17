@@ -1630,6 +1630,27 @@ pub fn screenUnlock() void {
     restore(was);
 }
 
+// THE SOUND LOCK
+// The sound card and the mix (sound.zig): the SOUND task
+// takes it alone, sound calls inside the kernel lock, so the
+// mix never waits for the kernel lock.
+
+var sound_m: Mutex = .{ .used = true };
+
+pub fn soundLock() void {
+    if (!running) return;
+    lockMutex(&sound_m);
+}
+
+pub fn soundUnlock() void {
+    if (!running or sound_m.owner != cur()) return;
+    const was = disable();
+    handOver(&sound_m);
+    recompute(cur());
+    requestSwitch();
+    restore(was);
+}
+
 // DEVICE WAITS (PLATFORM.IO)
 
 // A driver waits for its device: until the interrupt (ev.count

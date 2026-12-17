@@ -2,9 +2,9 @@
 // thread, the primary buffer (written directly at
 // DSSCL_WRITEPRIMARY), 3D sound, position notifications.
 // No capture, effects (DMOs) or hardware buffers: software mixing,
-// as Windows' since Vista. Without a sound card (or while another
-// program has it) the mixer runs silent on the clock, cursors and
-// notifications going on. One copy per program.
+// as Windows' since Vista. Without a sound card (or a free stream)
+// the mixer runs silent on the clock; cursors and notifications go
+// on all the same. One copy per program.
 const std = @import("std");
 const zdos = @import("zdos");
 const abi = @import("abi");
@@ -19,7 +19,7 @@ comptime {
     w.checkExports(Api, @embedFile("dsound/exports.def"));
 }
 
-pub const zdos_file_version = [4]u8{ 0, 1, 0, 0 };
+pub const zdos_file_version = [4]u8{ 0, 2, 0, 0 };
 
 pub const cc = w.cc;
 pub const GUID = zdos.ole_api.GUID;
@@ -352,10 +352,10 @@ fn devVerifyCertification(self: *Ifc, out: ?*u32) callconv(cc) HRESULT {
 }
 
 const device_vtbl = vtable(.{
-    devQueryInterface,     devAddRef,              devRelease,
-    devCreateSoundBuffer,  devGetCaps,             devDuplicateSoundBuffer,
-    devSetCooperativeLevel, devCompact,            devGetSpeakerConfig,
-    devSetSpeakerConfig,   devInitialize,          devVerifyCertification,
+    devQueryInterface,      devAddRef,     devRelease,
+    devCreateSoundBuffer,   devGetCaps,    devDuplicateSoundBuffer,
+    devSetCooperativeLevel, devCompact,    devGetSpeakerConfig,
+    devSetSpeakerConfig,    devInitialize, devVerifyCertification,
 });
 
 // The default devices' and ZDOS's

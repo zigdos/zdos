@@ -64,9 +64,9 @@ pub const NetCard = extern struct {
 };
 
 // A sound card a driver registers: 16-bit signed stereo samples
-// out (ZDOS converts what programs give). Called with ZDOS's
-// lock held, from programs' calls and from a task that calls
-// queued every 10 ms or so.
+// out (ZDOS converts and mixes what programs give). Called
+// under the sound lock (not the kernel lock), from sound calls
+// of programs and from the task that mixes every 5-10 ms.
 pub const SoundCard = extern struct {
     ctx: ?*anyopaque = null,
     name_len: u8,

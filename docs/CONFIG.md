@@ -56,6 +56,10 @@ Every `NAME=value` line becomes a global variable, so batch files and programs s
 
 `VOLUME=` (0-100, default 80) is the sound card's output volume at startup; `VOLUME` changes it later.
 
+`MIXER=` (default true) mixes several programs at once; `false` lets one program play at a time, as before ZDOS mixed (`SOUNDRATE=` then has no effect: the card plays at the rate of the program).
+
+`SOUNDRATE=` is the rate the card plays at: `first` (default) that of the first program playing, so a program alone is not resampled where the card has its rate; `first,44100` likewise, at least 44100 Hz; a number of Hz always that rate. Programs at other rates are resampled to it. A card without the rate plays 48000 (else 44100) Hz. Settings changes both at once, the rate once no program plays.
+
 ## Files and users
 
 `TEMP=` names the folder for temporary files, which POSIX programs see as `/tmp` (`C:\TEMP` if unset).

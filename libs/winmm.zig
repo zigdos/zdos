@@ -12,7 +12,7 @@ comptime {
     w.checkExports(Api, @embedFile("winmm/exports.def"));
 }
 
-pub const zdos_file_version = [4]u8{ 0, 1, 0, 0 };
+pub const zdos_file_version = [4]u8{ 0, 2, 0, 0 };
 
 pub const cc = w.cc;
 const BOOL = w.BOOL;
@@ -25,6 +25,7 @@ const acm = @import("winmm/acm.zig");
 const absent = @import("winmm/absent.zig");
 const midi = @import("winmm/midi.zig");
 const mci = @import("winmm/mci.zig");
+const program_volume = @import("winmm/volume.zig");
 
 pub const zdos_library: Api = blk: {
     @setEvalBranchQuota(10000);
@@ -298,7 +299,6 @@ const Device = struct {
     closing: std.atomic.Value(bool) = .init(false),
     paused: std.atomic.Value(bool) = .init(false),
     written: u64 = 0, // bytes the card got (its format)
-    volume: u32 = 0xFFFFFFFF,
 
     fn take(d: *Device) void {
         while (d.busy.cmpxchgWeak(0, 1, .acquire, .monotonic) != null) K().Sleep(0);
@@ -411,6 +411,7 @@ fn waveOutOpen(out: ?*HANDLE, id: UINT, wf: ?*align(1) const m.WAVEFORMATEX, cal
         a.destroy(d);
         return MMSYSERR_NOMEM;
     }
+    program_volume.track(handle);
     o.* = @intFromPtr(d);
     tell(d, WOM_OPEN, 0);
     return MMSYSERR_NOERROR;
@@ -427,6 +428,7 @@ fn waveOutClose(h: HANDLE) callconv(cc) MMRESULT {
     _ = K().WaitForSingleObject(d.thread, 5000);
     _ = K().CloseHandle(d.thread);
     _ = K().CloseHandle(d.wake);
+    program_volume.untrack(d.handle);
     zdos.table().sound.close(d.handle, false);
     tell(d, WOM_CLOSE, 0);
     d.magic = 0;
@@ -476,8 +478,10 @@ fn waveOutReset(h: HANDLE) callconv(cc) MMRESULT {
     gone.appendSlice(a, d.queue.items) catch {};
     d.queue.clearRetainingCapacity();
     d.give();
+    program_volume.untrack(d.handle);
     zdos.table().sound.close(d.handle, true);
     d.handle = zdos.table().sound.open(d.format.rate, d.format.channels, d.format.outBits());
+    program_volume.track(d.handle);
     d.written = 0;
     d.paused.store(false, .release);
     for (gone.items) |p| {
@@ -524,18 +528,17 @@ fn waveOutGetPosition(h: HANDLE, t: ?*m.MMTIME, _: UINT) callconv(cc) MMRESULT {
     return MMSYSERR_NOERROR;
 }
 
-// The card's one volume (left's word, as a percentage)
+// The program volume (winmm/volume.zig), whatever the handle
 fn waveOutSetVolume(_: HANDLE, v: u32) callconv(cc) MMRESULT {
-    const left = v & 0xFFFF;
-    return if (zdos.table().sound.set_volume(left * 100 / 0xFFFF)) MMSYSERR_NOERROR else MMSYSERR_NOTSUPPORTED;
+    if (waveOutGetNumDevs() == 0) return MMSYSERR_NODRIVER;
+    program_volume.set(v);
+    return MMSYSERR_NOERROR;
 }
 
 fn waveOutGetVolume(_: HANDLE, out: ?*u32) callconv(cc) MMRESULT {
     const o = out orelse return MMSYSERR_INVALPARAM;
-    const v = zdos.table().sound.volume();
-    if (v < 0) return MMSYSERR_NOTSUPPORTED;
-    const x: u32 = @intCast(@as(u32, @intCast(v)) * 0xFFFF / 100);
-    o.* = x | x << 16;
+    if (waveOutGetNumDevs() == 0) return MMSYSERR_NODRIVER;
+    o.* = program_volume.get();
     return MMSYSERR_NOERROR;
 }
 
@@ -625,6 +628,8 @@ const Play = struct { wave: Wave, loop: bool, ticket: u32 };
 fn play(p: *Play) void {
     const handle = zdos.table().sound.open(p.wave.format.rate, p.wave.format.channels, p.wave.format.outBits());
     if (handle < 0) return;
+    program_volume.track(handle);
+    defer program_volume.untrack(handle);
     while (true) {
         var at: usize = 0;
         while (at < p.wave.data.len) {

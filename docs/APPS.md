@@ -131,7 +131,7 @@ Saving rewrites only the paragraphs that changed; everything else in the file st
 
 ## PLAY
 
-`PLAY file.wav [volume]`: plays a WAV file on the sound card: PCM of 8 to 32 bits or float, mono or stereo, more channels as their first two (24 and 32 bits are played as 16). `volume` sets the volume for every program, as VOLUME. Metal and BIOS editions, with a sound driver.
+`PLAY file.wav [volume]`: plays a WAV file on the sound card: PCM of 8 to 32 bits or float, mono or stereo, more channels as their first two (24 and 32 bits are played as 16). `volume` (0-100) is its own volume, under the card volume that VOLUME sets. Metal and BIOS editions, with a sound driver.
 
 ## POSIXTEST
 

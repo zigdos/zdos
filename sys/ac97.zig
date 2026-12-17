@@ -167,8 +167,16 @@ fn start(_: ?*anyopaque, rate: u32) callconv(drv.cc) bool {
 // again, what played silenced.
 fn update() void {
     if (!running) return;
-    const civ = in8(nabm + PO_CIV) % entries;
-    const picb: u32 = in16(nabm + PO_PICB); // 16-bit samples left in the entry
+    // CIV and PICB of one moment: read again while CIV moves
+    // between them (else the position steps back, a whole ring):
+    var civ = in8(nabm + PO_CIV) % entries;
+    var picb: u32 = in16(nabm + PO_PICB); // 16-bit samples left in the entry
+    for (0..4) |_| {
+        const again = in8(nabm + PO_CIV) % entries;
+        if (again == civ) break;
+        civ = again;
+        picb = in16(nabm + PO_PICB);
+    }
     out8(nabm + PO_LVI, @intCast((civ + entries - 1) % entries));
     const sr = in16(nabm + PO_SR);
     if (sr & 0x01 != 0) { // halted: it reached the last valid entry
@@ -178,6 +186,7 @@ fn update() void {
     const into = entry_bytes -| @min(picb * 2, entry_bytes);
     const pos: u32 = @intCast((@as(u32, civ) * entry_bytes + into) % buffer_size);
     const delta = (pos + buffer_size - last_pos) % buffer_size;
+    if (delta > buffer_size / 2) return; // a step back: as it was
     if (pos >= last_pos) {
         @memset(buffer[last_pos..pos], 0);
     } else {

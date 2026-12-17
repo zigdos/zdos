@@ -165,6 +165,12 @@ pub const State = struct {
     volume: usize = none,
     volume_rect: Rect = .{},
     has_sound: bool = false,
+    mixer: usize = none, // MIXER=
+    rate: usize = none, // SOUNDRATE= (a dropdown)
+    rate_items: [8][]const u8 = undefined,
+    rate_other: [16]u8 = undefined, // SYSTEM.CFG's own, after the offered
+    rate_other_len: usize = 0,
+    rate_label: [32]u8 = undefined,
     // ADMINS' (root's too): the network, the services, the clock
     admin: bool = false,
     // network

@@ -38,6 +38,11 @@ pub const Output = struct {
         return api().sound.queued(self.handle);
     }
 
+    // Its own volume, 0-100 (linear, under the card volume).
+    pub fn setVolume(self: Output, percent: u32) Error!void {
+        return zdos.check(api().sound.set_stream_volume(self.handle, percent));
+    }
+
     // Plays what is queued first, unless drop.
     pub fn close(self: Output, drop: bool) void {
         api().sound.close(self.handle, drop);
@@ -52,6 +57,12 @@ pub fn open(rate: u32, channels: u32, bits: u32) Error!Output {
 
 pub fn setVolume(percent: u32) Error!void {
     return zdos.check(api().sound.set_volume(percent));
+}
+
+// MIXER= and SOUNDRATE= until the next start (admins): mixing
+// for the next open, the rate when nothing plays
+pub fn configure(mixer: bool, rate: []const u8) Error!void {
+    return zdos.check(api().sound.configure(mixer, rate.ptr, rate.len));
 }
 
 // 0-100; null without a card.

@@ -173,6 +173,7 @@ pub fn apply(st: *State) void {
     // an admin's scale: the logon screen's too (GUISCALE, the
     // default for users without their own):
     if (d[@intFromEnum(Page.appearance)] and st.admin) appearance.adminScale(st, &e);
+    if (d[@intFromEnum(Page.audio)] and st.admin) audio.adminRate(st, &e);
     if (e.count > 0) {
         var pb: [40]u8 = undefined;
         const path = systemPath(&pb);
@@ -473,6 +474,7 @@ pub fn touched(st: *State, i: usize) void {
         .keyboard => keyboard.react(st, i),
         .network => network.react(st, i),
         .services => services.react(st, i),
+        .audio => audio.react(st, i),
         else => {},
     }
 }

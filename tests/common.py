@@ -232,7 +232,20 @@ def system_copy():
     return dst
 
 
-def edition_args(sock, test=None, test_snapshot=False):
+# A sound card heard by no one: sound calls work and the mixer
+# runs; sound-tests.py passes its own (card_args)
+SILENT = ["-audiodev", "none,id=snd", "-device", "intel-hda", "-device", "hda-duplex,audiodev=snd"]
+
+
+def card_args(card, wav=None):
+    # hda, ac97 or sb16; with wav, what it plays recorded there:
+    dev = {"hda": ["-device", "intel-hda", "-device", "hda-duplex,audiodev=snd"],
+           "ac97": ["-device", "AC97,audiodev=snd"], "sb16": ["-device", "sb16,audiodev=snd"]}[card]
+    back = f"wav,id=snd,path={wav},out.frequency=48000" if wav else "none,id=snd"
+    return ["-audiodev", back, *dev]
+
+
+def edition_args(sock, test=None, test_snapshot=False, audio=SILENT):
     # Metal and UEFI, x86_64 or ARM64, as their run-*.sh: the system
     # disk (a snapshot of the copy) on NVMe, the test disk (x86: AHCI,
     # ARM64: virtio), a USB keyboard for sendkey and a mouse (metal x86:
@@ -265,18 +278,18 @@ def edition_args(sock, test=None, test_snapshot=False):
     if test is not None:
         snap = ",snapshot=on" if test_snapshot else ""
         args += ["-drive", f"file={test},if=none,id=test0,format=raw{snap}", *test_device]
-    return args
+    return args + audio
 
 
 def metal_args(sock, test=None, test_snapshot=False):
     return edition_args(sock, test, test_snapshot)
 
 
-def machine_args(sock, test, out_dir):
+def machine_args(sock, test, out_dir, audio=SILENT):
     # With test as the test disk:
     if EDITION == "bios":
-        return qemu_args(sock, test=test)
-    return edition_args(sock, test=test)
+        return qemu_args(sock, test=test, audio=audio)
+    return edition_args(sock, test=test, audio=audio)
 
 
 def mfsdir(image, sectors, folder):
@@ -315,13 +328,13 @@ def run(*args):
 # QEMU
 
 def qemu_args(sock, test=None, test_snapshot=False, system=SYSTEM_IMG, system_snapshot=True,
-              floppy=FLOPPY_IMG, floppy_snapshot=True):
+              floppy=FLOPPY_IMG, floppy_snapshot=True, audio=SILENT):
     # The data disk is always a snapshot. The system disk, floppy and test
     # disk are written only when the case reads them back afterwards.
     # UEFI and metal: their own machine (BIOS's system disk and floppy
     # don't apply).
     if EDITION != "bios":
-        return edition_args(sock, test=test, test_snapshot=test_snapshot)
+        return edition_args(sock, test=test, test_snapshot=test_snapshot, audio=audio)
     def snap(on):
         return ",snapshot=on" if on else ""
     args = [
@@ -334,7 +347,7 @@ def qemu_args(sock, test=None, test_snapshot=False, system=SYSTEM_IMG, system_sn
     ]
     if test is not None:
         args += ["-drive", f"file={test},format=raw,if=ide,index=2{snap(test_snapshot)}"]
-    return args + ["-boot", "c"]
+    return args + audio + ["-boot", "c"]
 
 
 class Monitor:

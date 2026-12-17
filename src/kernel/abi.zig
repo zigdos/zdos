@@ -1760,8 +1760,9 @@ pub const SoundApi = extern struct {
 
     // Output at rate Hz, channels 1-2, bits 8 (unsigned) or 16
     // (signed, little-endian), interleaved: a handle, or -1
-    // (not_supported without a card,
-    // access_denied while another program has it)
+    // (not_supported without a card, access_denied while all
+    // 16 are open). With MIXER=false one program plays at a
+    // time (access_denied for others); else all play, mixed.
     open: *const fn (rate: u32, channels: u32, bits: u32) callconv(cc) i32,
     // Queues len bytes of samples, waiting while
     // the queue is full: the bytes taken, or -1
@@ -1773,7 +1774,14 @@ pub const SoundApi = extern struct {
     // The card's output volume, 0-100; volume is -1 without a card
     set_volume: *const fn (percent: u32) callconv(cc) bool,
     volume: *const fn () callconv(cc) i32,
-    reserved_samples: [6]Reserved,
+    // A stream volume, 0-100: linear, under the card volume,
+    // 100 at open. stream_volume: -1 for a bad handle.
+    set_stream_volume: *const fn (handle: i32, percent: u32) callconv(cc) bool,
+    stream_volume: *const fn (handle: i32) callconv(cc) i32,
+    // MIXER= and SOUNDRATE= until the next start (admins; Settings):
+    // mixing for the next open, the rate when nothing plays
+    configure: *const fn (mixer: bool, rate: [*]const u8, len: usize) callconv(cc) bool,
+    reserved_samples: [3]Reserved,
 };
 
 // Services (group "services"): SERVICES.CFG's programs, run by

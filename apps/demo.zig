@@ -15,7 +15,7 @@ comptime {
     _ = zdos;
 }
 
-pub const zdos_file_version = [4]u8{ 0, 6, 1, 0 };
+pub const zdos_file_version = [4]u8{ 0, 6, 2, 0 };
 
 // THE GROUPS: the menu's items and the command line's words
 const Group = struct {
@@ -1258,9 +1258,45 @@ fn testSound() void {
         check(if (wrote) |n| n == silence.len else |_| false, "samples: 0.1 s written ({s})", .{outcome(wrote)});
         check(out.queued() > 0, "samples: {d} bytes queued", .{out.queued()});
         expectError(sound.open(8000, 3, 16), error.InvalidArgument, "samples: 3 channels");
+        // MIXER=false: a second open replaces the first stream:
+        var vb: [8]u8 = undefined;
+        if (zdos.getVar("MIXER", &vb)) |m| if (std.ascii.eqlIgnoreCase(m, "false")) {
+            const again = sound.open(44100, 2, 16);
+            check(if (again) |_| true else |_| false, "samples: MIXER=false, a new stream replaces it ({s})", .{outcome(again)});
+            if (again) |o| o.close(true) else |_| {}
+            return;
+        };
+        const second = sound.open(44100, 2, 16);
+        check(if (second) |_| true else |_| false, "samples: a second stream, mixed ({s})", .{outcome(second)});
+        if (second) |other| {
+            const half = other.setVolume(50);
+            check(if (half) |_| true else |_| false, "samples: its own volume ({s})", .{outcome(half)});
+            other.close(true);
+            expectError(other.setVolume(50), error.InvalidHandle, "samples: volume of a closed stream");
+        } else |_| {}
         out.close(false);
         check(true, "samples: closed after playing", .{});
+        testSoundConfigure();
     } else |err| check(err == error.NotSupported, "samples without a sound card: {s}", .{@errorName(err)});
+}
+
+// MIXER=false at once (an admin's), then as SYSTEM.CFG has it
+fn testSoundConfigure() void {
+    var rb: [24]u8 = undefined;
+    const rate = zdos.getVar("SOUNDRATE", &rb) orelse "first";
+    const off = sound.configure(false, "first");
+    if (off) |_| {} else |err| {
+        check(err == error.AccessDenied, "configure: not an admin ({s})", .{@errorName(err)});
+        return;
+    }
+    expectError(sound.configure(true, "fast"), error.InvalidArgument, "configure: a bad rate");
+    const a = sound.open(22050, 1, 16);
+    const b = sound.open(22050, 1, 16);
+    check(if (a) |_| if (b) |_| true else |_| false else |_| false, "configure MIXER=false: a new stream ({s})", .{outcome(b)});
+    if (a) |o| expectError(o.setVolume(50), error.InvalidHandle, "configure MIXER=false: the first replaced") else |_| {}
+    if (b) |o| o.close(true) else |_| {}
+    const on = sound.configure(true, rate);
+    check(if (on) |_| true else |_| false, "configure: back to MIXER=true, SOUNDRATE={s} ({s})", .{ rate, outcome(on) });
 }
 
 fn testPrograms() void {

@@ -61,6 +61,12 @@ pub fn run() noreturn {
         const p = std.fmt.parseInt(u32, std.mem.trim(u8, v, " \t%"), 10) catch 101;
         if (p > 100) con.printf("SYSTEM.CFG: VOLUME={s}: a number 0-100\n", .{v}) else sound.startVolume(p);
     }
+    if (env.get("MIXER")) |v| {
+        if (!sound.startMixer(v)) con.printf("SYSTEM.CFG: MIXER={s}: true or false\n", .{v});
+    }
+    if (env.get("SOUNDRATE")) |v| {
+        if (!sound.startRate(v)) con.printf("SYSTEM.CFG: SOUNDRATE={s}: first, first,MIN or a rate (8000-192000 Hz)\n", .{v});
+    }
     if (env.get("IRQPRIO")) |v| {
         const p = std.fmt.parseInt(u8, std.mem.trim(u8, v, " \t"), 10) catch 255;
         if (p >= tasks.priorities or !tasks.setIrqPriority(p)) con.printf("SYSTEM.CFG: IRQPRIO={s}: a priority 0-31\n", .{v});

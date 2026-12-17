@@ -112,19 +112,19 @@ The Elastic Network Adapter of AWS's Nitro instances (x86-64 and Graviton), buil
 
 ## Audio
 
-Programs play 16-bit stereo; ZDOS converts and resamples what they give. One card is used, the first a driver registers.
+Cards play 16-bit stereo, at the rate `SOUNDRATE=` sets ([CONFIG](CONFIG.md#sound)); ZDOS converts, resamples, and mixes what programs give, so several play at once (`MIXER=`), each with a volume of its own under the card volume. One card is used, the first a driver registers.
 
 ### HDA.SYS
 
-High Definition Audio controllers (any vendor), a `.SYS` driver for metal and BIOS. Plays on every connected output pin of the first codec (line out, speakers, headphones). Polled at 10 ms while something plays, not at all otherwise.
+High Definition Audio controllers (any vendor), a `.SYS` driver for metal and BIOS. Plays on every connected output pin of the first codec (line out, speakers, headphones). Polled at 10 ms while one program plays, 5 ms while several, not at all otherwise.
 
 ### AC97.SYS
 
-AC'97 on Intel's ICH chipsets (82801AA up to ICH7, 440MX) and compatibles from NVIDIA (nForce, CK804, MCP) and AMD (8111, 768), a `.SYS` driver for x86 only. 48000 Hz, other rates where the codec has variable rate audio. Polled at 10 ms while something plays, like HDA.
+AC'97 on Intel's ICH chipsets (82801AA up to ICH7, 440MX) and compatibles from NVIDIA (nForce, CK804, MCP) and AMD (8111, 768), a `.SYS` driver for x86 only. 48000 Hz, other rates where the codec has variable rate audio. Polled at 10 ms while one program plays, 5 ms while several, like HDA.
 
 ### SB16.SYS
 
-The ISA Sound Blaster 16 at port 0x220 or 0x240, a `.SYS` driver for the BIOS edition only (it looks for the card itself). 16-bit stereo by DMA, 5000 to 44100 Hz. Polled at 10 ms while something plays, like HDA.
+The ISA Sound Blaster 16 at port 0x220 or 0x240, a `.SYS` driver for the BIOS edition only (it looks for the card itself). 16-bit stereo by DMA, 5000 to 44100 Hz. Polled at 10 ms while one program plays, 5 ms while several, like HDA.
 
 ### PC speaker
 

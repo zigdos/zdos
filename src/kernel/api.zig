@@ -542,6 +542,9 @@ const sound_group: abi.SoundApi = .{
     .close = soundClose,
     .set_volume = soundSetVolume,
     .volume = soundVolume,
+    .set_stream_volume = soundSetStreamVolume,
+    .stream_volume = soundStreamVolume,
+    .configure = soundConfigure,
     .reserved_samples = @splat(&notSupported),
 };
 
@@ -1281,6 +1284,7 @@ fn soundError(err: sound.Error) abi.ErrorCode {
         error.InvalidArgument => .invalid_argument,
         error.AccessDenied => .access_denied,
         error.InvalidHandle => .invalid_handle,
+        error.OutOfMemory => .out_of_memory,
     };
 }
 
@@ -1319,6 +1323,23 @@ fn soundClose(handle: i32, drop: bool) callconv(abi.cc) void {
 fn soundSetVolume(percent: u32) callconv(abi.cc) bool {
     sound.setVolume(percent) catch |err| return fail(soundError(err));
     errorSlot().* = .none;
+    return true;
+}
+
+fn soundSetStreamVolume(handle: i32, percent: u32) callconv(abi.cc) bool {
+    sound.setStreamVolume(prog(), handle, percent) catch |err| return fail(soundError(err));
+    errorSlot().* = .none;
+    return true;
+}
+
+fn soundStreamVolume(handle: i32) callconv(abi.cc) i32 {
+    const v = sound.streamVolume(prog(), handle) catch |err| return failInt(soundError(err));
+    errorSlot().* = .none;
+    return @intCast(v);
+}
+
+fn soundConfigure(mixer: bool, rate: [*]const u8, len: usize) callconv(abi.cc) bool {
+    sound.configure(mixer, rate[0..len]) catch |err| return fail(soundError(err));
     return true;
 }
 

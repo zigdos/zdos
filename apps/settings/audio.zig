@@ -6,18 +6,67 @@ const gdi = @import("../zdos/gdi/gdi.zig");
 
 const Rect = gdi.Rect;
 const common = @import("common.zig");
+const Edits = common.Edits;
 const Geo = common.Geo;
+const add = common.add;
 const Page = common.Page;
 const State = common.State;
 const addText = common.addText;
+const adminOnly = common.adminOnly;
+const cfgValue = common.cfgValue;
+const check = common.check;
 const setNote = common.setNote;
 const slider = common.slider;
+const systemPath = common.systemPath;
+
+// SOUNDRATE= offered (one more if SYSTEM.CFG has another)
+const rates = [_]struct { value: []const u8, label: []const u8 }{
+    .{ .value = "first", .label = "As the first program plays" },
+    .{ .value = "first,22050", .label = "As the first program, at least 22050 Hz" },
+    .{ .value = "first,44100", .label = "As the first program, at least 44100 Hz" },
+    .{ .value = "22050", .label = "Always 22050 Hz" },
+    .{ .value = "44100", .label = "Always 44100 Hz" },
+    .{ .value = "48000", .label = "Always 48000 Hz" },
+    .{ .value = "96000", .label = "Always 96000 Hz (if the card can)" },
+};
 
 pub fn build(st: *State) void {
     const v = sound.volume();
     st.has_sound = v != null;
     st.volume = slider(st, 0, 100, 5, @intCast(v orelse 0));
     st.get(st.volume).enabled = st.has_sound;
+    var pb: [40]u8 = undefined;
+    const text = app.readFile(systemPath(&pb), &common.cfg_buf) orelse "";
+    const now = cfgValue(text, "SOUNDRATE") orelse "first";
+    const mixing = !std.ascii.eqlIgnoreCase(cfgValue(text, "MIXER") orelse "true", "false");
+    st.mixer = check(st, "Several programs at once (else one at a time)", mixing);
+    st.get(st.mixer).enabled = st.admin;
+    var sel: ?usize = null;
+    for (rates, 0..) |r, i| {
+        st.rate_items[i] = r.label;
+        if (std.ascii.eqlIgnoreCase(r.value, now)) sel = i;
+    }
+    var n = rates.len;
+    st.rate_other_len = 0;
+    if (sel == null and now.len <= st.rate_other.len) {
+        @memcpy(st.rate_other[0..now.len], now);
+        st.rate_other_len = now.len;
+        st.rate_items[n] = std.fmt.bufPrint(&st.rate_label, "As set: {s}", .{now}) catch "As set";
+        sel = n;
+        n += 1;
+    }
+    st.rate = add(st, .{ .kind = .dropdown, .items = st.rate_items[0..n], .sel = sel orelse 0 });
+    mixerChanged(st);
+}
+
+// Without the mixer: no rate to choose
+fn mixerChanged(st: *State) void {
+    st.get(st.rate).enabled = st.admin and st.get(st.mixer).checked;
+}
+
+// A WIDGET OF THE PAGE CHANGED: what follows from it
+pub fn react(st: *State, i: usize) void {
+    if (i == st.mixer) mixerChanged(st);
 }
 
 // THE PAGE'S PLACE: its widgets and texts from y0; its height
@@ -36,6 +85,18 @@ pub fn place(st: *State, p: Page, g: Geo, y0: i32) i32 {
         addText(st, p, Rect.xywh(x0, y, cw, rh), "No sound card", .dim);
         y += rh;
     }
+    y += g.gap;
+    addText(st, p, Rect.xywh(x0, y, cw, rh), "Mixing", .bold);
+    y += rh;
+    y = adminOnly(st, p, x0, y, cw, rh);
+    st.get(st.mixer).rect = Rect.xywh(x0, y, cw, rh);
+    y += rh + g.gap;
+    addText(st, p, Rect.xywh(x0, y, cw, rh), "Sample rate of the card", .bold);
+    y += rh;
+    st.get(st.rate).rect = Rect.xywh(x0, y, s.px(320), g.fh);
+    y += g.fh + s.px(4);
+    addText(st, p, Rect.xywh(x0, y, cw, rh), "The rate changes when no program plays.", .dim);
+    y += rh;
     return y - y0;
 }
 
@@ -44,6 +105,21 @@ pub fn draw(st: *State, pc: *gdi.Canvas, f: *gdi.Font) void {
     if (!st.has_sound) return;
     var b: [16]u8 = undefined;
     st.ui.textMid(pc, f, st.volume_rect, st.volume_rect.left, std.fmt.bufPrint(&b, "{d}%", .{st.get(st.volume).pos}) catch "", app.t.text);
+}
+
+// An admin: MIXER= and SOUNDRATE= into SYSTEM.CFG and the kernel
+pub fn adminRate(st: *State, e: *Edits) void {
+    e.section = "Sound";
+    const on = st.get(st.mixer).checked;
+    e.set("MIXER", if (on) "true" else "false");
+    const k = st.get(st.rate).sel orelse 0;
+    const rate = if (!on) "first" else if (k < rates.len) rates[k].value else st.rate_other[0..st.rate_other_len];
+    if (on) {
+        e.section = "Sound";
+        e.set("SOUNDRATE", rate);
+    }
+    if (!st.has_sound) return;
+    sound.configure(on, rate) catch |err| setNote(st, true, "Mixing: {s}", .{zdos.message(err)});
 }
 
 // The volume at once; true: the user's to save
