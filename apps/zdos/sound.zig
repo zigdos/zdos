@@ -1,6 +1,7 @@
 // Sound (group sound): the PC speaker; samples need a sound card's
 // driver (not_supported without one).
 const zdos = @import("zdos.zig");
+const abi = @import("abi");
 
 const Error = zdos.Error;
 
@@ -63,6 +64,88 @@ pub fn setVolume(percent: u32) Error!void {
 // for the next open, the rate when nothing plays
 pub fn configure(mixer: bool, rate: []const u8) Error!void {
     return zdos.check(api().sound.configure(mixer, rate.ptr, rate.len));
+}
+
+// A recording (openInput).
+pub const Input = struct {
+    handle: i32,
+
+    // Whole frames, waiting for at least one; 0: a signal came.
+    pub fn read(self: Input, buf: []u8) Error!usize {
+        const n = api().sound.read(self.handle, buf.ptr, buf.len);
+        if (n < 0) return zdos.lastError();
+        return @intCast(n);
+    }
+
+    // Bytes read gives without waiting. NotConnected: the device
+    // was pulled out.
+    pub fn available(self: Input) Error!usize {
+        const n = api().sound.available(self.handle);
+        if (n == 0) try zdos.check(api().programs.last_error() == .none);
+        return n;
+    }
+
+    // The input it records (what auto chose).
+    pub fn info(self: Input) Error!InputInfo {
+        var out: InputInfo = .{};
+        try zdos.check(api().sound.recorded_input(self.handle, &out));
+        return out;
+    }
+
+    pub fn close(self: Input) void {
+        api().sound.close(self.handle, true);
+    }
+};
+
+// The input with this ID (inputInfo), null: the one set; rate,
+// channels, and bits as open. NotConnected: there is no such input.
+pub fn openInput(id: ?[]const u8, rate: u32, channels: u32, bits: u32) Error!Input {
+    const from = id orelse "";
+    const h = api().sound.open_input(from.ptr, from.len, rate, channels, bits);
+    if (h < 0) return zdos.lastError();
+    return .{ .handle = h };
+}
+
+// The recording volume, 0-100.
+pub fn setInputVolume(percent: u32) Error!void {
+    return zdos.check(api().sound.set_input_volume(percent));
+}
+
+// null without a card that records.
+pub fn inputVolume() ?u32 {
+    const v = api().sound.input_volume();
+    return if (v < 0) null else @intCast(v);
+}
+
+// SNDINPUT= until the next start (admins), for the next recording:
+// an ID or auto.
+pub fn setInput(id: []const u8) Error!void {
+    return zdos.check(api().sound.set_input(id.ptr, id.len));
+}
+
+// null without a card that records.
+pub fn input(buf: []u8) ?[]const u8 {
+    const n = api().sound.input(buf.ptr, buf.len);
+    return if (n < 0) null else buf[0..@intCast(n)];
+}
+
+pub const InputInfo = abi.SoundInputInfo;
+
+// The index-th input, null past the last.
+pub fn inputInfo(index: u32) ?InputInfo {
+    var out: InputInfo = .{};
+    return if (api().sound.input_info(index, &out)) out else null;
+}
+
+// A kind (abi.sound_input) in words.
+pub fn kindName(kind: u32) []const u8 {
+    return switch (kind) {
+        abi.sound_input.headset => "Headset or microphone jack",
+        abi.sound_input.builtin => "Built-in microphone",
+        abi.sound_input.line => "Line in",
+        abi.sound_input.usb => "USB microphone",
+        else => "Input",
+    };
 }
 
 // SNDOUTPUT= until the next start (admins).

@@ -33,7 +33,7 @@ Type HELP for a list of commands
 - [x] Floppy changes are noticed ([below](#changing-floppies)).
 - [x] Preemptive tasks on all cores ([Real-Time](REALTIME.md#the-bios-edition)), the network on Intel e1000 cards (interrupts, else polled).
 - [x] CPU faults in a program's code are signals, as on metal (no paging: null pointers and stray writes don't fault).
-- [x] Drivers from `\SYSTEM\DRIVERS` ([API](API.md#drivers-sys)): the Realtek network cards (`RTL8139.SYS`, `RTL8169.SYS`) and sound (`SB16.SYS`, `AC97.SYS`, `HDA.SYS`).
+- [x] Drivers from `\SYSTEM\DRIVERS` ([API](API.md#drivers-sys)): the Realtek network cards (`RTL8139.SYS`, `RTL8169.SYS`) and sound (`SB16.SYS`, `AC97.SYS`, `HDA.SYS`, `ACP.SYS`).
 - [ ] Power off on machines without APM (needs ACPI): switch off by hand after `SHUTDOWN`.
 - [ ] Write cache: writes go straight to the disk, slow on real floppies.
 - [ ] Memory above 4 GiB (32-bit without paging).

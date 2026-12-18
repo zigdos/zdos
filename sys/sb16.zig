@@ -3,7 +3,8 @@
 // channel (5-7, as its mixer says) in auto-init mode from a 64 KiB
 // ring below 16 MiB, 5000-44100 Hz. What played is silenced again.
 // No interrupts: the card's is acknowledged when ZDOS asks; the
-// clock counts the laps the DMA counter can't show.
+// clock counts the laps the DMA counter can't show. It plays or
+// records, not both at once.
 const std = @import("std");
 const builtin = @import("builtin");
 const drv = @import("drv");
@@ -58,6 +59,10 @@ const channels = [_]Channel{
     .{ .n = 7, .addr = 0xCC, .count = 0xCE, .page = 0x8A },
 };
 var dma: Channel = channels[0];
+
+// Single transfers, auto-init, from or to memory:
+const dma_play = 0x58;
+const dma_record = 0x54;
 
 const buffer_size = 64 * 1024;
 const words = buffer_size / 2;
@@ -127,14 +132,14 @@ fn findChannel() ?Channel {
     return null;
 }
 
-// Auto-init, memory to card, the whole buffer. Addresses and counts
+// The whole buffer, by dma_play or dma_record. Addresses and counts
 // in 16-bit words; the page register holds bits 23:17.
-fn setupDma() void {
+fn setupDma(mode: u8) void {
     const phys: u32 = @truncate(@intFromPtr(buffer));
     const sel = dma.n - 4;
     out8(DMA_MASK, 4 | sel); // masked
     out8(DMA_FLIPFLOP, 0);
-    out8(DMA_MODE, 0x58 | sel); // single, auto-init, read
+    out8(DMA_MODE, mode | sel);
     const addr: u16 = @truncate(phys >> 1);
     out8(dma.addr, @truncate(addr));
     out8(dma.addr, @truncate(addr >> 8));
@@ -146,27 +151,29 @@ fn setupDma() void {
 }
 
 fn start(_: ?*anyopaque, rate: u32) callconv(drv.cc) bool {
-    if (rate < 5000 or rate > 44100) return false;
+    if (recording or rate < 5000 or rate > 44100) return false;
     stop(null);
-    @memset(buffer[0..buffer_size], 0);
-    setupDma();
-    const ok = dspWriteAll(&.{
-        0x41, @truncate(rate >> 8), @truncate(rate), // output rate
-        0xB6, 0x30, // 16-bit output, auto-init, FIFO on; stereo, signed
-        @truncate(words - 1), @truncate((words - 1) >> 8), // block: the ring
-        0xD1, // speaker on
-    });
-    if (!ok) {
-        out8(DMA_MASK, 4 | (dma.n - 4));
-        return false;
-    }
-    last_pos = 0;
+    if (!run(dma_play, rate, 0x41, 0xB6)) return false;
     written = 0;
     played = 0;
+    running = true;
+    return dspWrite(0xD1); // speaker on
+}
+
+// The DSP commands for rate and transfer: 16 bits, auto-init, FIFO on.
+fn run(mode: u8, rate: u32, rate_command: u8, command: u8) bool {
+    @memset(buffer[0..buffer_size], 0);
+    setupDma(mode);
+    const ok = dspWriteAll(&.{
+        rate_command, @truncate(rate >> 8), @truncate(rate),
+        command, 0x30, // stereo, signed
+        @truncate(words - 1), @truncate((words - 1) >> 8), // block: the ring
+    });
+    if (!ok) out8(DMA_MASK, 4 | (dma.n - 4));
+    last_pos = 0;
     bytes_per_s = @as(u64, rate) * 4;
     last_ms = api.millis();
-    running = true;
-    return true;
+    return ok;
 }
 
 // Read twice in case it moves between bytes.
@@ -184,19 +191,25 @@ fn dmaLeft() u32 {
     return prev;
 }
 
-fn update() void {
-    if (!running) return;
+// Where the DMA is, and the bytes since the last look: whole
+// rings too (a long BIOS call), counted by the clock.
+fn progress() struct { pos: u32, bytes: u64 } {
     _ = in8(base + ACK16);
     const left = @min(dmaLeft(), words);
     const pos: u32 = ((words - left) % words) * 2;
     const delta = (pos + buffer_size - last_pos) % buffer_size;
-    // Whole rings since the last look (a long BIOS call), counted
-    // by the clock (all of it played):
     const now = api.millis();
     const expected = (now -| last_ms) * bytes_per_s / 1000;
     const laps = if (expected > delta) (expected - delta + buffer_size / 2) / buffer_size else 0;
     last_ms = now;
-    if (laps > 0) {
+    return .{ .pos = pos, .bytes = delta + laps * buffer_size };
+}
+
+fn update() void {
+    if (!running) return;
+    const now = progress();
+    const pos = now.pos;
+    if (now.bytes >= buffer_size) {
         @memset(buffer[0..buffer_size], 0);
     } else if (pos >= last_pos) {
         @memset(buffer[last_pos..pos], 0);
@@ -205,7 +218,7 @@ fn update() void {
         @memset(buffer[0..pos], 0);
     }
     last_pos = pos;
-    played += delta + laps * buffer_size;
+    played += now.bytes;
 }
 
 fn write(_: ?*anyopaque, data: [*]const u8, len: usize) callconv(drv.cc) usize {
@@ -232,22 +245,93 @@ fn queued(_: ?*anyopaque) callconv(drv.cc) usize {
 }
 
 fn stop(_: ?*anyopaque) callconv(drv.cc) void {
-    if (running) {
-        _ = dspWrite(0xD5); // 16-bit DMA paused
-        _ = dspWrite(0xD9); // auto-init ends
-        out8(DMA_MASK, 4 | (dma.n - 4));
-        _ = in8(base + ACK16);
-        running = false;
-    }
+    if (recording) return;
+    if (running) halt();
+    running = false;
     @memset(buffer[0..buffer_size], 0);
+}
+
+fn halt() void {
+    _ = dspWrite(0xD5); // 16-bit DMA paused
+    _ = dspWrite(0xD9); // auto-init ends
+    out8(DMA_MASK, 4 | (dma.n - 4));
+    _ = in8(base + ACK16);
 }
 
 // Bits 7:3.
 fn setVolume(_: ?*anyopaque, percent: u32) callconv(drv.cc) void {
-    const v: u8 = @intCast(@min(percent, 100) * 31 / 100 << 3);
+    const v = level(percent);
     mixer(0x30, v);
     mixer(0x31, v);
 }
+
+fn level(percent: u32) u8 {
+    const p: u32 = @min(percent, 100);
+    return @intCast(p * 31 / 100 << 3);
+}
+
+// RECORDING
+
+const input_lag = 512; // bytes the card may still hold
+var recording = false;
+var recorded: u64 = 0;
+var input_read: u64 = 0;
+
+fn inputPlugged(_: ?*anyopaque, _: u32) callconv(drv.cc) bool {
+    return true;
+}
+
+fn startInput(_: ?*anyopaque, kind: u32, rate: u32) callconv(drv.cc) bool {
+    if (running or rate < 5000 or rate > 44100) return false;
+    const line = kind == drv.sound_input.line;
+    mixer(0x3C, mixerRead(0x3C) & ~@as(u8, 1)); // the microphone not heard
+    mixer(0x3D, if (line) 0x10 else 1); // into the left channel
+    mixer(0x3E, if (line) 0x08 else 1); // and the right one
+    mixer(0x3F, 0x40); // twice as loud
+    mixer(0x40, 0x40);
+    recorded = 0;
+    input_read = 0;
+    recording = run(dma_record, rate, 0x42, 0xBE);
+    return recording;
+}
+
+fn readInput(_: ?*anyopaque, to: [*]u8, len: usize) callconv(drv.cc) usize {
+    if (!recording) return 0;
+    const now = progress();
+    last_pos = now.pos;
+    recorded += now.bytes;
+    const ready = (recorded -| input_lag) & ~@as(u64, 3);
+    // Read too late, the oldest part is written over:
+    input_read = @max(input_read, ready -| (buffer_size - 8192));
+    const n: usize = @min(len & ~@as(usize, 3), @as(usize, @intCast(ready - input_read)));
+    const at: usize = @intCast(input_read % buffer_size);
+    const first = @min(n, buffer_size - at);
+    @memcpy(to[0..first], buffer[at..][0..first]);
+    @memcpy(to[first..n], buffer[0 .. n - first]);
+    input_read += n;
+    return n;
+}
+
+fn stopInput(_: ?*anyopaque) callconv(drv.cc) void {
+    if (recording) halt();
+    recording = false;
+}
+
+fn setInputVolume(_: ?*anyopaque, percent: u32) callconv(drv.cc) void {
+    const v = level(percent);
+    for ([_]u8{ 0x38, 0x39, 0x3A }) |reg| mixer(reg, v); // line in, microphone
+}
+
+var card_input: drv.SoundInput = .{
+    .inputs = 1 << drv.sound_input.headset | 1 << drv.sound_input.line,
+    .name_len = 0,
+    .name = @splat(0),
+    .plugged = inputPlugged,
+    .start = startInput,
+    .read = readInput,
+    .stop = stopInput,
+    .set_volume = setInputVolume,
+};
 
 var card: drv.SoundCard = .{
     .name_len = 0,
@@ -281,5 +365,8 @@ export fn zdos_driver_init(a: *const drv.Api, dev: *const drv.Device) callconv(d
     var line: [64]u8 = undefined;
     const text = std.fmt.bufPrint(&line, "SB16: DSP {d} at port {X}, DMA {d}\n", .{ major, base, dma.n }) catch "SB16\n";
     api.log(text.ptr, text.len);
+    card_input.name = card.name;
+    card_input.name_len = card.name_len;
+    if (api.slots * @sizeOf(usize) >= @offsetOf(drv.Api, "register_sound_input")) _ = api.register_sound_input(&card_input);
     return api.register_sound(&card);
 }

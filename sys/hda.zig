@@ -3,6 +3,7 @@
 // One stream, a 64 KiB cyclic buffer whose played part is silenced
 // again, so a pause in writing is quiet. No interrupts: ZDOS asks.
 // Speakers off while headphones are plugged (SNDOUTPUT=).
+// Records from a labeled microphone or line input.
 const std = @import("std");
 const builtin = @import("builtin");
 const drv = @import("drv");
@@ -150,6 +151,7 @@ const SD_STS = 0x03;
 const SD_LPIB = 0x04;
 const SD_CBL = 0x08;
 const SD_LVI = 0x0C;
+const SD_FIFOS = 0x10;
 const SD_FMT = 0x12;
 const SD_BDPL = 0x18;
 const SD_BDPU = 0x1C;
@@ -162,6 +164,12 @@ fn waitFor(ms: u64, comptime cond: fn () bool) bool {
         api.delay_us(10);
     }
     return true;
+}
+
+// A register bit seen set (or clear) within 10 ms.
+fn waitBit(off: usize, bit: u8, set: bool) void {
+    const until = api.millis() + 10;
+    while ((r8(off) & bit != 0) != set and api.millis() <= until) api.delay_us(10);
 }
 
 fn physLow(p: usize) u32 {
@@ -318,6 +326,7 @@ fn kind(nid: u32) u32 {
 }
 
 const kind_output = 0;
+const kind_input = 1;
 const kind_mixer = 2;
 const kind_selector = 3;
 const kind_pin = 4;
@@ -447,6 +456,9 @@ fn setupPath(device: u32, pin_caps: u32) u8 {
     return ctl;
 }
 
+var labeled = false; // the codec has line out, speakers, or headphones
+var settled = false; // such a codec is in use
+
 fn setupCodec() bool {
     jack_count = 0;
     speaker_count = 0;
@@ -486,6 +498,7 @@ fn setupCodec() bool {
             const connected = config >> 30 != 1;
             if (pass == 0 and !(connected and device <= 2)) continue;
             if (!findPath(@intCast(nid), 0)) continue;
+            labeled = pass == 0;
             const ctl = setupPath(device, pin_caps);
             addPin(@intCast(nid), device, config, pin_caps, ctl);
             found = true;
@@ -497,6 +510,7 @@ fn setupCodec() bool {
     speakers_on = true;
     phones_on = true;
     plugged = false;
+    findInputs();
     return found and !command_failed;
 }
 
@@ -662,8 +676,14 @@ fn setupStream() bool {
     const outputs = (gcap >> 12) & 0xF;
     if (outputs == 0) return false;
     sd = 0x80 + @as(usize, inputs) * 0x20;
-    const pages = api.alloc_pages(buffer_size / 4096 + 1) orelse return false;
-    buffer = pages;
+    input_sd = if (inputs > 0) 0x80 else 0;
+    buffer = allocBuffer() orelse return false;
+    return true;
+}
+
+// The buffer, then its parts list.
+fn allocBuffer() ?[*]u8 {
+    const pages = api.alloc_pages(buffer_size / 4096 + 1) orelse return null;
     const bdl: [*]volatile u32 = @ptrCast(@alignCast(pages + buffer_size));
     const base = @intFromPtr(pages);
     for (0..parts) |i| {
@@ -673,7 +693,7 @@ fn setupStream() bool {
         bdl[i * 4 + 2] = buffer_size / parts;
         bdl[i * 4 + 3] = 0; // no interrupt
     }
-    return true;
+    return pages;
 }
 
 // Base 48 or 44.1 kHz, multiplier, divisor; the converters'
@@ -694,55 +714,64 @@ const rates = [_]Rate{
 };
 
 fn supported(r: Rate) bool {
-    if (r.hz == 48000) return true;
     for (dacs[0..dac_count]) |d| {
-        const own = nodes[d].caps & (1 << 4) != 0; // format override
-        const pcm = param(codec, if (own) d else afg, 0x0A);
-        if (pcm & (@as(u32, 1) << r.bit) == 0) return false;
+        if (!converts(d, r)) return false;
     }
     return true;
 }
 
+fn converts(nid: u32, r: Rate) bool {
+    if (r.hz == 48000) return true;
+    const own = nodes[nid].caps & (1 << 4) != 0; // format override
+    const pcm = param(codec, if (own) nid else afg, 0x0A);
+    return pcm & (@as(u32, 1) << r.bit) != 0;
+}
+
+fn rateOf(hz: u32) ?Rate {
+    for (rates) |r| {
+        if (r.hz == hz) return r;
+    }
+    return null;
+}
+
+// 16 bits, 2 channels.
+fn formatOf(r: Rate) u16 {
+    return @intCast((r.base << 14) | (r.mult << 11) | (r.div << 8) | (1 << 4) | 1);
+}
+
+fn haltStream(at: usize) void {
+    w8(at + SD_CTL, r8(at + SD_CTL) & ~@as(u8, 0x02));
+    waitBit(at + SD_CTL, 0x02, false);
+}
+
+// Reset, then ready to run over its buffer.
+fn prepareStream(at: usize, buf: [*]u8, format: u16, tag: u8) void {
+    w8(at + SD_CTL, r8(at + SD_CTL) | 0x01);
+    waitBit(at + SD_CTL, 0x01, true);
+    w8(at + SD_CTL, r8(at + SD_CTL) & ~@as(u8, 0x01));
+    waitBit(at + SD_CTL, 0x01, false);
+    @memset(buf[0..buffer_size], 0);
+    const bdl = @intFromPtr(buf) + buffer_size;
+    w32(at + SD_BDPL, physLow(bdl));
+    w32(at + SD_BDPU, physHigh(bdl));
+    w32(at + SD_CBL, buffer_size);
+    w16(at + SD_LVI, parts - 1);
+    w16(at + SD_FMT, format);
+    w8(at + SD_CTL + 2, tag << 4);
+    w8(at + SD_STS, 0x1C); // clear status
+}
+
 fn stopStream() void {
-    const ctl = r8(sd + SD_CTL);
-    w8(sd + SD_CTL, ctl & ~@as(u8, 0x02));
-    _ = waitFor(10, struct {
-        fn f() bool {
-            return r8(sd + SD_CTL) & 0x02 == 0;
-        }
-    }.f);
+    haltStream(sd);
     running = false;
 }
 
 fn start(_: ?*anyopaque, hz: u32) callconv(drv.cc) bool {
-    const r = for (rates) |x| {
-        if (x.hz == hz) break x;
-    } else return false;
+    const r = rateOf(hz) orelse return false;
     if (!supported(r)) return false;
     if (running) stopStream();
-    // Stream reset:
-    w8(sd + SD_CTL, r8(sd + SD_CTL) | 0x01);
-    _ = waitFor(10, struct {
-        fn f() bool {
-            return r8(sd + SD_CTL) & 0x01 != 0;
-        }
-    }.f);
-    w8(sd + SD_CTL, r8(sd + SD_CTL) & ~@as(u8, 0x01));
-    _ = waitFor(10, struct {
-        fn f() bool {
-            return r8(sd + SD_CTL) & 0x01 == 0;
-        }
-    }.f);
-    @memset(buffer[0..buffer_size], 0);
-    const format: u16 = @intCast((r.base << 14) | (r.mult << 11) | (r.div << 8) | (1 << 4) | 1); // 16 bits, 2 channels
-    const bdl = @intFromPtr(buffer) + buffer_size;
-    w32(sd + SD_BDPL, physLow(bdl));
-    w32(sd + SD_BDPU, physHigh(bdl));
-    w32(sd + SD_CBL, buffer_size);
-    w16(sd + SD_LVI, parts - 1);
-    w16(sd + SD_FMT, format);
-    w8(sd + SD_CTL + 2, stream_tag << 4);
-    w8(sd + SD_STS, 0x1C); // clear status
+    const format = formatOf(r);
+    prepareStream(sd, buffer, format, stream_tag);
     for (dacs[0..dac_count]) |d| {
         _ = command(codec, d, 0x2, format);
         _ = command(codec, d, 0x706, stream_tag << 4);
@@ -819,6 +848,214 @@ var card: drv.SoundCard = .{
     .set_volume = setVolume,
 };
 
+// RECORDING
+
+const input_tag = 2;
+const Input = struct {
+    pin: u8,
+    ctl: u8, // in, with microphone bias
+    boost: ?u8, // the pin amp
+    senses: bool,
+    trigger: bool,
+    // From the converter to the pin, the connection taken at each:
+    path: [max_depth]u8,
+    index: [max_depth]u8,
+    len: usize,
+};
+var found_inputs: [4]?Input = @splat(null); // by sound_input value
+var input_sd: usize = 0; // the stream registers (0: none)
+var input_buffer: ?[*]u8 = null;
+var recording: ?*const Input = null;
+var input_last: u32 = 0;
+var recorded: u64 = 0;
+var input_read: u64 = 0;
+var input_lag: u32 = 0; // bytes the controller may still hold
+
+// The first pin a converter reaches, per kind.
+fn findInputs() void {
+    found_inputs = @splat(null);
+    for (first_node..first_node + node_count) |n| {
+        const nid: u8 = @intCast(n);
+        if (kind(nid) != kind_pin) continue;
+        const pin_caps = param(codec, nid, 0x0C);
+        if (pin_caps & (1 << 5) == 0) continue; // not input capable
+        const config = command(codec, nid, 0xF1C, 0);
+        const port = config >> 30;
+        if (port == 1) continue; // nothing connected
+        const mic = (config >> 20) & 0xF == 0xA;
+        if (!mic and (config >> 20) & 0xF != 0x8) continue;
+        const which = if (!mic) drv.sound_input.line else if (port == 2) drv.sound_input.builtin else drv.sound_input.headset;
+        if (found_inputs[which] != null or !reachInput(nid)) continue;
+        found_inputs[which] = .{
+            .pin = nid,
+            .ctl = 0x20 | (if (mic) bias(pin_caps) else 0),
+            .boost = if (mic) micBoost(nid) else null,
+            .senses = port != 2 and pin_caps & (1 << 2) != 0 and (config >> 8) & 1 == 0,
+            .trigger = pin_caps & (1 << 1) != 0,
+            .path = path,
+            .index = path_index,
+            .len = path_len,
+        };
+        // Without bias a headset put in later isn't sensed:
+        const in = &found_inputs[which].?;
+        if (in.senses and labeled) powerPin(in);
+    }
+}
+
+fn powerPin(in: *const Input) void {
+    _ = command(codec, in.pin, 0x705, 0); // D0
+    _ = command(codec, in.pin, 0x707, in.ctl);
+}
+
+// Supply share 80%, 50%, or 100%, as the pin can.
+fn bias(pin_caps: u32) u8 {
+    if (pin_caps & (1 << 12) != 0) return 4;
+    if (pin_caps & (1 << 9) != 0) return 1;
+    if (pin_caps & (1 << 13) != 0) return 5;
+    return 0;
+}
+
+// Up to 20 dB; amp steps count in 0.25 dB.
+fn micBoost(pin: u32) ?u8 {
+    if (nodes[pin].caps & (1 << 1) == 0) return null;
+    const ac = ampCaps(pin, false);
+    const steps = (ac >> 8) & 0x7F;
+    return @as(u8, @intCast(@min((ac & 0x7F) + 80 / (((ac >> 16) & 0x7F) + 1), steps)));
+}
+
+fn reachInput(pin: u32) bool {
+    for (first_node..first_node + node_count) |n| {
+        const digital = nodes[n].caps & (1 << 9) != 0;
+        if (kind(@intCast(n)) == kind_input and !digital and findInputPath(@intCast(n), pin, 0)) return true;
+    }
+    return false;
+}
+
+fn findInputPath(nid: u32, pin: u32, depth: usize) bool {
+    if (depth == max_depth or nid < first_node or nid >= first_node + node_count) return false;
+    path[depth] = @intCast(nid);
+    if (nid == pin) {
+        path_len = depth + 1;
+        return true;
+    }
+    if (depth > 0 and kind(nid) != kind_mixer and kind(nid) != kind_selector) return false;
+    const n = &nodes[nid];
+    for (n.conns[0..n.conn_count], 0..) |c, i| {
+        path_index[depth] = @intCast(i);
+        if (findInputPath(c, pin, depth + 1)) return true;
+    }
+    return false;
+}
+
+fn inputPlugged(_: ?*anyopaque, which: u32) callconv(drv.cc) bool {
+    const in = found_inputs[which] orelse return false;
+    if (!in.senses) return true;
+    if (in.trigger) _ = command(codec, in.pin, 0x709, 0);
+    return command(codec, in.pin, 0xF09, 0) & (1 << 31) != 0;
+}
+
+// Connections chosen, other mixer inputs muted, the pin on.
+fn openInput(in: *const Input) void {
+    for (in.path[0 .. in.len - 1], in.index[0 .. in.len - 1]) |nid, index| {
+        _ = command(codec, nid, 0x705, 0); // power D0
+        const caps = nodes[nid].caps;
+        if (kind(nid) == kind_mixer) {
+            if (caps & (1 << 1) != 0) {
+                const unity = ampCaps(nid, false) & 0x7F;
+                for (0..nodes[nid].conn_count) |i| setAmp(nid, false, @intCast(i), unity, i != index);
+            }
+        } else {
+            if (nodes[nid].conn_count > 1) _ = command(codec, nid, 0x701, index);
+            if (caps & (1 << 1) != 0) setAmp(nid, false, index, ampCaps(nid, false) & 0x7F, false);
+        }
+        if (caps & (1 << 2) != 0) setAmp(nid, true, 0, ampCaps(nid, true) & 0x7F, false);
+    }
+    powerPin(in);
+    if (in.boost) |b| setAmp(in.pin, false, 0, b, false);
+}
+
+fn startInput(_: ?*anyopaque, which: u32, hz: u32) callconv(drv.cc) bool {
+    if (found_inputs[which] == null) return false;
+    const in = &found_inputs[which].?;
+    const r = rateOf(hz) orelse return false;
+    const adc = in.path[0];
+    if (!converts(adc, r)) return false;
+    if (input_buffer == null) input_buffer = allocBuffer();
+    const buf = input_buffer orelse return false;
+    stopInput(null);
+    openInput(in);
+    const format = formatOf(r);
+    prepareStream(input_sd, buf, format, input_tag);
+    _ = command(codec, adc, 0x2, format);
+    _ = command(codec, adc, 0x706, input_tag << 4);
+    input_last = 0;
+    recorded = 0;
+    input_read = 0;
+    input_lag = std.math.clamp(@as(u32, r16(input_sd + SD_FIFOS)) + 1, 512, 4096);
+    w8(input_sd + SD_CTL, r8(input_sd + SD_CTL) | 0x02); // run
+    recording = in;
+    return true;
+}
+
+fn readInput(_: ?*anyopaque, to: [*]u8, len: usize) callconv(drv.cc) usize {
+    const buf = input_buffer orelse return 0;
+    if (recording == null) return 0;
+    const pos = r32(input_sd + SD_LPIB) % buffer_size;
+    recorded += (pos + buffer_size - input_last) % buffer_size;
+    input_last = pos;
+    const ready = (recorded -| input_lag) & ~@as(u64, 3);
+    // Read too late, the oldest part is written over:
+    input_read = @max(input_read, ready -| (buffer_size - 2 * 4096));
+    const n: usize = @min(len & ~@as(usize, 3), @as(usize, @intCast(ready - input_read)));
+    const at: usize = @intCast(input_read % buffer_size);
+    const first = @min(n, buffer_size - at);
+    @memcpy(to[0..first], buf[at..][0..first]);
+    @memcpy(to[first..n], buf[0 .. n - first]);
+    input_read += n;
+    return n;
+}
+
+fn stopInput(_: ?*anyopaque) callconv(drv.cc) void {
+    const in = recording orelse return;
+    haltStream(input_sd);
+    _ = command(codec, in.path[0], 0x706, 0);
+    if (!in.senses) _ = command(codec, in.pin, 0x707, 0);
+    recording = null;
+}
+
+// The first amp with steps from the converter on.
+fn setInputVolume(_: ?*anyopaque, percent: u32) callconv(drv.cc) void {
+    const in = recording orelse return;
+    for (in.path[0 .. in.len - 1], in.index[0 .. in.len - 1]) |nid, index| {
+        if (nodes[nid].caps & (1 << 1) == 0) continue;
+        const steps = (ampCaps(nid, false) >> 8) & 0x7F;
+        if (steps == 0) continue;
+        return setAmp(nid, false, index, steps * @min(percent, 100) / 100, percent == 0);
+    }
+}
+
+var card_input: drv.SoundInput = .{
+    .inputs = 0,
+    .name_len = 0,
+    .name = @splat(0),
+    .plugged = inputPlugged,
+    .start = startInput,
+    .read = readInput,
+    .stop = stopInput,
+    .set_volume = setInputVolume,
+};
+
+fn registerInput() bool {
+    if (input_sd == 0 or api.slots * @sizeOf(usize) < @offsetOf(drv.Api, "register_sound_input")) return false;
+    card_input.inputs = 0;
+    for (&found_inputs, 0..) |*in, i| {
+        if (in.* != null) card_input.inputs |= @as(u32, 1) << @intCast(i);
+    }
+    card_input.name = card.name;
+    card_input.name_len = card.name_len;
+    return card_input.inputs != 0 and api.register_sound_input(&card_input);
+}
+
 fn fail(why: []const u8) bool {
     var line: [96]u8 = undefined;
     const text = std.fmt.bufPrint(&line, "HDA: {s}\n", .{why}) catch return false;
@@ -827,6 +1064,8 @@ fn fail(why: []const u8) bool {
 }
 
 export fn zdos_driver_init(a: *const drv.Api, dev: *const drv.Device) callconv(drv.cc) bool {
+    // One controller, rather the one with labeled outputs than HDMI:
+    if (settled) return false;
     api = a;
     const bar = dev.bars[0];
     if (bar == 0 or bar & 1 != 0) return false; // memory registers only
@@ -854,13 +1093,16 @@ export fn zdos_driver_init(a: *const drv.Api, dev: *const drv.Device) callconv(d
         w8(RIRBCTL, 0);
         return fail(if (!ok) (if (command_failed) "the codec doesn't answer" else "no output pin with a path to a converter") else "no output stream or memory");
     }
+    settled = labeled;
     var buf: [64]u8 = undefined;
     const name = std.fmt.bufPrint(&buf, "HD Audio {X:0>4}:{X:0>4}", .{ dev.vendor, dev.device }) catch "HD Audio";
     @memcpy(card.name[0..name.len], name);
     card.name_len = @intCast(name.len);
     var line: [96]u8 = undefined;
     const jack = if (jack_count > 0) ", headphones sensed" else "";
-    const text = std.fmt.bufPrint(&line, "HDA: codec {d}, {d} output path(s){s}\n", .{ codec, dac_count, jack }) catch "HDA\n";
+    const records = registerInput();
+    const mic = if (records) ", records" else "";
+    const text = std.fmt.bufPrint(&line, "HDA: codec {d}, {d} output path(s){s}{s}\n", .{ codec, dac_count, jack, mic }) catch "HDA\n";
     api.log(text.ptr, text.len);
-    return api.register_sound(&card);
+    return api.register_sound(&card) or records;
 }

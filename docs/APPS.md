@@ -28,6 +28,7 @@ The applications that come with ZDOS, in `C:\APPS`, and the scripts in `C:\SCRIP
 [PING](NETWORK.md#tools)  
 [PLAY](#play)  
 [POSIXTEST](#posixtest)  
+[REC](#rec)  
 [RTLAT](#rtlat)  
 [SCP](SSH.md#client)  
 [SFTP](#sftp)  
@@ -137,6 +138,10 @@ Saving rewrites only the paragraphs that changed; everything else in the file st
 
 `POSIXTEST [net [HOST] | net -L [ADDRESS]]` (`apps/posix/posixtest.c`): tests the C SDK's POSIX layer: tasks, threads, signals, pipes, terminals; what an edition lacks is skipped. `net` (lowercase) tests the C library's sockets against `tests/net/net-tests.py`'s servers, `net -L` on the loopback. The exit code is the number of failures.
 
+## REC
+
+`REC [-y] file.wav [seconds] [rate] [mono] [input]`: records to a 16-bit WAV file, stereo at 48000 Hz unless told otherwise, for that many seconds or until Ctrl+C (0 or none). It asks before it overwrites a file, not with `-y`. Without a file it lists the inputs; the one used by default and the recording volume are set in Settings or `SYSTEM.CFG` ([CONFIG](CONFIG.md#sound)). Metal and BIOS editions, with a card or USB microphone that records.
+
 ## RTLAT
 
 `RTLAT [-t THREADS] [-i US] [-l LOOPS] [-p PRIO] [-r] [-a CORE] [-h US] [-q] [-N]`: how late periodic wake-ups run, as Linux's cyclictest (see [Real-Time](REALTIME.md)). Times are in microseconds, with `-N` in nanoseconds.
@@ -175,7 +180,7 @@ With wildcards (`TAR C -gz DOCS\*.MD`) the matching files go into one `ARCHIVE.T
 
 ## VOLUME
 
-`VOLUME [0-100]`: shows or sets the sound card's output volume, for every program.
+`VOLUME [-R] [0-100]`: shows or sets the sound card's output volume, for every program, or with `-R` the recording volume. Both last until the next start; Settings saves them.
 
 ## ZC
 

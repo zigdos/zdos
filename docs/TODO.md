@@ -18,6 +18,7 @@
 - [x] `GROUPADD`, `GROUPDEL`.
 - [ ] Real and retro hardware tests: Pentium II / III / IV; ARM64; network cards, HDA codecs, USB hubs.
 - [ ] `/dev` as a folder (`ls /dev`).
+- [ ] Power saving: CPU, screen, battery indicator, chips.
 
 ## Screen and input
 - [x] Graphical user interface.
@@ -32,7 +33,7 @@
 - [ ] virtio-sound (ARM64 on QEMU); ES1370 / ES1371, Trident.
 - [x] HDA on real machines: Realtek ALC, headphone jacks.
 - [ ] HDA quirks: GPIO amplifiers, pin fixups.
-- [ ] Sound recording.
+- [x] Sound recording.
 
 ## Disks and file systems
 - [ ] Cache sizes in SYSTEM.CFG - under consideration.

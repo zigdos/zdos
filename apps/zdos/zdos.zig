@@ -49,6 +49,7 @@ pub const gdi = @import("gdi/gdi.zig");
 pub const zwin = @import("zwin.zig");
 pub const gfx = @import("gfx.zig");
 pub const display = @import("display.zig");
+pub const sound = @import("sound.zig");
 pub const system = @import("system.zig");
 pub const net = @import("net.zig");
 pub const freetype = @import("freetype.zig");

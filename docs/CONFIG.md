@@ -62,6 +62,8 @@ Every `NAME=value` line becomes a global variable, so batch files and programs s
 
 `SNDOUTPUT=` is where an HDA card plays: `auto` (default) turns the speakers off while headphones are plugged, `both` plays on both, and `headphones` or `speakers` on that one only (on the other where the card lacks it).
 
+`SNDINPUT=` is the input programs record unless they choose one: `auto` (default) takes one that is plugged in when the recording starts, in this order: USB microphones (`usb`), headset or microphone jacks (`headset`), built-in microphones (`builtin`), and line inputs (`line`). `REC` without a file lists the inputs there are; a second headset is `headset2`, and so on. `RECVOLUME=` (0-100, default 60) is the recording volume at startup; `VOLUME -R` changes it later. A change in Settings applies to the next recording, the volume at once.
+
 ## Files and users
 
 `TEMP=` names the folder for temporary files, which POSIX programs see as `/tmp` (`C:\TEMP` if unset).

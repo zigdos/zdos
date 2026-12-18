@@ -23,6 +23,7 @@ const drivers = @import("drivers.zig");
 const hotplug = @import("hotplug.zig");
 const serial = @import("serial.zig");
 const sound = @import("sound.zig");
+const record = @import("record.zig");
 
 var interpreter_buf: [fs.max_path + 2]u8 = undefined;
 var interpreter: []const u8 = ""; // full path, "C:\APPS\COMMAND.APP"
@@ -69,6 +70,13 @@ pub fn run() noreturn {
     }
     if (env.get("SNDOUTPUT")) |v| {
         if (!sound.startOutput(v)) con.printf("SYSTEM.CFG: SNDOUTPUT={s}: auto, both, headphones, or speakers\n", .{v});
+    }
+    if (env.get("SNDINPUT")) |v| {
+        if (!record.startInput(v)) con.printf("SYSTEM.CFG: SNDINPUT={s}: auto or an input\n", .{v});
+    }
+    if (env.get("RECVOLUME")) |v| {
+        const p = std.fmt.parseInt(u32, std.mem.trim(u8, v, " \t%"), 10) catch 101;
+        if (p > 100) con.printf("SYSTEM.CFG: RECVOLUME={s}: a number 0-100\n", .{v}) else record.startVolume(p);
     }
     if (env.get("IRQPRIO")) |v| {
         const p = std.fmt.parseInt(u8, std.mem.trim(u8, v, " \t"), 10) catch 255;

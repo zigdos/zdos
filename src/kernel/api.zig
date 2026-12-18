@@ -23,6 +23,7 @@ const Term = @import("term.zig").Term;
 const scrollback = @import("scrollback.zig");
 const libraries = @import("libraries.zig");
 const sound = @import("sound.zig");
+const record = @import("record.zig");
 const services = @import("services.zig");
 const rtheap = @import("rtheap.zig");
 const queues = @import("events.zig");
@@ -548,6 +549,16 @@ const sound_group: abi.SoundApi = .{
     .set_output = soundSetOutput,
     .output = soundOutput,
     .reserved_samples = @splat(&notSupported),
+    .open_input = soundOpenInput,
+    .read = soundRead,
+    .available = soundAvailable,
+    .set_input_volume = soundSetInputVolume,
+    .input_volume = soundInputVolume,
+    .set_input = soundSetInput,
+    .input = soundInput,
+    .input_info = soundInputInfo,
+    .recorded_input = soundRecordedInput,
+    .reserved_recording = @splat(&notSupported),
 };
 
 const services_group: abi.ServicesApi = .{
@@ -1280,13 +1291,14 @@ fn soundBeep(hz: u32, ms: u32) callconv(abi.cc) bool {
     return soundTone(0);
 }
 
-fn soundError(err: sound.Error) abi.ErrorCode {
+fn soundError(err: record.Error) abi.ErrorCode {
     return switch (err) {
         error.NotSupported => .not_supported,
         error.InvalidArgument => .invalid_argument,
         error.AccessDenied => .access_denied,
         error.InvalidHandle => .invalid_handle,
         error.OutOfMemory => .out_of_memory,
+        error.NotConnected => .not_connected,
     };
 }
 
@@ -1315,7 +1327,8 @@ fn soundQueued(handle: i32) callconv(abi.cc) usize {
 }
 
 fn soundClose(handle: i32, drop: bool) callconv(abi.cc) void {
-    sound.close(prog(), handle, drop) catch |err| {
+    const closed: record.Error!void = if (record.owns(handle)) record.close(prog(), handle) else sound.close(prog(), handle, drop);
+    closed catch |err| {
         errorSlot().* = soundError(err);
         return;
     };
@@ -1355,6 +1368,68 @@ fn soundOutput() callconv(abi.cc) i32 {
     const v = sound.getOutput() catch |err| return failInt(soundError(err));
     errorSlot().* = .none;
     return @intCast(v);
+}
+
+fn soundOpenInput(id: [*]const u8, id_len: usize, rate: u32, channels: u32, bits: u32) callconv(abi.cc) i32 {
+    const h = record.open(prog(), id[0..id_len], rate, channels, bits) catch |err| return failInt(soundError(err));
+    errorSlot().* = .none;
+    return h;
+}
+
+fn soundRead(handle: i32, buf: [*]u8, len: usize) callconv(abi.cc) isize {
+    const n = record.read(prog(), handle, buf[0..len]) catch |err| {
+        errorSlot().* = soundError(err);
+        return -1;
+    };
+    errorSlot().* = .none;
+    return @intCast(n);
+}
+
+fn soundAvailable(handle: i32) callconv(abi.cc) usize {
+    const n = record.available(prog(), handle) catch |err| {
+        errorSlot().* = soundError(err);
+        return 0;
+    };
+    errorSlot().* = .none;
+    return n;
+}
+
+fn soundSetInputVolume(percent: u32) callconv(abi.cc) bool {
+    record.setVolume(percent) catch |err| return fail(soundError(err));
+    errorSlot().* = .none;
+    return true;
+}
+
+fn soundInputVolume() callconv(abi.cc) i32 {
+    const v = record.getVolume() catch |err| return failInt(soundError(err));
+    errorSlot().* = .none;
+    return @intCast(v);
+}
+
+fn soundSetInput(id: [*]const u8, len: usize) callconv(abi.cc) bool {
+    record.setInput(id[0..len]) catch |err| return fail(soundError(err));
+    errorSlot().* = .none;
+    return true;
+}
+
+fn soundInput(buf: [*]u8, max: usize) callconv(abi.cc) i32 {
+    const id = record.getInput() catch |err| return failInt(soundError(err));
+    const n = @min(id.len, max);
+    @memcpy(buf[0..n], id[0..n]);
+    errorSlot().* = .none;
+    return @intCast(n);
+}
+
+fn soundInputInfo(index: u32, out: *abi.SoundInputInfo) callconv(abi.cc) bool {
+    if (!record.info(index, out)) return fail(.not_found);
+    errorSlot().* = .none;
+    return true;
+}
+
+fn soundRecordedInput(handle: i32, out: *abi.SoundInputInfo) callconv(abi.cc) bool {
+    record.recordedInput(prog(), handle, out) catch |err| return fail(soundError(err));
+    errorSlot().* = .none;
+    return true;
 }
 
 fn soundVolume() callconv(abi.cc) i32 {
@@ -1503,6 +1578,7 @@ pub fn end(p: *Program) void {
         speaker_owner = null;
     }
     sound.programEnded(p);
+    record.programEnded(p);
     // Its redirections end, before the files and pipes they use are closed
     tasks.world().input = p.start_input;
     tasks.world().output = p.start_output;

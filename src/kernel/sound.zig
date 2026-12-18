@@ -12,14 +12,15 @@ const drivers = @import("drivers.zig");
 const perm = @import("perm.zig");
 const tasks = @import("tasks.zig");
 const platform = @import("../platform.zig");
+const record = @import("record.zig");
 
 pub const Error = error{ NotSupported, InvalidArgument, AccessDenied, InvalidHandle, OutOfMemory };
 
-const Frame = [2]i16;
+pub const Frame = [2]i16;
 
 const max_streams = 16;
 const ring_ms = 340; // a stream ring holds this much
-const window_frames = 2048; // a resampler input window
+pub const window_frames = 2048; // a resampler input window
 const period_ns = 5_000_000; // with one stream twice that
 const lead_ms = 340; // the card ahead at most
 const lead_bytes = 60 * 1024; // within its 64 KiB buffer
@@ -52,7 +53,7 @@ var start_waiters: tasks.WaitQueue = .{};
 
 // THE STREAMS (KERNEL LOCK)
 
-const Resampler = struct {
+pub const Resampler = struct {
     on: bool = false,
     window: [*]Frame = undefined,
     count: usize = 0, // frames in the window
@@ -63,6 +64,12 @@ const Resampler = struct {
     reach: usize = 0, // taps each side of pos
     scale: u64 = 0, // table entries per frame, 16.16
     gain: i64 = 0, // the cutoff, 16.16
+
+    pub fn advance(r: *Resampler) void {
+        const f, const carry = @addWithOverflow(r.frac, r.step_frac);
+        r.frac = f;
+        r.pos += r.step_int + carry;
+    }
 };
 
 const Stream = struct {
@@ -148,13 +155,18 @@ pub fn open(program: *const anyopaque, rate: u32, channels: u32, bits: u32) Erro
             .live = true,
             .end = head,
         };
-        if (resampled) setupResampler(s, @ptrCast(@alignCast(pages + ring_bytes)));
+        if (resampled) setupResampler(&s.rs, rate, out_rate, @ptrCast(@alignCast(pages + ring_bytes)));
         live_count += 1;
     }
+    wakeTask();
+    return @intCast((s.gen & 0x7F_FFFF) << 8 | (slot + 1));
+}
+
+// A card plays or records from now on
+pub fn wakeTask() void {
     if (!task_started) task_started = tasks.kernelTask(&mixMain, 0, "SOUND", 20) != null;
     _ = starts.fetchAdd(1, .acq_rel);
     tasks.wake(&start_waiters);
-    return @intCast((s.gen & 0x7F_FFFF) << 8 | (slot + 1));
 }
 
 // MIXER=false: others refused, own stream replaced
@@ -263,7 +275,7 @@ fn fill(s: *Stream, data: []const u8) usize {
 
 // A wait with the kernel lock given up: else the console, keys
 // (Ctrl+C), and other threads of the program wait as long
-fn pause(ms: u32) bool {
+pub fn pause(ms: u32) bool {
     const held = tasks.dropKernel();
     defer if (held) {
         _ = tasks.enterKernel();
@@ -527,11 +539,11 @@ fn besselI0(x: f64) f64 {
     return sum;
 }
 
-fn setupResampler(s: *Stream, window: [*]Frame) void {
-    const fc: u64 = if (out_rate < s.in_rate) @as(u64, cutoff_q16) * out_rate / s.in_rate else cutoff_q16;
-    const step = (@as(u64, s.in_rate) << 32) / out_rate;
+pub fn setupResampler(r: *Resampler, from: u32, to: u32, window: [*]Frame) void {
+    const fc: u64 = if (to < from) @as(u64, cutoff_q16) * to / from else cutoff_q16;
+    const step = (@as(u64, from) << 32) / to;
     const reach: usize = @intCast((crossings << 16) / fc + 1);
-    s.rs = .{
+    r.* = .{
         .on = true,
         .window = window,
         // Zeros before the first frame:
@@ -554,9 +566,7 @@ fn resample(s: *Stream) void {
     const rd = s.rd.load(.acquire);
     while (r.pos + r.reach < r.count and wr -% rd < s.cap) : (wr +%= 1) {
         s.ring[wr & (s.cap - 1)] = filter(r);
-        const f, const carry = @addWithOverflow(r.frac, r.step_frac);
-        r.frac = f;
-        r.pos += r.step_int + carry;
+        r.advance();
     }
     s.wr.store(wr, .release);
 }
@@ -564,7 +574,7 @@ fn resample(s: *Stream) void {
 // The output at pos.frac: the taps each side, weighted by
 // the table at their distance (scaled by the cutoff); the
 // table position u (16.16) steps by scale per tap
-fn filter(r: *const Resampler) Frame {
+pub fn filter(r: *const Resampler) Frame {
     const part: u64 = r.frac >> 16;
     const scale: u32 = @intCast(r.scale);
     var sum = [2]i64{ 0, 0 };
@@ -592,7 +602,7 @@ fn filter(r: *const Resampler) Frame {
 }
 
 // Frames before the first tap still needed leave the window
-fn compact(r: *Resampler) void {
+pub fn compact(r: *Resampler) void {
     const from = @min(r.pos + 1 - r.reach, r.count);
     if (from == 0) return;
     const n = r.count - from;
@@ -714,10 +724,11 @@ fn mixMain(_: usize) callconv(.c) noreturn {
         const seen = starts.load(.acquire);
         tasks.soundLock();
         const mode = tick();
+        const recording = record.tick();
         tasks.soundUnlock();
         // Until a program opens the card (no wake-up lost: the
         // count is checked again before sleeping):
-        if (mode == .off) {
+        if (mode == .off and !recording) {
             _ = tasks.waitObjectSince(&start_waiters, null, &starts, seen);
             next = platform.clock.nanos();
             continue;

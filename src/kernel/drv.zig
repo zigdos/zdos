@@ -86,6 +86,27 @@ pub const SoundCard = extern struct {
     set_volume: *const fn (ctx: ?*anyopaque, percent: u32) callconv(cc) void,
 };
 
+// A card that records, one input at a time: 16-bit
+// signed stereo samples in. Called under the sound lock.
+pub const SoundInput = extern struct {
+    ctx: ?*anyopaque = null,
+    // Bit 1 << sound_input value for each input the card has
+    inputs: u32,
+    name_len: u32,
+    name: [32]u8,
+    // Something is in the input jack (true where the card
+    // can't tell); false too once the device is gone
+    plugged: *const fn (ctx: ?*anyopaque, kind: u32) callconv(cc) bool,
+    // Recording at rate Hz: false if the card can't (then ZDOS
+    // asks for 48000, 44100, 32000, 16000, and 8000)
+    start: *const fn (ctx: ?*anyopaque, kind: u32, rate: u32) callconv(cc) bool,
+    // Up to len recorded bytes into buf: their count (0: none yet)
+    read: *const fn (ctx: ?*anyopaque, buf: [*]u8, len: usize) callconv(cc) usize,
+    stop: *const fn (ctx: ?*anyopaque) callconv(cc) void,
+    // 0-100, while recording
+    set_volume: *const fn (ctx: ?*anyopaque, percent: u32) callconv(cc) void,
+};
+
 // An interrupt's handler (attach_interrupt): runs with
 // interrupts off, on core 0. It may only look at its device and
 // quiet it, then say whether the interrupt was the device's
@@ -159,9 +180,12 @@ pub const Api = extern struct {
     // SNDOUTPUT=: a sound_output value, asked by sound cards
     // with speakers and headphones (it changes while they play)
     sound_output: *const fn () callconv(cc) u32,
+    // A card that records: each call adds one (up to 8)
+    register_sound_input: *const fn (input: *const SoundInput) callconv(cc) bool,
 };
 
 pub const sound_output = abi.sound_output;
+pub const sound_input = abi.sound_input;
 
 // FILE SYSTEMS
 // A file system driver names what it reads in zdos_driver_ids:

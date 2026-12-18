@@ -1,4 +1,5 @@
-// VOLUME [0-100]: the sound card's output volume, for every program
+// VOLUME [-R] [0-100]: the sound card's output volume, for every
+// program, or the recording volume (-R)
 const std = @import("std");
 const zdos = @import("zdos/zdos.zig");
 const sound = @import("zdos/sound.zig");
@@ -7,23 +8,37 @@ comptime {
     _ = zdos;
 }
 
+pub const zdos_file_version = [4]u8{ 0, 4, 0, 0 };
+
 pub fn main(args: []const u8) u8 {
-    const arg = std.mem.trim(u8, args, " \t");
-    if (arg.len > 0) {
-        const percent = std.fmt.parseInt(u32, std.mem.trimRight(u8, arg, "%"), 10) catch 101;
-        if (percent > 100) {
-            zdos.print("Usage: VOLUME [0-100]\n");
-            return 1;
+    var words = std.mem.tokenizeAny(u8, args, " \t");
+    var recording = false;
+    var level: ?u32 = null;
+    while (words.next()) |w| {
+        if (std.ascii.eqlIgnoreCase(w, "-r")) {
+            recording = true;
+            continue;
         }
-        sound.setVolume(percent) catch |err| {
-            zdos.printf("VOLUME: {s}\n", .{if (err == error.NotSupported) "no sound card" else zdos.message(err)});
-            return 1;
-        };
+        const percent = std.fmt.parseInt(u32, std.mem.trimRight(u8, w, "%"), 10) catch 101;
+        if (percent > 100 or level != null) return usage();
+        level = percent;
     }
-    const v = sound.volume() orelse {
-        zdos.print("VOLUME: no sound card\n");
-        return 1;
-    };
-    zdos.printf("Volume {d}%\n", .{v});
+    const none = if (recording) "no sound card that records" else "no sound card";
+    if (level) |percent| {
+        const set = if (recording) sound.setInputVolume(percent) else sound.setVolume(percent);
+        set catch |err| return failed(if (err == error.NotSupported) none else zdos.message(err));
+    }
+    const now = (if (recording) sound.inputVolume() else sound.volume()) orelse return failed(none);
+    zdos.printf("{s} {d}%\n", .{ if (recording) "Recording volume" else "Volume", now });
     return 0;
+}
+
+fn usage() u8 {
+    zdos.print("Usage: VOLUME [-R] [0-100]\n  -R: the recording volume\n");
+    return 1;
+}
+
+fn failed(why: []const u8) u8 {
+    zdos.printf("VOLUME: {s}\n", .{why});
+    return 1;
 }

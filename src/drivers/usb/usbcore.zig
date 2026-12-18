@@ -8,6 +8,7 @@ pub const mouse = @import("usbmouse.zig");
 pub const keyboard = @import("usbkbd.zig");
 pub const storage = @import("usbstorage.zig");
 pub const serial = @import("usbserial.zig");
+pub const audio = @import("usbaudio.zig");
 
 pub const AttachedDeviceType = enum {
     none,
@@ -15,6 +16,7 @@ pub const AttachedDeviceType = enum {
     keyboard,
     storage,
     serial,
+    microphone,
     hub,
     composite,
 };
@@ -27,6 +29,7 @@ pub const InterfaceDriverInstance = union(AttachedDeviceType) {
     keyboard: keyboard.UsbKeyboardDriver,
     storage: storage.UsbStorageDriver,
     serial: serial.UsbSerialDriver,
+    microphone: audio.Mic,
     hub: void,
     composite: void,
 };
@@ -133,6 +136,8 @@ pub const UsbCoreManager = struct {
     /// Serial adapters' buffers (serial.UsbSerialDriver.buf)
     serial_bufs: [MaxSerial]serial.Buffers = undefined,
     serial_used: [MaxSerial]bool = @splat(false),
+    /// The configuration descriptor being read
+    cfg_buf: [4096]u8 align(64) = undefined,
 
     /// Called for every key press/release (PC set-1 scancode,
     /// 0xE0xx for extended keys).
@@ -224,6 +229,7 @@ pub const UsbCoreManager = struct {
             if (self.slots[s].port != 0 and self.slots[s].parent_slot == slot) self.detachSlot(driver, s);
         }
         driver.disableSlot(slot) catch {};
+        driver.forgetIso(slot, 0);
         const t = &self.slots[slot];
         var had_serial = false;
         for (t.interfaces[0..t.interface_count]) |*i| {
@@ -385,11 +391,11 @@ pub const UsbCoreManager = struct {
 
         // 3. Configuration descriptor: 9 bytes
         // for wTotalLength, then the whole thing.
-        var cfg: [512]u8 align(8) = [_]u8{0} ** 512;
-        try self.executeControlTransfer(driver, slot_id, 0x80, 0x06, 0x0200, 0, &cfg, 9);
-        const total: usize = @min(rd16(&cfg, 2), cfg.len);
+        const cfg = &self.cfg_buf;
+        try self.executeControlTransfer(driver, slot_id, 0x80, 0x06, 0x0200, 0, cfg, 9);
+        const total: usize = @min(rd16(cfg, 2), cfg.len);
         const config_value = cfg[5];
-        if (total > 9) try self.executeControlTransfer(driver, slot_id, 0x80, 0x06, 0x0200, 0, &cfg, @intCast(total));
+        if (total > 9) try self.executeControlTransfer(driver, slot_id, 0x80, 0x06, 0x0200, 0, cfg, @intCast(total));
 
         // 4. Walk descriptors, bind drivers,
         // collect the endpoints to configure.
@@ -431,7 +437,7 @@ pub const UsbCoreManager = struct {
                 0x21 => if (cur) |idx| { // HID: the report descriptor's length
                     switch (tracker.interfaces[idx]) {
                         .mouse => |*m_drv| if (len >= 9 and cfg[off + 6] == 0x22) {
-                            m_drv.report_desc_len = rd16(&cfg, off + 7);
+                            m_drv.report_desc_len = rd16(cfg, off + 7);
                         },
                         else => {},
                     }
@@ -443,7 +449,7 @@ pub const UsbCoreManager = struct {
                             .descriptor_type = cfg[off + 1],
                             .endpoint_address = cfg[off + 2],
                             .attributes = cfg[off + 3],
-                            .max_packet_size = rd16(&cfg, off + 4),
+                            .max_packet_size = rd16(cfg, off + 4),
                             .interval = cfg[off + 6],
                         };
                         const is_in = (ep.endpoint_address & 0x80) != 0;
@@ -503,7 +509,7 @@ pub const UsbCoreManager = struct {
                                     tracker.endpoint_types[idx] = 2;
                                     tracker.endpoint_dci[idx] = sd.in_dci;
                                     setups[n_setups] = .{ .dci = sd.in_dci, .ep_type = xhci.xhciEndpointType(2, true), .max_packet_size = sd.in_mps, .interval = 0 };
-                                    setups[n_setups + 1] = .{ .dci = sd.out_dci, .ep_type = xhci.xhciEndpointType(2, false), .max_packet_size = serialOutMps(&cfg, total, sd.out_dci), .interval = 0 };
+                                    setups[n_setups + 1] = .{ .dci = sd.out_dci, .ep_type = xhci.xhciEndpointType(2, false), .max_packet_size = serialOutMps(cfg, total, sd.out_dci), .interval = 0 };
                                     n_setups += 2;
                                 }
                             },
@@ -548,6 +554,17 @@ pub const UsbCoreManager = struct {
                 else => {},
             }
             off += len;
+        }
+
+        // A microphone (its endpoint is added when it records):
+        if (tracker.speed != .super and tracker.interface_count < MaxInterfacesPerSlot) {
+            if (audio.parse(cfg[0..total])) |mic| {
+                tracker.interfaces[tracker.interface_count] = .{ .microphone = mic };
+                tracker.interface_numbers[tracker.interface_count] = mic.iface;
+                tracker.endpoint_dci[tracker.interface_count] = 0;
+                tracker.interface_count += 1;
+                tracker.device_type = if (tracker.interface_count > 1) .composite else .microphone;
+            }
         }
 
         // 5. Configure Endpoint first, then SET_CONFIGURATION.

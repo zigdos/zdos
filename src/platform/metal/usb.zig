@@ -215,6 +215,17 @@ fn takeEvents(ctx: ?*anyopaque) void {
     if (news) hotplug_wake.?();
 }
 
+// Events taken now by a task that doesn't hold the controllers,
+// unless code holds them (it takes them itself)
+pub fn drain(i: usize) void {
+    if (i < controller_count) takeEvents(&controllers[i]);
+}
+
+// The hot-plug task has something to do
+pub fn wakeHotplug() void {
+    if (hotplug_wake) |wake| wake();
+}
+
 fn signalReleased() void {
     const s = platform.switching.disable();
     defer platform.switching.restore(s);

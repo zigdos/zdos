@@ -1631,7 +1631,7 @@ pub fn screenUnlock() void {
 }
 
 // THE SOUND LOCK
-// The sound card and the mix (sound.zig): the SOUND task
+// The sound cards (sound.zig, record.zig): the SOUND task
 // takes it alone, sound calls inside the kernel lock, so the
 // mix never waits for the kernel lock.
 

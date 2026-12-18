@@ -11,6 +11,7 @@ const builtin = @import("builtin");
 
 pub const MaxSlots = 32;
 pub const RingSize = 64;
+pub const EventRingSize = 256; // a page: never across a 64 KB boundary
 pub const EndpointRingsPerSlot = 4;
 pub const MaxScratchpads = 32;
 
@@ -210,6 +211,7 @@ pub const TRB_NORMAL: u32 = 1;
 pub const TRB_SETUP: u32 = 2;
 pub const TRB_DATA: u32 = 3;
 pub const TRB_STATUS: u32 = 4;
+pub const TRB_ISOCH: u32 = 5;
 pub const TRB_LINK: u32 = 6;
 pub const TRB_ENABLE_SLOT: u32 = 9;
 pub const TRB_DISABLE_SLOT: u32 = 10;
@@ -217,6 +219,7 @@ pub const TRB_ADDRESS_DEVICE: u32 = 11;
 pub const TRB_CONFIGURE_ENDPOINT: u32 = 12;
 pub const TRB_EVALUATE_CONTEXT: u32 = 13;
 pub const TRB_RESET_ENDPOINT: u32 = 14;
+pub const TRB_STOP_ENDPOINT: u32 = 15;
 pub const TRB_SET_TR_DEQUEUE: u32 = 16;
 pub const TRB_TRANSFER_EVENT: u32 = 32;
 pub const TRB_CMD_COMPLETION: u32 = 33;
@@ -228,6 +231,8 @@ pub const TRB_ISP: u32 = 1 << 2; // interrupt on short packet
 pub const TRB_IOC: u32 = 1 << 5; // interrupt on completion
 pub const TRB_IDT: u32 = 1 << 6; // immediate data (setup stage)
 pub const TRB_DIR_IN: u32 = 1 << 16;
+pub const TRB_BEI: u32 = 1 << 9; // its event raises no interrupt
+pub const TRB_SIA: u32 = 1 << 31; // isochronous: as soon as possible
 
 /// Generic TRB: dword0-1 parameter, dword2 status, dword3
 /// control (bit0 cycle, bits 15:10 TRB
@@ -286,7 +291,7 @@ pub const TrbRing = struct {
 };
 
 pub const EventRing = struct {
-    trbs: [RingSize]Trb align(1024),
+    trbs: [EventRingSize]Trb align(4096),
     dequeue: u32,
     cycle: u1,
 
@@ -306,7 +311,7 @@ pub const EventRing = struct {
 
     pub fn advance(self: *EventRing) void {
         self.dequeue += 1;
-        if (self.dequeue == RingSize) {
+        if (self.dequeue == EventRingSize) {
             self.dequeue = 0;
             self.cycle ^= 1;
         }
@@ -376,6 +381,90 @@ const DataRing = struct {
     ring: TrbRing,
     dci: u8, // 0 = unused
     mps: u16, // wMaxPacketSize of the endpoint (for the TRB TD Size field)
+};
+
+/// Isochronous IN packets (a sound stream), each with a buffer,
+/// queued again in turn. Events raise no
+/// interrupts: whoever reads drains them. `done` is written by
+/// drainEvents, the rest by the reader.
+pub const IsoStream = struct {
+    pub const max_packets = 512;
+    pub const pages = 4; // TRB pages, each ends with a link
+    const per_page = 255;
+    const places = pages * per_page;
+
+    slot: u8 = 0,
+    dci: u8 = 0,
+    trbs: [*]align(4096) Trb = undefined,
+    buffers: usize = 0, // virtual address
+    stride: usize = 0, // from one buffer to the next
+    packet: u16 = 0, // bytes asked for
+    packets: usize = 0,
+    cycle: u1 = 1,
+    place: usize = 0, // for the next TRB
+    taken: u64 = 0, // packets read (and queued again)
+    done: std.atomic.Value(u64) = .init(0),
+    lengths: [max_packets]u16 = undefined,
+
+    /// The rings made ready, every packet queued
+    fn begin(self: *IsoStream) void {
+        @memset(@as([*]u8, @ptrCast(self.trbs))[0 .. pages * 4096], 0);
+        self.cycle = 1;
+        self.place = 0;
+        self.taken = 0;
+        self.done.store(0, .release);
+        for (0..self.packets) |i| self.push(i);
+    }
+
+    fn push(self: *IsoStream, buffer: usize) void {
+        const t: *volatile Trb = &self.trbs[self.place / per_page * 256 + self.place % per_page];
+        t.parameter = virtToPhys(self.buffers + buffer * self.stride);
+        t.status = self.packet;
+        memoryBarrier();
+        t.control = TRB_ISOCH << 10 | TRB_IOC | TRB_ISP | TRB_BEI | TRB_SIA | self.cycle;
+        self.place += 1;
+        if (self.place % per_page != 0) return;
+        const page = self.place / per_page;
+        const last = page == pages;
+        const link: *volatile Trb = &self.trbs[page * 256 - 1];
+        link.parameter = virtToPhys(@intFromPtr(&self.trbs[if (last) 0 else page * 256]));
+        link.status = 0;
+        memoryBarrier();
+        link.control = TRB_LINK << 10 | (if (last) TRB_TC else 0) | self.cycle;
+        if (!last) return;
+        self.place = 0;
+        self.cycle ^= 1;
+    }
+
+    // A packet event: earlier packets without one were missed
+    fn completed(self: *IsoStream, trb: u64, code: u8, left: u32) void {
+        const first = virtToPhys(@intFromPtr(self.trbs));
+        if (trb < first or trb >= first + pages * 4096) return;
+        const index: usize = @intCast((trb - first) / @sizeOf(Trb));
+        const at = index / 256 * per_page + index % 256;
+        var n = self.done.load(.monotonic);
+        const skipped = (at + places - @as(usize, @intCast(n % places))) % places;
+        if (skipped >= self.packets) return;
+        for (0..skipped) |_| {
+            self.lengths[@intCast(n % self.packets)] = 0;
+            n += 1;
+        }
+        const ok = code == 1 or code == 13;
+        self.lengths[@intCast(n % self.packets)] = if (ok) self.packet -| @as(u16, @truncate(left)) else 0;
+        self.done.store(n + 1, .release);
+    }
+
+    /// The oldest packet received; release gives it back
+    pub fn front(self: *IsoStream) ?[]const u8 {
+        if (self.taken == self.done.load(.acquire)) return null;
+        const i: usize = @intCast(self.taken % self.packets);
+        return @as([*]const u8, @ptrFromInt(self.buffers + i * self.stride))[0..self.lengths[i]];
+    }
+
+    pub fn release(self: *IsoStream) void {
+        self.push(@intCast(self.taken % self.packets));
+        self.taken += 1;
+    }
 };
 
 /// Queue a data buffer as one or more TRBs.
@@ -460,6 +549,9 @@ pub const XhciDriver = struct {
     // What the last completion left untransferred, of the bytes
     // its transfer asked for (a serial port's reads)
     irq_left: [MaxSlots + 1][32]u32,
+
+    // Sound streams (openIso)
+    iso: [4]?*IsoStream,
 
     port_changed: [256]bool,
     port_is_usb3: [256]bool,
@@ -551,7 +643,7 @@ pub const XhciDriver = struct {
         self.event_ring.reset();
         self.erst = .{
             .segment_base_address = virtToPhys(@intFromPtr(&self.event_ring.trbs)),
-            .segment_size = RingSize,
+            .segment_size = EventRingSize,
         };
         memoryBarrier();
         const intr = &self.run.interrupters;
@@ -632,6 +724,10 @@ pub const XhciDriver = struct {
                     const slot: u8 = @intCast((ev.control >> 24) & 0xFF);
                     const dci: u8 = @intCast((ev.control >> 16) & 0x1F);
                     const code: u8 = @intCast((ev.status >> 24) & 0xFF);
+                    if (self.isoOf(slot, dci)) |s| {
+                        s.completed(ev.parameter, code, ev.status & 0xFFFFFF);
+                        continue;
+                    }
                     self.last_completion_code = code;
                     if (self.sync_pending and !self.sync_done and slot == self.sync_slot) {
                         if (ev.parameter == self.sync_ptr) {
@@ -858,6 +954,78 @@ pub const XhciDriver = struct {
 
         _ = try self.sendCommand(TRB_CONFIGURE_ENDPOINT, virtToPhys(@intFromPtr(&self.input_ctx)), 0, @as(u32, slot_id) << 24);
         self.slot_max_dci[slot_id] = max_dci;
+    }
+
+    // ISOCHRONOUS STREAMS
+
+    fn isoOf(self: *XhciDriver, slot: u8, dci: u8) ?*IsoStream {
+        for (self.iso) |entry| {
+            const s = entry orelse continue;
+            if (s.slot == slot and s.dci == dci) return s;
+        }
+        return null;
+    }
+
+    /// Add the stream endpoint (its interface setting selected
+    /// already) and start it. The caller has set its memory, slot,
+    /// DCI, and packets.
+    pub fn openIso(self: *XhciDriver, stream: *IsoStream, interval: u8) !void {
+        const slot_id = stream.slot;
+        const free = for (&self.iso) |*entry| {
+            if (entry.* == null) break entry;
+        } else return error.NoFreeStream;
+        stream.begin();
+        const csz = self.ctx_size;
+        const ic: []u8 = &self.input_ctx;
+        const max_dci = @max(self.slot_max_dci[slot_id], stream.dci);
+        self.copySlotContext(slot_id, max_dci);
+        ctxDword(ic, csz, 0, 1).* = 1 | @as(u32, 1) << @as(u5, @intCast(stream.dci));
+        const idx: usize = @as(usize, stream.dci) + 1;
+        ctxDword(ic, csz, idx, 0).* = @as(u32, interval) << 16;
+        ctxDword(ic, csz, idx, 1).* = (@as(u32, 5) << 3) | (@as(u32, stream.packet) << 16); // isochronous IN, no retries
+        const deq = virtToPhys(@intFromPtr(stream.trbs)) | 1;
+        ctxDword(ic, csz, idx, 2).* = @truncate(deq);
+        ctxDword(ic, csz, idx, 3).* = @truncate(deq >> 32);
+        ctxDword(ic, csz, idx, 4).* = @as(u32, stream.packet) | (@as(u32, stream.packet) << 16);
+        memoryBarrier();
+        _ = try self.sendCommand(TRB_CONFIGURE_ENDPOINT, virtToPhys(@intFromPtr(&self.input_ctx)), 0, @as(u32, slot_id) << 24);
+        self.slot_max_dci[slot_id] = max_dci;
+        free.* = stream;
+        self.kickIso(stream);
+    }
+
+    /// Packets were queued again
+    pub fn kickIso(self: *XhciDriver, stream: *const IsoStream) void {
+        memoryBarrier();
+        self.doorbells[stream.slot] = stream.dci;
+    }
+
+    pub fn closeIso(self: *XhciDriver, stream: *IsoStream) void {
+        const slot = @as(u32, stream.slot) << 24;
+        _ = self.sendCommand(TRB_STOP_ENDPOINT, 0, 0, slot | @as(u32, stream.dci) << 16) catch {};
+        self.copySlotContext(stream.slot, self.slot_max_dci[stream.slot]);
+        ctxDword(&self.input_ctx, self.ctx_size, 0, 0).* = @as(u32, 1) << @as(u5, @intCast(stream.dci)); // drop it
+        ctxDword(&self.input_ctx, self.ctx_size, 0, 1).* = 1;
+        memoryBarrier();
+        _ = self.sendCommand(TRB_CONFIGURE_ENDPOINT, virtToPhys(@intFromPtr(&self.input_ctx)), 0, slot) catch {};
+        self.forgetIso(stream.slot, stream.dci);
+    }
+
+    /// The device went away (dci 0: every stream)
+    pub fn forgetIso(self: *XhciDriver, slot: u8, dci: u8) void {
+        for (&self.iso) |*entry| {
+            const s = entry.* orelse continue;
+            if (s.slot == slot and (dci == 0 or s.dci == dci)) entry.* = null;
+        }
+    }
+
+    // The input context cleared but for the slot context
+    fn copySlotContext(self: *XhciDriver, slot_id: u8, max_dci: u8) void {
+        const ic: []u8 = &self.input_ctx;
+        @memset(ic, 0);
+        for (0..8) |d| ctxDword(ic, self.ctx_size, 1, d).* = ctxDword(&self.dev_ctx[slot_id].bytes, self.ctx_size, 0, d).*;
+        const s0 = ctxDword(ic, self.ctx_size, 1, 0);
+        s0.* = (s0.* & ~(@as(u32, 0x1F) << 27)) | (@as(u32, max_dci) << 27);
     }
 
     /// Mark a configured device as a hub with `ports` downstream

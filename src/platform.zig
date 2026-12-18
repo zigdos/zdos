@@ -554,6 +554,22 @@ pub const usb_serial = if (has_usb_serial) struct {
     pub const watch = b.watch;
 } else struct {};
 
+// USB microphones (metal; kernel/usbmic.zig). The hot-plug
+// task calls service; the rest don't wait for the controller.
+pub const has_usb_audio = @hasDecl(backend, "usb_audio");
+pub const usb_audio = if (has_usb_audio) struct {
+    const b = backend.usb_audio;
+    pub const max = b.max;
+    pub const News = b.News;
+    pub const service = Locked(b.service).call;
+    pub const present = b.present;
+    pub const name = b.name;
+    pub const start = b.start;
+    pub const stop = b.stop;
+    pub const read = b.read;
+    pub const setVolume = b.setVolume;
+} else struct {};
+
 // For files ext2 and Minix make: the
 // program's user (perm.zig sets it).
 pub var new_owner: struct { uid: u32 = 0, gid: u32 = 0 } = .{};

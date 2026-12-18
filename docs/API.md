@@ -255,7 +255,7 @@ Jobs on the other cores (group `cores`), sharing the program's memory. A job mus
 
 ## Drivers (.SYS)
 
-`\SYSTEM\DRIVERS\*.SYS`, loaded at startup on metal and BIOS for the PCI devices their `zdos_driver_ids` name. `zdos_driver_init(api, device)` gets the driver interface (`src/kernel/drv.zig`): logging, time, DMA pages, register mapping, PCI configuration, firmware files, registering a network or sound card or a file system, and interrupts: `attach_interrupt` (MSI-X or MSI on metal, the wired line on BIOS, shared) and, for network cards, `net_interrupts`, which lets ZDOS connect the card's interrupts where the network runs. Writing one: [SYS.md](SYS.md).
+`\SYSTEM\DRIVERS\*.SYS`, loaded at startup on metal and BIOS for the PCI devices their `zdos_driver_ids` name. `zdos_driver_init(api, device)` gets the driver interface (`src/kernel/drv.zig`): logging, time, DMA pages, register mapping, PCI configuration, firmware files, registering a network card, a sound card (to play, record, or both), or a file system, and interrupts: `attach_interrupt` (MSI-X or MSI on metal, the wired line on BIOS, shared) and, for network cards, `net_interrupts`, which lets ZDOS connect the card's interrupts where the network runs. Writing one: [SYS.md](SYS.md).
 
 ## Graphics, game keys and mouse (gfx.zig)
 
@@ -329,6 +329,9 @@ Group `sound`. Zig programs import `apps/zdos/sound.zig`; C programs use `zdos->
 - `open(rate, channels, bits)` -> `Output` (`write`, `queued`, `setVolume` of its own, `close(drop)`), `setVolume` of the card: samples to the sound card a driver registered, 8000-192000 Hz, mono or stereo, 8 or 16 bits, converted for the card and mixed with other streams (`AccessDenied` while 16 are open, or with `MIXER=false` while another program plays); `NotSupported` without a card.
 - `configure(mixer, rate)`: `MIXER=` and `SOUNDRATE=` until the next start, for admins (`AccessDenied` for others): mixing for the next `open`, the rate once no program plays.
 - `setOutput(mode)`, `output()`: `SNDOUTPUT=` (`OutputMode`: `auto`, `both`, `headphones`, `speakers`) until the next start, set by admins; `output` is null without a card.
+- `openInput(id, rate, channels, bits)` -> `Input` (`read`, `available`, `info`, `close`): records an input (null: the one set) in the same formats as `open`. Up to 8 recordings at once, one input per card. `NotSupported` without a card that records, `NotConnected` without such an input. `read` waits for at least a frame; what is not read for half a second may be lost. Once the device was pulled out, `read` and `available` fail with `NotConnected`.
+- `inputInfo(index)`: every input, with its ID, kind, card name, and whether something is plugged in; `info()` on an `Input` gives the same for the one it records.
+- `setInput(id)`, `input(buf)`: `SNDINPUT=` until the next start, set by admins. `setInputVolume(percent)`, `inputVolume()`: the recording volume.
 
 ## Errors
 

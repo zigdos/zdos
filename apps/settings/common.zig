@@ -172,6 +172,10 @@ pub const State = struct {
     rate_other_len: usize = 0,
     rate_label: [32]u8 = undefined,
     output: usize = none, // SNDOUTPUT= (a dropdown)
+    has_input: bool = false,
+    input: usize = none, // SNDINPUT= (a dropdown)
+    level: usize = none, // RECVOLUME=
+    level_rect: Rect = .{},
     // ADMINS' (root's too): the network, the services, the clock
     admin: bool = false,
     // network

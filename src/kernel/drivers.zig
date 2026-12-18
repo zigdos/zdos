@@ -30,6 +30,10 @@ pub var net_devices: [max_net_cards]pci.PciDeviceLocation = undefined;
 pub var net_promiscuous: [max_net_cards]?drv.NetPromiscuous = @splat(null);
 // The sound card, for sound.zig
 pub var sound_card: ?*const drv.SoundCard = null;
+// What records, for record.zig
+pub const max_sound_inputs = 8;
+pub var sound_inputs: [max_sound_inputs]*const drv.SoundInput = undefined;
+pub var sound_input_count: usize = 0;
 
 var devices: [max_devices]drv.Device = undefined;
 var locations: [max_devices]pci.PciDeviceLocation = undefined;
@@ -156,6 +160,7 @@ const api: drv.Api = .{
     .register_fs = registerFs,
     .now = now,
     .sound_output = soundOutput,
+    .register_sound_input = registerSoundInput,
 };
 
 // The PCI device a driver was started for
@@ -281,6 +286,13 @@ fn readFile(name: [*]const u8, len: usize, buf: [*]u8, max: usize) callconv(drv.
 fn registerSound(card: *const drv.SoundCard) callconv(drv.cc) bool {
     if (sound_card != null) return false;
     sound_card = card;
+    return true;
+}
+
+pub fn registerSoundInput(input: *const drv.SoundInput) callconv(drv.cc) bool {
+    if (sound_input_count == sound_inputs.len) return false;
+    sound_inputs[sound_input_count] = input;
+    sound_input_count += 1;
     return true;
 }
 

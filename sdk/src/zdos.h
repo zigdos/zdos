@@ -1305,6 +1305,22 @@ typedef struct {
     zdos_reserved reserved_sockets[4];
 } zdos_net_api;
 
+/* Input kinds (SNDINPUT=auto: one plugged in, in the order USB,
+   HEADSET, BUILTIN, LINE) */
+#define ZDOS_SOUND_INPUT_HEADSET 1 /* or a microphone jack */
+#define ZDOS_SOUND_INPUT_BUILTIN 2
+#define ZDOS_SOUND_INPUT_LINE 3
+#define ZDOS_SOUND_INPUT_USB 4
+
+typedef struct {
+    char id[32]; /* for SNDINPUT= and open_input; not 0-terminated */
+    uint32_t id_len;
+    uint32_t kind;    /* ZDOS_SOUND_INPUT_... */
+    uint32_t plugged; /* 1 also where the card can't tell */
+    uint32_t name_len;
+    char name[32]; /* the card */
+} zdos_sound_input_info;
+
 /* Sound (group "sound"): the PC speaker (x86), and samples on a sound card
    (its .SYS driver; without one they fail with NOT_SUPPORTED). */
 typedef struct {
@@ -1346,6 +1362,34 @@ typedef struct {
     bool (ZDOS_CALL *set_output)(uint32_t mode);
     int32_t (ZDOS_CALL *output)(void);
     zdos_reserved reserved_samples[1];
+
+    /* Recording the input with this ID (input_info), or without one
+       (id_len 0) the one set; rate, channels, and bits as open: a handle
+       (close ends it) or -1 (NOT_SUPPORTED without a card that records,
+       NOT_CONNECTED without such an input, ACCESS_DENIED while the card
+       records another input, or all 8 are open) */
+    int32_t (ZDOS_CALL *open_input)(const char *id, size_t id_len, uint32_t rate, uint32_t channels, uint32_t bits);
+    /* Whole frames, waiting for at least one: the bytes, 0 if a signal
+       ended the wait, or -1. What is not read for half a second may
+       be lost. */
+    intptr_t (ZDOS_CALL *read)(int32_t handle, void *buf, size_t len);
+    /* Bytes read gives without waiting; 0 with NOT_CONNECTED once the
+       device was pulled out (read: -1) */
+    size_t (ZDOS_CALL *available)(int32_t handle);
+    /* The recording volume, 0-100 (input_volume: -1 without a card that
+       records) */
+    bool (ZDOS_CALL *set_input_volume)(uint32_t percent);
+    int32_t (ZDOS_CALL *input_volume)(void);
+    /* SNDINPUT= until the next start (admins; Settings): an ID or auto, for
+       the next recording. input: its bytes into buf, their count, or -1
+       without a card that records. */
+    bool (ZDOS_CALL *set_input)(const char *id, size_t len);
+    int32_t (ZDOS_CALL *input)(char *buf, size_t max);
+    /* The index-th input (from 0); false past the last */
+    bool (ZDOS_CALL *input_info)(uint32_t index, zdos_sound_input_info *out);
+    /* The input a recording uses (what auto chose) */
+    bool (ZDOS_CALL *recorded_input)(int32_t handle, zdos_sound_input_info *out);
+    zdos_reserved reserved_recording[3];
 } zdos_sound_api;
 
 /* Where a card plays (SNDOUTPUT=): AUTO turns the speakers off
@@ -1423,11 +1467,12 @@ ZDOS_ASSERT(sizeof(zdos_tasks_api) == (26 + 1) * sizeof(void *), "group tasks: s
 ZDOS_ASSERT(sizeof(zdos_threads_api) == (26 + 1) * sizeof(void *), "group threads: shrink the reserve the new function went into");
 ZDOS_ASSERT(sizeof(zdos_signals_api) == (12 + 1) * sizeof(void *), "group signals: shrink the reserve the new function went into");
 ZDOS_ASSERT(sizeof(zdos_net_api) == (34 + 1) * sizeof(void *), "group net: shrink the reserve the new function went into");
-ZDOS_ASSERT(sizeof(zdos_sound_api) == (16 + 1) * sizeof(void *), "group sound: shrink the reserve the new function went into");
+ZDOS_ASSERT(sizeof(zdos_sound_api) == (28 + 1) * sizeof(void *), "group sound: shrink the reserve the new function went into");
 ZDOS_ASSERT(sizeof(zdos_display_api) == (16 + 1) * sizeof(void *), "group display: shrink the reserve the new function went into");
 ZDOS_ASSERT(sizeof(zdos_services_api) == (8 + 1) * sizeof(void *), "group services: shrink the reserve the new function went into");
 ZDOS_ASSERT(sizeof(zdos_service_info) == 44, "zdos_service_info must match the kernel's ServiceInfo");
 ZDOS_ASSERT(sizeof(zdos_tab_info) == 52 && sizeof(zdos_display_event) == 16, "the display records must match the kernel's");
+ZDOS_ASSERT(sizeof(zdos_sound_input_info) == 80, "zdos_sound_input_info must match the kernel's SoundInputInfo");
 ZDOS_ASSERT(sizeof(zdos_net_info) == 112 && sizeof(zdos_connection) == 28 && sizeof(zdos_net_route) == 16 && sizeof(zdos_net_via) == 8, "the net records must match the kernel's");
 ZDOS_ASSERT(sizeof(zdos_stat_ex) == 96 && offsetof(zdos_stat_ex, file_size) == 40, "zdos_stat_ex must match the kernel's StatEx");
 #undef ZDOS_ASSERT

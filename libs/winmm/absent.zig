@@ -1,4 +1,4 @@
-// DEVICES ZDOS HASN'T: MIDI in, mixers, recording (none counted,
+// DEVICES ZDOS HASN'T: MIDI in, mixers (none counted,
 // opening one MMSYSERR_BADDEVICEID, any handle invalid); MIDI's and
 // MCI's error texts; DefDriverProc's answers
 const std = @import("std");
@@ -140,12 +140,6 @@ pub fn mixerGetControlDetailsW(_: HANDLE, _: ?*anyopaque, flags: u32) callconv(c
 }
 
 pub fn mixerMessage(_: HANDLE, _: UINT, _: usize, _: usize) callconv(cc) MMRESULT {
-    return MMSYSERR_INVALHANDLE;
-}
-
-// RECORDING
-
-pub fn waveInMessage(_: HANDLE, _: UINT, _: usize, _: usize) callconv(cc) MMRESULT {
     return MMSYSERR_INVALHANDLE;
 }
 

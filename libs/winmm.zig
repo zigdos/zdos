@@ -1,4 +1,4 @@
-// WINMM.ZDL: multimedia timers, waveOut, PlaySound, MMIO, MIDI out
+// WINMM.ZDL: multimedia timers, waveOut, waveIn, PlaySound, MMIO, MIDI out
 // and MCI on ZDOS's sound and clock
 const std = @import("std");
 const zdos = @import("zdos");
@@ -12,7 +12,7 @@ comptime {
     w.checkExports(Api, @embedFile("winmm/exports.def"));
 }
 
-pub const zdos_file_version = [4]u8{ 0, 2, 0, 0 };
+pub const zdos_file_version = [4]u8{ 0, 3, 0, 0 };
 
 pub const cc = w.cc;
 const BOOL = w.BOOL;
@@ -26,6 +26,7 @@ const absent = @import("winmm/absent.zig");
 const midi = @import("winmm/midi.zig");
 const mci = @import("winmm/mci.zig");
 const program_volume = @import("winmm/volume.zig");
+const wavein = @import("winmm/wavein.zig");
 
 pub const zdos_library: Api = blk: {
     @setEvalBranchQuota(10000);
@@ -225,19 +226,19 @@ const WHDR_BEGINLOOP = 0x4;
 const WHDR_ENDLOOP = 0x8;
 const WHDR_INQUEUE = 0x10;
 
-const Format = struct {
+pub const Format = struct {
     rate: u32,
     channels: u32,
     bits: u32, // the program's
     float: bool,
 
     // What the card gets: 8 bits as they are, the rest as 16
-    fn outBits(f: Format) u32 {
+    pub fn outBits(f: Format) u32 {
         return if (f.bits == 8 and !f.float) 8 else 16;
     }
 };
 
-fn formatOf(wf: *align(1) const m.WAVEFORMATEX) ?Format {
+pub fn formatOf(wf: *align(1) const m.WAVEFORMATEX) ?Format {
     var tag = wf.wFormatTag;
     if (tag == WAVE_FORMAT_EXTENSIBLE and wf.cbSize >= 22) {
         // the subformat GUID's first word: 1 PCM, 3 float:
@@ -289,9 +290,7 @@ const Device = struct {
     magic: u32 = 0x574F5554, // "WOUT"
     format: Format,
     handle: i32,
-    callback: usize,
-    instance: usize,
-    kind: u32,
+    to: Listener,
     queue: std.ArrayListUnmanaged(*m.WAVEHDR) = .empty,
     busy: std.atomic.Value(u32) = .init(0),
     wake: HANDLE,
@@ -316,22 +315,31 @@ fn deviceOf(h: HANDLE) ?*Device {
 }
 
 // The program told, its chosen way
-fn tell(d: *Device, msg: UINT, p1: usize) void {
-    const h = @intFromPtr(d);
-    switch (d.kind & CALLBACK_TYPEMASK) {
-        CALLBACK_FUNCTION => if (d.callback != 0) {
-            const f: *const fn (HANDLE, UINT, usize, usize, usize) callconv(cc) void = @ptrFromInt(d.callback);
-            f(h, msg, d.instance, p1, 0);
-        },
-        CALLBACK_WINDOW => if (U()) |u| {
-            _ = u.PostMessageW(d.callback, msg, h, @bitCast(p1));
-        },
-        CALLBACK_THREAD => if (U()) |u| {
-            _ = u.PostThreadMessageW(@truncate(d.callback), msg, h, @bitCast(p1));
-        },
-        CALLBACK_EVENT => _ = K().SetEvent(d.callback),
-        else => {},
+pub const Listener = struct {
+    callback: usize,
+    instance: usize,
+    kind: u32,
+
+    pub fn tell(l: Listener, h: HANDLE, msg: UINT, p1: usize) void {
+        switch (l.kind & CALLBACK_TYPEMASK) {
+            CALLBACK_FUNCTION => if (l.callback != 0) {
+                const f: *const fn (HANDLE, UINT, usize, usize, usize) callconv(cc) void = @ptrFromInt(l.callback);
+                f(h, msg, l.instance, p1, 0);
+            },
+            CALLBACK_WINDOW => if (U()) |u| {
+                _ = u.PostMessageW(l.callback, msg, h, @bitCast(p1));
+            },
+            CALLBACK_THREAD => if (U()) |u| {
+                _ = u.PostThreadMessageW(@truncate(l.callback), msg, h, @bitCast(p1));
+            },
+            CALLBACK_EVENT => _ = K().SetEvent(l.callback),
+            else => {},
+        }
     }
+};
+
+fn tell(d: *Device, msg: UINT, p1: usize) void {
+    d.to.tell(@intFromPtr(d), msg, p1);
 }
 
 fn player(p: ?*anyopaque) callconv(cc) u32 {
@@ -404,7 +412,7 @@ fn waveOutOpen(out: ?*HANDLE, id: UINT, wf: ?*align(1) const m.WAVEFORMATEX, cal
         zdos.table().sound.close(handle, true);
         return MMSYSERR_NOMEM;
     };
-    d.* = .{ .format = fmt, .handle = handle, .callback = callback, .instance = instance, .kind = flags, .wake = K().CreateEventW(null, 0, 0, null) };
+    d.* = .{ .format = fmt, .handle = handle, .to = .{ .callback = callback, .instance = instance, .kind = flags }, .wake = K().CreateEventW(null, 0, 0, null) };
     d.thread = K().CreateThread(null, 0, player, d, 0, null);
     if (d.thread == 0) {
         zdos.table().sound.close(handle, true);
@@ -743,7 +751,8 @@ pub fn sndPlaySoundA(name: ?[*:0]const u8, flags: u32) callconv(cc) BOOL {
     return PlaySoundA(name, 0, (flags & 0xFF) | (if (flags & SND_MEMORY == 0) @as(u32, SND_FILENAME) else 0));
 }
 
-// NO RECORDING, MIDI IN, MIXERS, JOYSTICKS, AUX DEVICES (absent.zig)
+// RECORDING (wavein.zig)
+// No MIDI in, mixers, joysticks, or aux devices (absent.zig)
 
 pub fn waveInGetErrorTextA(e: MMRESULT, out: ?[*]u8, n: UINT) callconv(cc) MMRESULT {
     return waveOutGetErrorTextA(e, out, n);
@@ -753,51 +762,17 @@ pub fn waveInGetErrorTextW(e: MMRESULT, out: ?[*]u16, n: UINT) callconv(cc) MMRE
     return waveOutGetErrorTextW(e, out, n);
 }
 
-fn waveInGetNumDevs() callconv(cc) UINT {
-    return 0;
-}
-
-fn waveInOpen(out: ?*HANDLE, _: UINT, _: ?*const anyopaque, _: usize, _: usize, _: u32) callconv(cc) MMRESULT {
-    if (out) |o| o.* = 0;
-    return MMSYSERR_BADDEVICEID;
-}
-
-fn waveInClose(_: HANDLE) callconv(cc) MMRESULT {
-    return MMSYSERR_INVALHANDLE;
-}
-
-fn waveInPrepareHeader(_: HANDLE, _: ?*m.WAVEHDR, _: UINT) callconv(cc) MMRESULT {
-    return MMSYSERR_INVALHANDLE;
-}
-
-fn waveInUnprepareHeader(_: HANDLE, _: ?*m.WAVEHDR, _: UINT) callconv(cc) MMRESULT {
-    return MMSYSERR_INVALHANDLE;
-}
-
-fn waveInAddBuffer(_: HANDLE, _: ?*m.WAVEHDR, _: UINT) callconv(cc) MMRESULT {
-    return MMSYSERR_INVALHANDLE;
-}
-
-fn waveInStart(_: HANDLE) callconv(cc) MMRESULT {
-    return MMSYSERR_INVALHANDLE;
-}
-
-fn waveInStop(_: HANDLE) callconv(cc) MMRESULT {
-    return MMSYSERR_INVALHANDLE;
-}
-
-fn waveInReset(_: HANDLE) callconv(cc) MMRESULT {
-    return MMSYSERR_INVALHANDLE;
-}
-
-fn waveInGetDevCapsW(_: usize, _: ?*anyopaque, _: UINT) callconv(cc) MMRESULT {
-    return MMSYSERR_BADDEVICEID;
-}
-
-// No recording devices (waveInGetNumDevs is 0), either form
-fn waveInGetDevCapsA(id: usize, out: ?*anyopaque, size: UINT) callconv(cc) MMRESULT {
-    return waveInGetDevCapsW(id, out, size);
-}
+pub const waveInGetNumDevs = wavein.waveInGetNumDevs;
+pub const waveInOpen = wavein.waveInOpen;
+pub const waveInClose = wavein.waveInClose;
+pub const waveInPrepareHeader = wavein.waveInPrepareHeader;
+pub const waveInUnprepareHeader = wavein.waveInUnprepareHeader;
+pub const waveInAddBuffer = wavein.waveInAddBuffer;
+pub const waveInStart = wavein.waveInStart;
+pub const waveInStop = wavein.waveInStop;
+pub const waveInReset = wavein.waveInReset;
+pub const waveInGetDevCapsW = wavein.waveInGetDevCapsW;
+pub const waveInGetDevCapsA = wavein.waveInGetDevCapsA;
 
 fn midiInGetNumDevs() callconv(cc) UINT {
     return 0;
@@ -1597,7 +1572,7 @@ pub const mixerGetLineInfoW = absent.mixerGetLineInfoW;
 pub const mixerGetLineControlsW = absent.mixerGetLineControlsW;
 pub const mixerGetControlDetailsW = absent.mixerGetControlDetailsW;
 pub const mixerMessage = absent.mixerMessage;
-pub const waveInMessage = absent.waveInMessage;
+pub const waveInMessage = wavein.waveInMessage;
 pub const mciGetErrorStringA = absent.mciGetErrorStringA;
 pub const DefDriverProc = absent.DefDriverProc;
 

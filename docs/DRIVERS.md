@@ -14,6 +14,7 @@ The hardware ZDOS drives itself, on the metal editions (x86-64, ARM64) and the B
 [USB mouse](#usb-mouse)  
 [USB mass storage](#usb-mass-storage)  
 [USB serial](#usb-serial)  
+[USB microphones](#usb-microphones)  
 
 **PS/2**  
 [PS/2 keyboard](#ps2-keyboard)  
@@ -29,6 +30,7 @@ The hardware ZDOS drives itself, on the metal editions (x86-64, ARM64) and the B
 **Audio**  
 [HDA.SYS](#hdasys)  
 [AC97.SYS](#ac97sys)  
+[ACP.SYS](#acpsys)  
 [SB16.SYS](#sb16sys)  
 [PC speaker](#pc-speaker)  
 
@@ -76,6 +78,10 @@ USB sticks, card readers and disks speaking Bulk-Only Transport (SCSI commands),
 
 USB serial adapters as COM ports, built into the kernel: FTDI chips (FT232 and their kin), CDC-ACM devices (Arduinos, modems, most microcontroller boards) and WCH's CH340 and CH341. Each takes the lowest COM number no 16550 has (usually COM3), shown on the screen as it is plugged in (`USB: COM3 (FT232R USB UART)`). Bytes come in by the controller's interrupt.
 
+### USB microphones
+
+USB Audio Class 1 microphones (in headsets and webcams too), built into the kernel, metal editions only; up to 2 at once, also plugged in while ZDOS runs. Of a headset, only the microphone is used. Polled at 10 ms while a program records, without interrupts.
+
 ## PS/2
 
 ### PS/2 keyboard
@@ -112,19 +118,23 @@ The Elastic Network Adapter of AWS's Nitro instances (x86-64 and Graviton), buil
 
 ## Audio
 
-Cards play 16-bit stereo, at the rate `SOUNDRATE=` sets ([CONFIG](CONFIG.md#sound)); ZDOS converts, resamples, and mixes what programs give, so several play at once (`MIXER=`), each with a volume of its own under the card volume. One card is used, the first a driver registers.
+Cards play 16-bit stereo, at the rate `SOUNDRATE=` sets ([CONFIG](CONFIG.md#sound)); ZDOS converts, resamples, and mixes what programs give, so several play at once (`MIXER=`), each with a volume of its own under the card volume. One card plays, the first a driver registers; every card that can record does, one input at a time (`SNDINPUT=`).
 
 ### HDA.SYS
 
-High Definition Audio controllers (any vendor), a `.SYS` driver for metal and BIOS. Plays on the connected outputs of the first codec with one (line out, speakers, headphones); speakers and headphones as `SNDOUTPUT=` sets ([CONFIG](CONFIG.md#sound)). Polled at 10 ms while one program plays, 5 ms while several, not at all otherwise.
+High Definition Audio controllers (any vendor), a `.SYS` driver for metal and BIOS. Plays on the connected outputs of the first codec with one (line out, speakers, headphones); speakers and headphones as `SNDOUTPUT=` sets ([CONFIG](CONFIG.md#sound)). Records from the microphones and line inputs on that codec; the built-in microphones of many newer laptops are not on it. Polled at 10 ms while one program plays or records, 5 ms while several play, not at all otherwise.
 
 ### AC97.SYS
 
-AC'97 on Intel's ICH chipsets (82801AA up to ICH7, 440MX) and compatibles from NVIDIA (nForce, CK804, MCP) and AMD (8111, 768), a `.SYS` driver for x86 only. 48000 Hz, other rates where the codec has variable rate audio. Polled at 10 ms while one program plays, 5 ms while several, like HDA.
+AC'97 on Intel's ICH chipsets (82801AA up to ICH7, 440MX) and compatibles from NVIDIA (nForce, CK804, MCP) and AMD (8111, 768), a `.SYS` driver for x86 only. 48000 Hz, other rates where the codec has variable rate audio. Records from the microphone jack or line in. Polled like HDA.
+
+### ACP.SYS
+
+The microphones built into many Ryzen laptops (AMD Audio Coprocessor), a `.SYS` driver for metal and BIOS that only records. On a laptop without them it may record silence. Polled at 10 ms while a program records.
 
 ### SB16.SYS
 
-The ISA Sound Blaster 16 at port 0x220 or 0x240, a `.SYS` driver for the BIOS edition only (it looks for the card itself). 16-bit stereo by DMA, 5000 to 44100 Hz. Polled at 10 ms while one program plays, 5 ms while several, like HDA.
+The ISA Sound Blaster 16 at port 0x220 or 0x240, a `.SYS` driver for the BIOS edition only (it looks for the card itself). 16-bit stereo by DMA, 5000 to 44100 Hz. Plays, or records from the microphone jack or line in, not both at once. Polled like HDA.
 
 ### PC speaker
 

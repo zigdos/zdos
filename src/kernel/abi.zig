@@ -1786,6 +1786,37 @@ pub const SoundApi = extern struct {
     set_output: *const fn (mode: u32) callconv(cc) bool,
     output: *const fn () callconv(cc) i32,
     reserved_samples: [1]Reserved,
+
+    // RECORDING (A SOUND CARD)
+
+    // Records the input with this ID (input_info), or without
+    // one (id_len 0) the one set; rate, channels, and bits as
+    // open. A handle (close ends it), or -1: not_supported
+    // without a card that records, not_connected without such
+    // an input, access_denied while the card records another
+    // input, or all 8 are open.
+    open_input: *const fn (id: [*]const u8, id_len: usize, rate: u32, channels: u32, bits: u32) callconv(cc) i32,
+    // Whole frames, waiting for at least one: the bytes, 0 if a
+    // signal ended the wait, or -1. What is not read for half
+    // a second may be lost.
+    read: *const fn (handle: i32, buf: [*]u8, len: usize) callconv(cc) isize,
+    // Bytes read gives without waiting; 0 with not_connected
+    // once the device was pulled out (read: -1)
+    available: *const fn (handle: i32) callconv(cc) usize,
+    // The recording volume, 0-100; input_volume: -1 without a
+    // card that records
+    set_input_volume: *const fn (percent: u32) callconv(cc) bool,
+    input_volume: *const fn () callconv(cc) i32,
+    // SNDINPUT= until the next start (admins; Settings): an ID
+    // or auto, for the next recording. input: its bytes into
+    // buf, their count, or -1 without a card that records.
+    set_input: *const fn (id: [*]const u8, len: usize) callconv(cc) bool,
+    input: *const fn (buf: [*]u8, max: usize) callconv(cc) i32,
+    // The index-th input (from 0); false past the last
+    input_info: *const fn (index: u32, out: *SoundInputInfo) callconv(cc) bool,
+    // The input a recording uses (what auto chose)
+    recorded_input: *const fn (handle: i32, out: *SoundInputInfo) callconv(cc) bool,
+    reserved_recording: [3]Reserved,
 };
 
 // Where a card plays (SNDOUTPUT=): auto turns the speakers off
@@ -1795,6 +1826,24 @@ pub const sound_output = struct {
     pub const both: u32 = 1;
     pub const headphones: u32 = 2;
     pub const speakers: u32 = 3;
+};
+
+// Input kinds (SNDINPUT=auto: one plugged in, in the order
+// usb, headset, builtin, line)
+pub const sound_input = struct {
+    pub const headset: u32 = 1; // or a microphone jack
+    pub const builtin: u32 = 2;
+    pub const line: u32 = 3;
+    pub const usb: u32 = 4;
+};
+
+pub const SoundInputInfo = extern struct {
+    id: [32]u8 = @splat(0), // for SNDINPUT= and open_input
+    id_len: u32 = 0,
+    kind: u32 = 0, // a sound_input value
+    plugged: u32 = 0, // 1 also where the card can't tell
+    name_len: u32 = 0,
+    name: [32]u8 = @splat(0), // the card
 };
 
 // Services (group "services"): SERVICES.CFG's programs, run by
@@ -1872,7 +1921,7 @@ comptime {
     if (slotsOf(ThreadsApi) != 26) @compileError("group threads: shrink the reserve the new function went into");
     if (slotsOf(SignalsApi) != 12) @compileError("group signals: shrink the reserve the new function went into");
     if (slotsOf(NetApi) != 34) @compileError("group net: shrink the reserve the new function went into");
-    if (slotsOf(SoundApi) != 16) @compileError("group sound: shrink the reserve the new function went into");
+    if (slotsOf(SoundApi) != 28) @compileError("group sound: shrink the reserve the new function went into");
     if (slotsOf(DisplayApi) != 16) @compileError("group display: shrink the reserve the new function went into");
     if (slotsOf(ServicesApi) != 8) @compileError("group services: shrink the reserve the new function went into");
 }

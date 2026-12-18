@@ -1,6 +1,6 @@
 /* WINMM: WINMM.ZDL as games and players use it. Timers (a periodic
-   one, its resolution), wave output (a buffer played to its end, or
-   the error with no device), RIFF files by mmio, PCM by ACM, MIDI out
+   one, its resolution), wave output and input (or the errors with no
+   device), RIFF files by mmio, PCM by ACM, MIDI out
    and streams, MCI's sequencer and strings */
 #include <windows.h>
 #include <mmsystem.h>
@@ -77,6 +77,63 @@ static const char *wave_out(void) {
     CHECK(waveOutGetPosition(h, &pos, sizeof pos) == 0, "waveOutGetPosition");
     CHECK(waveOutUnprepareHeader(h, &hdr, sizeof hdr) == 0 && waveOutReset(h) == 0 && waveOutClose(h) == 0, "waveOutClose");
     CloseHandle(ev);
+    return NULL;
+}
+
+/* WAVE INPUT: buffers filled in order, in three formats; one cut
+   short by waveInStop, the rest given back by waveInReset */
+static const char *wave_in(void) {
+    UINT devs = waveInGetNumDevs();
+    WAVEFORMATEX wf = {WAVE_FORMAT_PCM, 1, 22050, 44100, 2, 16, 0};
+    HWAVEIN h = NULL;
+    if (devs == 0) {
+        CHECK(waveInOpen(&h, WAVE_MAPPER, &wf, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR, "waveInOpen without a device");
+        return NULL;
+    }
+    CHECK(waveInOpen(NULL, devs, &wf, 0, 0, WAVE_FORMAT_QUERY) == MMSYSERR_BADDEVICEID, "waveInOpen past the last device");
+    static const struct { WORD tag, channels, bits; DWORD rate; } formats[] = {
+        {WAVE_FORMAT_PCM, 1, 16, 22050}, {WAVE_FORMAT_PCM, 2, 24, 48000}, {WAVE_FORMAT_PCM, 1, 8, 11025}};
+    static char data[4][48000 * 6 / 20]; /* 50 ms each at most */
+    for (int k = 0; k < 3; k++) {
+        wf.wFormatTag = formats[k].tag;
+        wf.nChannels = formats[k].channels;
+        wf.wBitsPerSample = formats[k].bits;
+        wf.nSamplesPerSec = formats[k].rate;
+        wf.nBlockAlign = (WORD)(wf.nChannels * wf.wBitsPerSample / 8);
+        wf.nAvgBytesPerSec = wf.nSamplesPerSec * wf.nBlockAlign;
+        HANDLE ev = CreateEventA(NULL, FALSE, FALSE, NULL);
+        CHECK(waveInOpen(&h, k ? 0 : WAVE_MAPPER, &wf, (DWORD_PTR)ev, 0, CALLBACK_EVENT) == MMSYSERR_NOERROR, "waveInOpen %d", k);
+        DWORD size = wf.nSamplesPerSec / 20 * wf.nBlockAlign;
+        WAVEHDR hdr[4];
+        memset(hdr, 0, sizeof hdr);
+        CHECK(waveInAddBuffer(h, &hdr[0], sizeof hdr[0]) == WAVERR_UNPREPARED, "waveInAddBuffer unprepared");
+        for (int i = 0; i < 4; i++) {
+            hdr[i].lpData = data[i];
+            hdr[i].dwBufferLength = i < 3 ? size : sizeof data[3] / wf.nBlockAlign * wf.nBlockAlign;
+            CHECK(waveInPrepareHeader(h, &hdr[i], sizeof hdr[i]) == 0, "waveInPrepareHeader");
+            CHECK(i == 3 || waveInAddBuffer(h, &hdr[i], sizeof hdr[i]) == 0, "waveInAddBuffer");
+        }
+        Sleep(100);
+        CHECK(!(hdr[0].dwFlags & WHDR_DONE), "a buffer filled before waveInStart");
+        DWORD t0 = GetTickCount();
+        CHECK(waveInStart(h) == 0, "waveInStart");
+        while (!(hdr[1].dwFlags & WHDR_DONE) && GetTickCount() - t0 < 3000)
+            WaitForSingleObject(ev, 50);
+        DWORD took = GetTickCount() - t0;
+        CHECK((hdr[0].dwFlags & WHDR_DONE) && (hdr[1].dwFlags & WHDR_DONE), "format %d: two buffers not filled", k);
+        CHECK(hdr[0].dwBytesRecorded == size && hdr[1].dwBytesRecorded == size, "dwBytesRecorded %lu of %lu",
+              (unsigned long)hdr[0].dwBytesRecorded, (unsigned long)size);
+        CHECK(took >= 60 && took < 1000, "100 ms recorded in %lu ms", (unsigned long)took);
+        CHECK(waveInAddBuffer(h, &hdr[3], sizeof hdr[3]) == 0 && waveInClose(h) == WAVERR_STILLPLAYING, "waveInClose with buffers");
+        CHECK(waveInStop(h) == 0, "waveInStop");
+        Sleep(100);
+        CHECK(hdr[3].dwFlags & WHDR_INQUEUE, "waveInStop gave back a buffer not begun");
+        CHECK(waveInReset(h) == 0 && (hdr[2].dwFlags & WHDR_DONE) && (hdr[3].dwFlags & WHDR_DONE), "waveInReset");
+        for (int i = 0; i < 4; i++)
+            CHECK(waveInUnprepareHeader(h, &hdr[i], sizeof hdr[i]) == 0, "waveInUnprepareHeader");
+        CHECK(waveInClose(h) == 0, "waveInClose");
+        CloseHandle(ev);
+    }
     return NULL;
 }
 
@@ -327,7 +384,7 @@ static const char *midi_out(void) {
 }
 
 static const struct wt_case cases[] = {
-    CASE(timers), CASE(wave_out), CASE(mmio), CASE(acm), CASE(mci_strings), CASE(midi_out),
+    CASE(timers), CASE(wave_out), CASE(wave_in), CASE(mmio), CASE(acm), CASE(mci_strings), CASE(midi_out),
 };
 
 int WINAPI WinMain(HINSTANCE a, HINSTANCE b, LPSTR c, int d) {

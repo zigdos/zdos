@@ -2609,11 +2609,12 @@ pub const Ui = struct {
         }
         if (w.kind == .slider) {
             const st = @max(1, w.step);
+            const page = @max(4, @divFloor(w.max - w.min, st * 10)) * st;
             const p = switch (code) {
                 0xE04B, 0xE050 => w.pos - st, // left, down
                 0xE04D, 0xE048 => w.pos + st,
-                0xE049 => w.pos + 4 * st, // page up
-                0xE051 => w.pos - 4 * st,
+                0xE049 => w.pos + page,
+                0xE051 => w.pos - page,
                 0xE047 => w.min,
                 0xE04F => w.max,
                 else => return .none,
