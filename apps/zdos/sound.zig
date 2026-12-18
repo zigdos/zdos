@@ -65,6 +65,19 @@ pub fn configure(mixer: bool, rate: []const u8) Error!void {
     return zdos.check(api().sound.configure(mixer, rate.ptr, rate.len));
 }
 
+// SNDOUTPUT= until the next start (admins).
+pub const OutputMode = enum(u32) { auto, both, headphones, speakers };
+
+pub fn setOutput(o: OutputMode) Error!void {
+    return zdos.check(api().sound.set_output(@intFromEnum(o)));
+}
+
+// null without a card.
+pub fn output() ?OutputMode {
+    const v = api().sound.output();
+    return if (v < 0 or v > 3) null else @enumFromInt(v);
+}
+
 // 0-100; null without a card.
 pub fn volume() ?u32 {
     const v = api().sound.volume();

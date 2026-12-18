@@ -30,7 +30,8 @@
 - [x] Several programs mixing (music in a background tab).
 - [x] Sound for Doom.
 - [ ] virtio-sound (ARM64 on QEMU); ES1370 / ES1371, Trident.
-- [ ] HDA on real machines (Realtek ALC: jacks, amplifiers, quirks).
+- [x] HDA on real machines: Realtek ALC, headphone jacks.
+- [ ] HDA quirks: GPIO amplifiers, pin fixups.
 - [ ] Sound recording.
 
 ## Disks and file systems

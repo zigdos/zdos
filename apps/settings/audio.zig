@@ -30,6 +30,15 @@ const rates = [_]struct { value: []const u8, label: []const u8 }{
     .{ .value = "96000", .label = "Always 96000 Hz (if the card can)" },
 };
 
+// SNDOUTPUT=, in sound.OutputMode order
+const outputs = [_]struct { value: []const u8, label: []const u8 }{
+    .{ .value = "auto", .label = "Headphones when plugged, else speakers" },
+    .{ .value = "both", .label = "Speakers and headphones" },
+    .{ .value = "headphones", .label = "Headphones only" },
+    .{ .value = "speakers", .label = "Speakers only" },
+};
+var output_items: [outputs.len][]const u8 = undefined;
+
 pub fn build(st: *State) void {
     const v = sound.volume();
     st.has_sound = v != null;
@@ -57,6 +66,14 @@ pub fn build(st: *State) void {
     }
     st.rate = add(st, .{ .kind = .dropdown, .items = st.rate_items[0..n], .sel = sel orelse 0 });
     mixerChanged(st);
+    const out = cfgValue(text, "SNDOUTPUT") orelse "auto";
+    var out_sel: usize = 0;
+    for (outputs, 0..) |o, i| {
+        output_items[i] = o.label;
+        if (std.ascii.eqlIgnoreCase(o.value, out)) out_sel = i;
+    }
+    st.output = add(st, .{ .kind = .dropdown, .items = &output_items, .sel = out_sel });
+    st.get(st.output).enabled = st.admin and st.has_sound;
 }
 
 // Without the mixer: no rate to choose
@@ -96,7 +113,11 @@ pub fn place(st: *State, p: Page, g: Geo, y0: i32) i32 {
     st.get(st.rate).rect = Rect.xywh(x0, y, s.px(320), g.fh);
     y += g.fh + s.px(4);
     addText(st, p, Rect.xywh(x0, y, cw, rh), "The rate changes when no program plays.", .dim);
+    y += rh + g.gap;
+    addText(st, p, Rect.xywh(x0, y, cw, rh), "Output", .bold);
     y += rh;
+    st.get(st.output).rect = Rect.xywh(x0, y, s.px(320), g.fh);
+    y += g.fh + s.px(4);
     return y - y0;
 }
 
@@ -107,7 +128,8 @@ pub fn draw(st: *State, pc: *gdi.Canvas, f: *gdi.Font) void {
     st.ui.textMid(pc, f, st.volume_rect, st.volume_rect.left, std.fmt.bufPrint(&b, "{d}%", .{st.get(st.volume).pos}) catch "", app.t.text);
 }
 
-// An admin: MIXER= and SOUNDRATE= into SYSTEM.CFG and the kernel
+// An admin: MIXER=, SOUNDRATE=, and SNDOUTPUT= into SYSTEM.CFG
+// and the kernel
 pub fn adminRate(st: *State, e: *Edits) void {
     e.section = "Sound";
     const on = st.get(st.mixer).checked;
@@ -118,8 +140,11 @@ pub fn adminRate(st: *State, e: *Edits) void {
         e.section = "Sound";
         e.set("SOUNDRATE", rate);
     }
+    const o = st.get(st.output).sel orelse 0;
+    e.set("SNDOUTPUT", outputs[o].value);
     if (!st.has_sound) return;
     sound.configure(on, rate) catch |err| setNote(st, true, "Mixing: {s}", .{zdos.message(err)});
+    sound.setOutput(@enumFromInt(o)) catch |err| setNote(st, true, "Output: {s}", .{zdos.message(err)});
 }
 
 // The volume at once; true: the user's to save

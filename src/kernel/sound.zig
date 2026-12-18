@@ -436,6 +436,34 @@ pub fn configure(mixer: bool, rate: []const u8) Error!void {
     rate_min = if (mixer) r.min else 0;
 }
 
+// SNDOUTPUT= (CONFIG.md): drivers ask it
+pub var output: u32 = drv.sound_output.auto;
+
+const output_names = [_][]const u8{ "auto", "both", "headphones", "speakers" };
+
+// False: not a valid value
+pub fn startOutput(text: []const u8) bool {
+    const t = std.mem.trim(u8, text, " \t");
+    for (output_names, 0..) |n, i| {
+        if (std.ascii.eqlIgnoreCase(t, n)) {
+            output = @intCast(i);
+            return true;
+        }
+    }
+    return false;
+}
+
+pub fn setOutput(mode: u32) Error!void {
+    if (!perm.isAdmin()) return error.AccessDenied;
+    if (mode >= output_names.len) return error.InvalidArgument;
+    output = mode;
+}
+
+pub fn getOutput() Error!u32 {
+    _ = try card();
+    return output;
+}
+
 // VOLUME= in SYSTEM.CFG: the level from startup on (a card
 // applies it when it starts)
 pub fn startVolume(percent: u32) void {

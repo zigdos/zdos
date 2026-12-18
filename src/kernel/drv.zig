@@ -156,7 +156,12 @@ pub const Api = extern struct {
     register_fs: *const fn (fs: *const Fs) callconv(cc) bool,
     // The clock now, for the times files get
     now: *const fn () callconv(cc) FsTime,
+    // SNDOUTPUT=: a sound_output value, asked by sound cards
+    // with speakers and headphones (it changes while they play)
+    sound_output: *const fn () callconv(cc) u32,
 };
+
+pub const sound_output = abi.sound_output;
 
 // FILE SYSTEMS
 // A file system driver names what it reads in zdos_driver_ids:

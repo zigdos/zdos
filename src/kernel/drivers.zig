@@ -8,6 +8,7 @@ const fs = @import("fs.zig");
 const con = @import("console.zig");
 const loader = @import("loader.zig");
 const drv = @import("drv.zig");
+const sound = @import("sound.zig");
 const pci = @import("../drivers/pcie/pci.zig");
 const fsd = @import("../drivers/filesystems.zig");
 
@@ -154,6 +155,7 @@ const api: drv.Api = .{
     .net_promiscuous = netPromiscuous,
     .register_fs = registerFs,
     .now = now,
+    .sound_output = soundOutput,
 };
 
 // The PCI device a driver was started for
@@ -320,6 +322,10 @@ fn registerFs(t: *const drv.Fs) callconv(drv.cc) bool {
 fn now() callconv(drv.cc) drv.FsTime {
     const t = platform.clock.now() orelse return .{};
     return fsd.loaded.toTime(t);
+}
+
+fn soundOutput() callconv(drv.cc) u32 {
+    return sound.output;
 }
 
 // At startup and in fs.volumesChanged; true if one loaded

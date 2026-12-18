@@ -116,7 +116,7 @@ Cards play 16-bit stereo, at the rate `SOUNDRATE=` sets ([CONFIG](CONFIG.md#soun
 
 ### HDA.SYS
 
-High Definition Audio controllers (any vendor), a `.SYS` driver for metal and BIOS. Plays on every connected output pin of the first codec (line out, speakers, headphones). Polled at 10 ms while one program plays, 5 ms while several, not at all otherwise.
+High Definition Audio controllers (any vendor), a `.SYS` driver for metal and BIOS. Plays on the connected outputs of the first codec with one (line out, speakers, headphones); speakers and headphones as `SNDOUTPUT=` sets ([CONFIG](CONFIG.md#sound)). Polled at 10 ms while one program plays, 5 ms while several, not at all otherwise.
 
 ### AC97.SYS
 

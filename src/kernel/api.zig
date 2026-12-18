@@ -545,6 +545,8 @@ const sound_group: abi.SoundApi = .{
     .set_stream_volume = soundSetStreamVolume,
     .stream_volume = soundStreamVolume,
     .configure = soundConfigure,
+    .set_output = soundSetOutput,
+    .output = soundOutput,
     .reserved_samples = @splat(&notSupported),
 };
 
@@ -1341,6 +1343,18 @@ fn soundStreamVolume(handle: i32) callconv(abi.cc) i32 {
 fn soundConfigure(mixer: bool, rate: [*]const u8, len: usize) callconv(abi.cc) bool {
     sound.configure(mixer, rate[0..len]) catch |err| return fail(soundError(err));
     return true;
+}
+
+fn soundSetOutput(mode: u32) callconv(abi.cc) bool {
+    sound.setOutput(mode) catch |err| return fail(soundError(err));
+    errorSlot().* = .none;
+    return true;
+}
+
+fn soundOutput() callconv(abi.cc) i32 {
+    const v = sound.getOutput() catch |err| return failInt(soundError(err));
+    errorSlot().* = .none;
+    return @intCast(v);
 }
 
 fn soundVolume() callconv(abi.cc) i32 {

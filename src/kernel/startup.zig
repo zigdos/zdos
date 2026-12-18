@@ -67,6 +67,9 @@ pub fn run() noreturn {
     if (env.get("SOUNDRATE")) |v| {
         if (!sound.startRate(v)) con.printf("SYSTEM.CFG: SOUNDRATE={s}: first, first,MIN or a rate (8000-192000 Hz)\n", .{v});
     }
+    if (env.get("SNDOUTPUT")) |v| {
+        if (!sound.startOutput(v)) con.printf("SYSTEM.CFG: SNDOUTPUT={s}: auto, both, headphones, or speakers\n", .{v});
+    }
     if (env.get("IRQPRIO")) |v| {
         const p = std.fmt.parseInt(u8, std.mem.trim(u8, v, " \t"), 10) catch 255;
         if (p >= tasks.priorities or !tasks.setIrqPriority(p)) con.printf("SYSTEM.CFG: IRQPRIO={s}: a priority 0-31\n", .{v});

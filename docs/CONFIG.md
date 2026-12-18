@@ -60,6 +60,8 @@ Every `NAME=value` line becomes a global variable, so batch files and programs s
 
 `SOUNDRATE=` is the rate the card plays at: `first` (default) that of the first program playing, so a program alone is not resampled where the card has its rate; `first,44100` likewise, at least 44100 Hz; a number of Hz always that rate. Programs at other rates are resampled to it. A card without the rate plays 48000 (else 44100) Hz. Settings changes both at once, the rate once no program plays.
 
+`SNDOUTPUT=` is where an HDA card plays: `auto` (default) turns the speakers off while headphones are plugged, `both` plays on both, and `headphones` or `speakers` on that one only (on the other where the card lacks it).
+
 ## Files and users
 
 `TEMP=` names the folder for temporary files, which POSIX programs see as `/tmp` (`C:\TEMP` if unset).

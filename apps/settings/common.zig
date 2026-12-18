@@ -171,6 +171,7 @@ pub const State = struct {
     rate_other: [16]u8 = undefined, // SYSTEM.CFG's own, after the offered
     rate_other_len: usize = 0,
     rate_label: [32]u8 = undefined,
+    output: usize = none, // SNDOUTPUT= (a dropdown)
     // ADMINS' (root's too): the network, the services, the clock
     admin: bool = false,
     // network

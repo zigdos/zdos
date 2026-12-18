@@ -1341,8 +1341,19 @@ typedef struct {
     /* MIXER= and SOUNDRATE= until the next start (admins; Settings):
        mixing for the next open, the rate when nothing plays */
     bool (ZDOS_CALL *configure)(bool mixer, const char *rate, size_t len);
-    zdos_reserved reserved_samples[3];
+    /* SNDOUTPUT= until the next start (admins; Settings): a
+       ZDOS_SOUND_OUTPUT_ value. output: -1 without a card. */
+    bool (ZDOS_CALL *set_output)(uint32_t mode);
+    int32_t (ZDOS_CALL *output)(void);
+    zdos_reserved reserved_samples[1];
 } zdos_sound_api;
+
+/* Where a card plays (SNDOUTPUT=): AUTO turns the speakers off
+   while headphones are plugged */
+#define ZDOS_SOUND_OUTPUT_AUTO 0
+#define ZDOS_SOUND_OUTPUT_BOTH 1
+#define ZDOS_SOUND_OUTPUT_HEADPHONES 2
+#define ZDOS_SOUND_OUTPUT_SPEAKERS 3
 
 /* Services (group "services"): SERVICES.CFG's programs, run by ZDOS as root,
    apart from any session (started at boot when their line says true, or

@@ -2,6 +2,7 @@
 // 16-bit stereo on the first codec's output pins, each by a path to a DAC.
 // One stream, a 64 KiB cyclic buffer whose played part is silenced
 // again, so a pause in writing is quiet. No interrupts: ZDOS asks.
+// Speakers off while headphones are plugged (SNDOUTPUT=).
 const std = @import("std");
 const builtin = @import("builtin");
 const drv = @import("drv");
@@ -252,23 +253,37 @@ fn setupRings() bool {
 
 var command_failed = false;
 
-// The answer is 0 after a timeout. Verbs above 0xF take an 8-bit
-// payload, the 4-bit ones 16 bits.
-fn command(cad: u32, nid: u32, verb: u32, payload: u32) u32 {
+// Verbs above 0xF take an 8-bit payload, the 4-bit ones 16 bits.
+fn send(cad: u32, nid: u32, verb: u32, payload: u32) void {
     const body: u32 = if (verb > 0xF) (verb << 8) | (payload & 0xFF) else (verb << 16) | (payload & 0xFFFF);
-    const word = (cad << 28) | (nid << 20) | body;
     const wp = (r16(CORBWP) + 1) % corb_entries;
-    corb[wp] = word;
+    corb[wp] = (cad << 28) | (nid << 20) | body;
     w16(CORBWP, wp);
+}
+
+// The next solicited answer, if one has come.
+fn nextAnswer() ?u32 {
+    while (r16(RIRBWP) % rirb_entries != rirb_read) {
+        rirb_read = (rirb_read + 1) % rirb_entries;
+        const e = rirb[rirb_read];
+        w8(RIRBSTS, 0x05); // responses taken: the controller goes on
+        if ((e >> 32) & 0x10 == 0) return @truncate(e);
+    }
+    return null;
+}
+
+// The answer is 0 after a timeout. Answers to posted commands
+// come first, in order: those go to takePosted.
+fn command(cad: u32, nid: u32, verb: u32, payload: u32) u32 {
+    send(cad, nid, verb, payload);
     const until = api.millis() + 20;
     while (true) {
-        const hw = r16(RIRBWP) % rirb_entries;
-        if (hw != rirb_read) {
-            rirb_read = (rirb_read + 1) % rirb_entries;
-            const e = rirb[rirb_read];
-            w8(RIRBSTS, 0x05); // responses taken: the controller goes on
-            if ((e >> 32) & 0x10 != 0) continue; // unsolicited
-            return @truncate(e);
+        if (nextAnswer()) |a| {
+            if (taken < posted) {
+                takePosted(a);
+                continue;
+            }
+            return a;
         }
         if (api.millis() > until) {
             command_failed = true;
@@ -401,7 +416,7 @@ fn addVolume(nid: u32, steps: u32) void {
 }
 
 // Connections chosen, amps on at 0 dB, the pin driving.
-fn setupPath(device: u32, pin_caps: u32) void {
+fn setupPath(device: u32, pin_caps: u32) u8 {
     for (path[0..path_len], 0..) |nid, i| {
         _ = command(codec, nid, 0x705, 0); // power D0
         const caps = nodes[nid].caps;
@@ -425,13 +440,17 @@ fn setupPath(device: u32, pin_caps: u32) void {
     }
     const pin = path[0];
     // Output on; headphone drive where it is headphones:
-    const hp: u32 = if (device == 2 and pin_caps & (1 << 3) != 0) 0x80 else 0;
-    _ = command(codec, pin, 0x707, 0x40 | hp);
+    const ctl: u8 = if (device == 2 and pin_caps & (1 << 3) != 0) 0xC0 else 0x40;
+    _ = command(codec, pin, 0x707, ctl);
     if (pin_caps & (1 << 16) != 0) _ = command(codec, pin, 0x70C, 0x02); // EAPD on
     addDac(path[path_len - 1]);
+    return ctl;
 }
 
 fn setupCodec() bool {
+    jack_count = 0;
+    speaker_count = 0;
+    phone_count = 0;
     const root = param(codec, 0, 0x04);
     const fg_start = (root >> 16) & 0xFF;
     const fg_count = root & 0xFF;
@@ -467,12 +486,160 @@ fn setupCodec() bool {
             const connected = config >> 30 != 1;
             if (pass == 0 and !(connected and device <= 2)) continue;
             if (!findPath(@intCast(nid), 0)) continue;
-            setupPath(device, pin_caps);
+            const ctl = setupPath(device, pin_caps);
+            addPin(@intCast(nid), device, config, pin_caps, ctl);
             found = true;
         }
         if (found) break;
     }
+    // Posted commands must fit in the rings:
+    if (speaker_count == 0 or corb_entries < 16 or rirb_entries < 16) jack_count = 0;
+    speakers_on = true;
+    phones_on = true;
+    plugged = false;
     return found and !command_failed;
+}
+
+// HEADPHONES
+// Jacks are asked without waiting; the answers are taken
+// the next time.
+
+const max_jacks = 4;
+const check_ms = 200;
+const max_misses = 3;
+
+const Jack = struct { nid: u8, trigger: bool };
+const Pin = struct { nid: u8, ctl: u8, eapd: bool };
+var jacks: [max_jacks]Jack = undefined;
+var jack_count: usize = 0;
+var speakers: [8]Pin = undefined;
+var speaker_count: usize = 0;
+var phones: [4]Pin = undefined;
+var phone_count: usize = 0;
+var speakers_on = true;
+var phones_on = true;
+var jacks_off = false; // the codec doesn't answer: as unplugged
+var plugged = false;
+var last_sense = false;
+var next_check: u64 = 0;
+var misses: u32 = 0;
+
+// The round: commands posted, answers taken, jack ones marked
+var expect: [max_jacks * 2]bool = undefined;
+var posted: usize = 0;
+var taken: usize = 0;
+var round_plugged = false;
+
+// Headphone EAPD stays on: on some codecs it drives the speakers.
+fn addPin(nid: u8, device: u32, config: u32, pin_caps: u32, ctl: u8) void {
+    if (device == 1 and speaker_count < speakers.len) {
+        speakers[speaker_count] = .{ .nid = nid, .ctl = ctl, .eapd = pin_caps & (1 << 16) != 0 };
+        speaker_count += 1;
+    }
+    if (device != 2) return;
+    if (phone_count < phones.len) {
+        phones[phone_count] = .{ .nid = nid, .ctl = ctl, .eapd = false };
+        phone_count += 1;
+    }
+    const jack = config >> 30 == 0;
+    const senses = pin_caps & (1 << 2) != 0 and (config >> 8) & 1 == 0;
+    if (jack and senses and jack_count < max_jacks) {
+        jacks[jack_count] = .{ .nid = nid, .trigger = pin_caps & (1 << 1) != 0 };
+        jack_count += 1;
+    }
+}
+
+fn outputMode() u32 {
+    if (api.slots * @sizeOf(usize) < @offsetOf(drv.Api, "sound_output")) return drv.sound_output.auto;
+    return api.sound_output();
+}
+
+fn setPins(pins: []const Pin, on: bool) void {
+    for (pins) |p| {
+        _ = command(codec, p.nid, 0x707, if (on) p.ctl else 0);
+        if (p.eapd) _ = command(codec, p.nid, 0x70C, if (on) 0x02 else 0);
+    }
+}
+
+// Never both off: a mode without its pins plays on the others.
+fn route() void {
+    const mode = outputMode();
+    var sp = switch (mode) {
+        drv.sound_output.both, drv.sound_output.speakers => true,
+        drv.sound_output.headphones => false,
+        else => !plugged,
+    };
+    var ph = mode != drv.sound_output.speakers;
+    if (!sp and phone_count == 0) sp = true;
+    if (!ph and speaker_count == 0) ph = true;
+    if (sp != speakers_on) {
+        speakers_on = sp;
+        setPins(speakers[0..speaker_count], sp);
+    }
+    if (ph != phones_on) {
+        phones_on = ph;
+        setPins(phones[0..phone_count], ph);
+    }
+}
+
+fn sensing() bool {
+    return jack_count > 0 and !jacks_off and outputMode() == drv.sound_output.auto;
+}
+
+fn post(nid: u8, verb: u32, is_sense: bool) void {
+    send(codec, nid, verb, 0);
+    expect[posted] = is_sense;
+    posted += 1;
+}
+
+fn takePosted(answer: u32) void {
+    if (expect[taken] and answer & (1 << 31) != 0) round_plugged = true;
+    taken += 1;
+}
+
+// At start: asked and waited for.
+fn senseNow() void {
+    next_check = api.millis() + check_ms;
+    if (sensing()) {
+        var any = false;
+        for (jacks[0..jack_count]) |j| {
+            if (j.trigger) _ = command(codec, j.nid, 0x709, 0);
+            if (command(codec, j.nid, 0xF09, 0) & (1 << 31) != 0) any = true;
+        }
+        last_sense = any;
+        plugged = any;
+    }
+    route();
+}
+
+// While playing: a plug change counts when two rounds agree.
+fn checkJacks() void {
+    while (taken < posted) takePosted(nextAnswer() orelse break);
+    const now = api.millis();
+    if (now < next_check) return;
+    next_check = now + check_ms;
+    defer route();
+    if (taken < posted) {
+        misses += 1;
+        if (misses < max_misses) return;
+        taken = posted; // lost: the next answers are command's
+        jacks_off = true;
+        plugged = false;
+        return;
+    }
+    if (!sensing()) return;
+    if (posted > 0) {
+        misses = 0;
+        if (round_plugged == last_sense) plugged = round_plugged;
+        last_sense = round_plugged;
+    }
+    posted = 0;
+    taken = 0;
+    round_plugged = false;
+    for (jacks[0..jack_count]) |j| {
+        if (j.trigger) post(j.nid, 0x709, false);
+        post(j.nid, 0xF09, true);
+    }
 }
 
 // THE STREAM
@@ -583,12 +750,13 @@ fn start(_: ?*anyopaque, hz: u32) callconv(drv.cc) bool {
     last_pos = 0;
     written = 0;
     played = 0;
+    senseNow();
     w8(sd + SD_CTL, r8(sd + SD_CTL) | 0x02); // run
     running = true;
     return true;
 }
 
-// What the DMA played is silenced again.
+// What the DMA played is silenced again; the jacks checked.
 fn update() void {
     if (!running) return;
     const pos = r32(sd + SD_LPIB) % buffer_size;
@@ -601,6 +769,7 @@ fn update() void {
     }
     last_pos = pos;
     played += delta;
+    checkJacks();
 }
 
 fn write(_: ?*anyopaque, data: [*]const u8, len: usize) callconv(drv.cc) usize {
@@ -690,7 +859,8 @@ export fn zdos_driver_init(a: *const drv.Api, dev: *const drv.Device) callconv(d
     @memcpy(card.name[0..name.len], name);
     card.name_len = @intCast(name.len);
     var line: [96]u8 = undefined;
-    const text = std.fmt.bufPrint(&line, "HDA: codec {d}, {d} output path(s)\n", .{ codec, dac_count }) catch "HDA\n";
+    const jack = if (jack_count > 0) ", headphones sensed" else "";
+    const text = std.fmt.bufPrint(&line, "HDA: codec {d}, {d} output path(s){s}\n", .{ codec, dac_count, jack }) catch "HDA\n";
     api.log(text.ptr, text.len);
     return api.register_sound(&card);
 }

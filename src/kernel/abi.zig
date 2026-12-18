@@ -1781,7 +1781,20 @@ pub const SoundApi = extern struct {
     // MIXER= and SOUNDRATE= until the next start (admins; Settings):
     // mixing for the next open, the rate when nothing plays
     configure: *const fn (mixer: bool, rate: [*]const u8, len: usize) callconv(cc) bool,
-    reserved_samples: [3]Reserved,
+    // SNDOUTPUT= until the next start (admins; Settings): a
+    // sound_output value. output: -1 without a card.
+    set_output: *const fn (mode: u32) callconv(cc) bool,
+    output: *const fn () callconv(cc) i32,
+    reserved_samples: [1]Reserved,
+};
+
+// Where a card plays (SNDOUTPUT=): auto turns the speakers off
+// while headphones are plugged
+pub const sound_output = struct {
+    pub const auto: u32 = 0;
+    pub const both: u32 = 1;
+    pub const headphones: u32 = 2;
+    pub const speakers: u32 = 3;
 };
 
 // Services (group "services"): SERVICES.CFG's programs, run by
