@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # NAT, the DHCP server and the DNS server in QEMU:
 #   A, A2, A3 (DHCP) --hub-- R (NAT=1; DHCPD, DNSD) --- B 192.168.20.10
+# Two stations played here sit on the hub at addresses of DHCPD's range.
 # B has no route back to 192.168.10.0/24: only NAT brings answers home.
 # B, R's upstream DNS, logs each query: the counts show R's cache.
 #   nat-tests.py [EDITION]   bios-x86, metal-x86_64, metal-e1000
@@ -10,8 +11,11 @@
 import importlib.util
 import os
 import shutil
+import socket
+import struct
 import subprocess
 import sys
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -44,6 +48,68 @@ def app(edition):
     subprocess.run([os.path.join(common.ROOT, "sdk", "bin", "zdos-cc"), f"--arch={cpu}", "-O2",
                     os.path.join(HERE, "nattest.c"), "-o", path], check=True)
     return path
+
+
+class Station(threading.Thread):
+    # A computer on the hub with an address DHCPD doesn't know of: it
+    # answers ARP, and pings if told to. 10 s after it is first asked
+    # for it renews its lease there: acked is the answer's address.
+    def __init__(self, port, mac, ip, pings):
+        super().__init__(daemon=True)
+        self.mac, self.ip, self.pings = bytes.fromhex(mac.replace(":", "")), socket.inet_aton(ip), pings
+        self.asked = self.acked = None
+        self.renewed = self.ended = False
+        self.group = ("230.0.0.1", port)
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind(self.group)
+        here = socket.inet_aton("127.0.0.1")
+        self.sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, socket.inet_aton(self.group[0]) + here)
+        self.sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, here)
+        self.sock.settimeout(0.5)
+
+    def send(self, to, kind, data):
+        self.sock.sendto((to + self.mac + struct.pack(">H", kind) + data).ljust(60, b"\0"), self.group)
+
+    def send_ip(self, to_mac, to, proto, data):
+        def total(b):
+            b += b"\0" * (len(b) & 1)
+            n = sum(struct.unpack(f">{len(b) // 2}H", b))
+            while n >> 16:
+                n = (n & 0xFFFF) + (n >> 16)
+            return ~n & 0xFFFF
+
+        if proto == 1:
+            data = data[:2] + struct.pack(">H", total(data[:2] + b"\0\0" + data[4:])) + data[4:]
+        head = struct.pack(">BBHHHBBH4s4s", 0x45, 0, 20 + len(data), 1, 0, 64, proto, 0, self.ip, to)
+        self.send(to_mac, 0x0800, head[:10] + struct.pack(">H", total(head)) + head[12:] + data)
+
+    def renew(self):
+        dhcp = struct.pack(">BBBBIHH4s12x6s10x192x", 1, 1, 6, 0, 0x5D05, 0, 0, self.ip, self.mac)
+        dhcp += bytes([99, 130, 83, 99, 53, 1, 3, 255])
+        self.send_ip(b"\xFF" * 6, b"\xFF" * 4, 17, struct.pack(">HHHH", 68, 67, 8 + len(dhcp), 0) + dhcp)
+
+    def run(self):
+        while not self.ended:
+            if self.asked and not self.renewed and time.time() - self.asked > 10:
+                self.renewed = True
+                self.renew()
+            try:
+                f = self.sock.recv(2048)
+            except socket.timeout:
+                continue
+            kind, p = f[12:14], f[14:]
+            if kind == b"\x08\x06" and p[6:8] == b"\0\x01" and p[24:28] == self.ip:
+                self.asked = self.asked or time.time()
+                self.send(p[8:14], 0x0806, p[:6] + b"\0\x02" + self.mac + self.ip + p[8:18])
+            elif kind == b"\x08\0" and f[:6] == self.mac and p[16:20] == self.ip:
+                length = struct.unpack(">H", p[2:4])[0]
+                data = p[20:length]
+                if p[9] == 1 and data[0] == 8 and self.pings:
+                    self.send_ip(f[6:12], p[12:16], 1, b"\0" + data[1:])
+                elif p[9] == 17 and data[:4] == struct.pack(">HH", 67, 68) and data[8:][242:243] == b"\x05":
+                    self.acked = socket.inet_ntoa(data[8:][16:20])
+        self.sock.close()
 
 
 class Machine(rt.Machine):
@@ -145,6 +211,7 @@ def nat_case(edition, d, port, nattest):
                               f"PING -n 2 192.168.20.10 > {out('PING.TXT')}",
                               f"{t} client 192.168.20.10 10 > {out('CLIENT.TXT')}"] + later, nattest))
     machines = [r, b, a] + pools
+    stations = [Station(hub, "52:54:00:CC:00:01", "192.168.10.100", False), Station(hub, "52:54:00:CC:00:02", "192.168.10.101", True)]
 
     def field(text, name):
         for line in text.splitlines():
@@ -175,6 +242,10 @@ def nat_case(edition, d, port, nattest):
             parts = ip.split(".")
             result(f"DHCPD: {p.name} gets an address of the range", len(parts) == 4 and ip.startswith("192.168.10.") and
                    100 <= int(parts[3]) <= 200, p.read("IPC.TXT")[-300:])
+        result("DHCPD: an address in use isn't offered (no pings answered; pings answered)", all(s.asked for s in stations) and
+               not set(got) & {"192.168.10.100", "192.168.10.101"}, f"{got}, asked for: {[bool(s.asked) for s in stations]}")
+        result("DHCPD: who used it keeps it when it renews", [s.acked for s in stations] == ["192.168.10.100", "192.168.10.101"],
+               str([s.acked for s in stations]))
         result("DHCPD: A2 and A3 get different addresses", got[0] != got[1] and all(got), str(got))
         ping = a.read("PING.TXT")
         result("NAT: A pings B (TTL 254: through R)", "Reply from 192.168.20.10" in ping and "TTL=254" in ping, ping[-200:])
@@ -249,7 +320,7 @@ def nat_case(edition, d, port, nattest):
                "DHCPD" not in ps2 and "DNSD" not in ps2 and ":67 " not in nst2 and ":53 " not in nst2 and
                "stopped" in dlog and "stopped" in r.read("DNSD.LOG"), r.read("STOP.TXT")[-100:] + ps2[-300:] + nst2[-300:])
 
-    return machines, check
+    return machines, stations, check
 
 
 def run(edition, port):
@@ -257,7 +328,7 @@ def run(edition, port):
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
     nattest = app(edition)
-    machines, check = nat_case(edition, d, port, nattest)
+    machines, stations, check = nat_case(edition, d, port, nattest)
     results = []
 
     def result(name, ok, detail=""):
@@ -266,6 +337,8 @@ def run(edition, port):
     began = time.time()
     boot = rt.EDITIONS[edition][2]
     try:
+        for s in stations:
+            s.start()
         for m in machines:
             m.start()
             time.sleep(1)
@@ -285,6 +358,8 @@ def run(edition, port):
                 pass
     finally:
         rt.parallel([m.stop for m in machines])
+        for s in stations:
+            s.ended = True
     check(result)
     seconds = time.time() - began
     passed = sum(1 for r in results if r[1])

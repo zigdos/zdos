@@ -110,7 +110,7 @@ RANGE=1 192.168.50.100-192.168.50.199 1440
 
 Up to 32 `RANGE=` lines and 256 fixed hosts. Without `DNS=` the machines get the card's address if `DNSD` runs here, else ZDOS's own DNS servers. `LOG=` names its log, as `C:\DATA\LOGS\dhcpd.log` (none without it).
 
-The file is reread when it changes (it is looked at every 2 seconds), on SIGHUP, or with `DHCPD -reload`; `DHCPD -stop` (or `KILL`, SIGTERM) ends it, closing its port. Up to 1024 leases, in memory, kept across rereads.
+The file is reread when it changes (it is looked at every 2 seconds), on SIGHUP, or with `DHCPD -reload`; `DHCPD -stop` (or `KILL`, SIGTERM) ends it, closing its port. Up to 1024 leases, in memory, kept across rereads. An address that answers isn't offered: one set by hand on a machine, or leased before a restart.
 
 ### DNS server
 

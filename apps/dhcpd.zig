@@ -15,6 +15,8 @@ const leases_max = 1024;
 const dns_max = 4;
 const offer_s = 60; // an offer is held this long for the REQUEST
 const check_ms = 2000; // how often DHCPD.CFG is looked at
+const probe_ms = 500; // for an answer from an address before it is offered
+const probes_max = 8; // addresses in use found for one DISCOVER
 
 const Range = struct { card: u8, first: u32, last: u32, lease_s: u32 };
 const Host = struct { mac: [6]u8, ip: u32 };
@@ -277,7 +279,40 @@ const Card = struct {
         }
         return 0;
     }
+
+    // choose's address if nobody uses it. One in use (by a machine
+    // this list doesn't know) goes on the list as that machine's.
+    fn vacant(k: Card, mac: []const u8, wanted: u32, now: u64) u32 {
+        for (0..probes_max) |_| {
+            const ip = k.choose(mac, wanted, now);
+            if (ip == 0 or ip == k.fixed(mac)) return ip;
+            if (k.leaseFor(mac)) |l| if (l.ip == ip and live(l, now)) return ip;
+            const user = userOf(ip) orelse return ip;
+            if (std.mem.eql(u8, &user, mac)) return ip;
+            const l = for (&leases) |*l| {
+                if (!live(l, now)) break l;
+            } else return 0;
+            // Its own when it renews, unless it has another:
+            set(l, k.number, &user, ip, if (k.leaseFor(&user) == null) .bound else .declined, now + k.leaseOf(ip));
+            var b: [16]u8 = undefined;
+            var mb: [18]u8 = undefined;
+            log.line("card {d}: {s} in use by {s}", .{ k.number, text(ip, &b), net.macText(user, &mb) });
+        }
+        return 0;
+    }
 };
+
+// Who answers at ip: a ping, or at least the ARP request before it
+fn userOf(ip: u32) ?[6]u8 {
+    const a = bytes(ip);
+    net.arpRemove(a) catch {};
+    const answered = if (net.ping(a, 1, 8, 64, probe_ms)) |p| p.result == net.PingResult.reply else |_| false;
+    var i: u32 = 0;
+    while (net.arpEntry(i)) |e| : (i += 1) {
+        if (std.mem.eql(u8, &e.address, &a)) return e.mac;
+    }
+    return if (answered) [_]u8{0} ** 6 else null;
+}
 
 fn live(l: *Lease, now: u64) bool {
     if (l.state != .free and l.until <= now) l.state = .free;
@@ -421,7 +456,7 @@ fn received(sock: net.Socket, len: usize, card: u8) void {
     var mb: [18]u8 = undefined;
     switch (t[0]) {
         discover => {
-            const ip = k.choose(mac, wanted, now);
+            const ip = k.vacant(mac, wanted, now);
             const l = k.slot(mac, now) orelse return;
             if (ip == 0) return; // nothing free
             if (!(l.state == .bound and l.ip == ip and live(l, now))) set(l, card, mac, ip, .offered, now + offer_s);
