@@ -44,7 +44,7 @@ NET1=192.168.50.1/24
 NET2=10.9.0.2/16 10.9.0.1 00-1B-21-0A-0B-0C
 ```
 
-The default route goes through the first interface that has a router (`ROUTER=`, a `NETn=` router, or DHCP's). `DNS=` is for all of them; with DHCP on several, the last one's DNS servers count.
+The default route goes through the first interface that has a router (`ROUTER=`, a `NETn=` router, or DHCP's) and a cable plugged in; it moves when one is plugged in or pulled out. `DNS=` is for all of them; with DHCP on several, the last one's DNS servers count.
 
 ### Routing
 

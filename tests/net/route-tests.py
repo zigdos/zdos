@@ -5,7 +5,8 @@
 # EDITION default: ZDOS_EDITION / ZDOS_ARCH (tests/common.py), metal x86_64:
 #   ZDOS_EDITION=bios ZDOS_ARCH=x86 python3 tests/net/route-tests.py
 # CASE: router (A - R - B, ROUTING=true), norouting, bridge (A - BR -
-# B, BRIDGE=0,1); default all. --rtl8139: R's / BR's second card is an
+# B, BRIDGE=0,1), links (R with two routers, its cables pulled in
+# turn); default all. --rtl8139: R's / BR's second card is an
 # RTL8139 (a driver's card, promiscuous through net_promiscuous).
 import os
 import shutil
@@ -250,6 +251,39 @@ def bridge_case(edition, d, port, rtl):
     return machines, steps, check
 
 
+def links_case(edition, d, port, rtl):
+    # Two routers, each with 10.1.1.1 behind it: R's cables are pulled in turn
+    second = "rtl8139" if rtl else None
+    r = Machine(edition, d, "router", 7, [("listen", port, None), ("listen", port + 1, second)],
+                [f"NET0=192.168.10.1/24 192.168.10.10 {mac_text(7, 1)}", f"NET1={mac_text(7, 2)} 192.168.20.1/24 192.168.20.10"])
+    a = Machine(edition, d, "a", 8, [("connect", port, None), ("listen", port + 2, None)],
+                [f"NET0=192.168.10.10/24 {mac_text(8, 1)}", f"NET1={mac_text(8, 2)} 10.1.1.1/24"])
+    b = Machine(edition, d, "b", 9, [("connect", port + 1, None), ("listen", port + 3, None)],
+                [f"NET0=192.168.20.10/24 {mac_text(9, 1)}", f"NET1={mac_text(9, 2)} 10.1.1.1/24"])
+    states = (("BOTH", "on", "on"), ("ONLY1", "off", "on"), ("ONLY0", "on", "off"), ("NONE", "off", "off"), ("AGAIN", "on", "on"))
+
+    def steps():
+        for name, n0, n1 in states:
+            r.mon.cmd(f"set_link n0 {n0}")
+            r.mon.cmd(f"set_link n1 {n1}")
+            time.sleep(5)
+            r.type(f"NETSTAT -r > {out(name + '.TXT')}")
+            r.type(f"PING -n 2 10.1.1.1 >> {out(name + '.TXT')}", 10)
+        parallel([lambda m=m: m.run([]) for m in (r, a, b)])
+
+    def check(result):
+        r.keep(*(name + ".TXT" for name, *_ in states))
+        for name, title, router in (("BOTH", "both cables", "192.168.10.10"), ("ONLY1", "cable 0 pulled", "192.168.20.10"),
+                                    ("ONLY0", "cable 1 pulled, 0 back", "192.168.10.10"), ("AGAIN", "both back", "192.168.10.10")):
+            text = r.read(name + ".TXT")
+            default = [x for x in text.splitlines() if x.rstrip().endswith("default")]
+            result(f"{title}: the default route by {router}", len(default) == 1 and router in default[0], text[:400])
+            result(f"{title}: 10.1.1.1 answers", "Reply from 10.1.1.1" in text, text[-200:])
+        result("no cables: no answer", "Reply from" not in r.read("NONE.TXT"), r.read("NONE.TXT")[-200:])
+
+    return [r, a, b], steps, check
+
+
 # RUNNING
 
 def run_case(edition, case, rtl, port):
@@ -258,6 +292,8 @@ def run_case(edition, case, rtl, port):
     os.makedirs(d)
     if case == "bridge":
         machines, steps, check = bridge_case(edition, d, port, rtl)
+    elif case == "links":
+        machines, steps, check = links_case(edition, d, port, rtl)
     else:
         machines, steps, check = router_case(edition, d, port, rtl, case == "router")
     results = []
@@ -308,10 +344,10 @@ def main():
     rtl = "--rtl8139" in args
     args = [a for a in args if a != "--rtl8139"]
     edition = args.pop(0) if args and args[0] in EDITIONS else common.NAME
-    cases = args or ["router", "norouting", "bridge"]
+    cases = args or ["router", "norouting", "bridge", "links"]
     for c in cases:
-        if c not in ("router", "norouting", "bridge"):
-            raise SystemExit(f"unknown case {c}: router, norouting, bridge (editions: {', '.join(EDITIONS)})")
+        if c not in ("router", "norouting", "bridge", "links"):
+            raise SystemExit(f"unknown case {c}: router, norouting, bridge, links (editions: {', '.join(EDITIONS)})")
     common.require(os.path.join(common.BUILD, EDITIONS[edition][0], "system.img"), hint="build it first: zig build")
     ok = True
     for i, c in enumerate(cases):

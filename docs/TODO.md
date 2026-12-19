@@ -54,7 +54,8 @@
 - [x] DHCP check for existing IP, IP_PKTINFO / `recvmsg` for C programs.
 - [ ] DNS over TCP.
 - [ ] NAT as a firewall, hairpin NAT.
-- [ ] Multiple default routers (`LWIP_HOOK_IP4_ROUTE_SRC`); `choose_default()` on link changes.
+- [x] The default router update on link change.
+- [ ] Multiple default routers (`LWIP_HOOK_IP4_ROUTE_SRC`).
 - [ ] IPCONFIG / NETSTAT showing NAT's table and the leases.
 - [ ] ICMP redirects and network unreachable, a spanning tree.
 - [ ] Improve speed and robustness of network stack.

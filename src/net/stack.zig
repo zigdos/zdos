@@ -218,16 +218,18 @@ fn useStaticDns() void {
     }
 }
 
-// The default route: the first interface with a router
+// The default route: the first interface with a router and a
+// link, else the first one with a router
 fn chooseDefault() void {
+    var first: ?*netif_z.netif = null;
     var i: i32 = 0;
     while (i < iface_count) : (i += 1) {
-        if (!ip4_addr_z.ip4_addr_isany_val(netif_z.netif_ip4_gw(&ifaces[ix(i)].n).*)) {
-            netif_z.netif_set_default(&ifaces[ix(i)].n);
-            return;
-        }
+        const n = &ifaces[ix(i)].n;
+        if (ip4_addr_z.ip4_addr_isany_val(netif_z.netif_ip4_gw(n).*)) continue;
+        if (netif_z.netif_is_link_up(n) != 0) return netif_z.netif_set_default(n);
+        if (first == null) first = n;
     }
-    if (iface_count > 0) netif_z.netif_set_default(&ifaces[0].n);
+    if (iface_count > 0) netif_z.netif_set_default(first orelse &ifaces[0].n);
 }
 
 // An address came or went (DHCP): DNS= stays
@@ -290,6 +292,7 @@ pub fn setLink(card: i32, up: bool) void {
     while (i < f.port_count) : (i += 1) any |= card_up[f.ports[i]];
     if (any != 0 and netif_z.netif_is_link_up(&f.n) == 0) netif_z.netif_set_link_up(&f.n);
     if (any == 0 and netif_z.netif_is_link_up(&f.n) != 0) netif_z.netif_set_link_down(&f.n);
+    chooseDefault();
 }
 
 fn deliver(f: *Iface, frame: [*]const u8, len: usize) void {
