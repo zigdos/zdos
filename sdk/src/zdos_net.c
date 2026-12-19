@@ -191,6 +191,64 @@ ZDOS_WS2_NAME ssize_t recvfrom(int fd, void *buf, size_t len, int flags, struct 
     return (ssize_t)n;
 }
 
+// Where a datagram goes out (an IP_PKTINFO of sendmsg): false without one
+static bool via_of(const struct msghdr *m, zdos_net_via *via) {
+    if (m->msg_control == NULL) {
+        return false;
+    }
+    for (struct cmsghdr *c = CMSG_FIRSTHDR(m); c != NULL; c = CMSG_NXTHDR(m, c)) {
+        if (c->cmsg_level != IPPROTO_IP || c->cmsg_type != IP_PKTINFO || c->cmsg_len < CMSG_LEN(sizeof(struct in_pktinfo))) continue;
+        struct in_pktinfo p;
+        memcpy(&p, CMSG_DATA(c), sizeof(p));
+        memset(via, 0, sizeof(*via));
+        // 1 is the loopback (if_nametoindex):
+        via->card = p.ipi_ifindex >= 2 ? (uint8_t)(p.ipi_ifindex - 2) : ZDOS_NET_VIA_NONE;
+        memcpy(via->local, &p.ipi_spec_dst, 4);
+        return true;
+    }
+    return false;
+}
+
+// Where a datagram came in, as recvmsg's control data
+static void put_via(struct msghdr *m, size_t room, const zdos_net_via *via) {
+    if (m->msg_control == NULL || room < CMSG_LEN(sizeof(struct in_pktinfo))) {
+        m->msg_flags |= MSG_CTRUNC;
+        return;
+    }
+    struct in_pktinfo p = {0};
+    memcpy(&p.ipi_addr, via->local, 4);
+    memcpy(&p.ipi_spec_dst, via->local, 4);
+    p.ipi_ifindex = via->card == ZDOS_NET_VIA_NONE ? 1 : via->card + 2;
+    // Sent to a broadcast address, ours is the interface's:
+    zdos_net_info info;
+    for (uint32_t i = 0; via->card != ZDOS_NET_VIA_NONE && zdos->net->interface(i, &info); i++) {
+        if (info.number != via->card) continue;
+        memcpy(&p.ipi_spec_dst, info.address, 4);
+        break;
+    }
+    struct cmsghdr *c = m->msg_control;
+    c->cmsg_len = CMSG_LEN(sizeof(p));
+    c->cmsg_level = IPPROTO_IP;
+    c->cmsg_type = IP_PKTINFO;
+    memcpy(CMSG_DATA(c), &p, sizeof(p));
+    m->msg_controllen = (socklen_t)(room < CMSG_SPACE(sizeof(p)) ? room : CMSG_SPACE(sizeof(p)));
+}
+
+static ssize_t send_via(int fd, const void *buf, size_t len, int flags, const struct msghdr *m, const zdos_net_via *via) {
+    int32_t h = zdos_fd_socket(fd);
+    zdos_net_address to;
+    if (h < 0) {
+        return -1;
+    }
+    if (m->msg_name == NULL) {
+        if (!zdos->net->address(h, true, &to)) return fail_last();
+    } else if (to_net(m->msg_name, m->msg_namelen, &to) < 0) {
+        return -1;
+    }
+    int64_t n = zdos->net->send_via(h, buf, len, flags_of(flags), &to, via);
+    return n < 0 ? fail_last() : (ssize_t)n;
+}
+
 // The pieces of an iovec in one buffer (sendmsg), or spread from one (recvmsg)
 ssize_t sendmsg(int fd, const struct msghdr *m, int flags) {
     size_t total = 0;
@@ -204,33 +262,51 @@ ssize_t sendmsg(int fd, const struct msghdr *m, int flags) {
         memcpy(buf + at, m->msg_iov[i].iov_base, m->msg_iov[i].iov_len);
         at += m->msg_iov[i].iov_len;
     }
-    ssize_t n = sendto(fd, buf, total, flags, m->msg_name, m->msg_namelen);
+    zdos_net_via via;
+    ssize_t n = via_of(m, &via) ? send_via(fd, buf, total, flags, m, &via)
+                                : sendto(fd, buf, total, flags, m->msg_name, m->msg_namelen);
     free(buf);
     return n;
 }
 
 ssize_t recvmsg(int fd, struct msghdr *m, int flags) {
+    int32_t h = zdos_fd_socket(fd);
+    if (h < 0) {
+        return -1;
+    }
     size_t total = 0;
     for (int i = 0; i < m->msg_iovlen; i++) total += m->msg_iov[i].iov_len;
     char *buf = malloc(total > 0 ? total : 1);
     if (buf == NULL) {
         return fail(ENOMEM);
     }
-    socklen_t len = m->msg_namelen;
-    ssize_t n = recvfrom(fd, buf, total, flags, m->msg_name, m->msg_name != NULL ? &len : NULL);
-    if (n >= 0) {
-        size_t at = 0;
-        for (int i = 0; i < m->msg_iovlen && at < (size_t)n; i++) {
-            size_t part = m->msg_iov[i].iov_len < (size_t)n - at ? m->msg_iov[i].iov_len : (size_t)n - at;
-            memcpy(m->msg_iov[i].iov_base, buf + at, part);
-            at += part;
-        }
-        m->msg_namelen = len;
-        m->msg_controllen = 0;
-        m->msg_flags = 0;
+    zdos_net_address from;
+    zdos_net_via via;
+    bool info = *zdos_fd_pktinfo(fd);
+    int64_t n = info ? zdos->net->recv_via(h, buf, total, flags_of(flags), &from, &via)
+                     : zdos->net->recv_from(h, buf, total, flags_of(flags), &from);
+    if (n < 0) {
+        fail_last();
+        free(buf);
+        return -1;
+    }
+    size_t at = 0;
+    for (int i = 0; i < m->msg_iovlen && at < (size_t)n; i++) {
+        size_t part = m->msg_iov[i].iov_len < (size_t)n - at ? m->msg_iov[i].iov_len : (size_t)n - at;
+        memcpy(m->msg_iov[i].iov_base, buf + at, part);
+        at += part;
     }
     free(buf);
-    return n;
+    if (m->msg_name != NULL) {
+        from_net(&from, m->msg_name, &m->msg_namelen);
+    }
+    size_t room = m->msg_controllen;
+    m->msg_controllen = 0;
+    m->msg_flags = 0;
+    if (info) {
+        put_via(m, room, &via);
+    }
+    return (ssize_t)n;
 }
 
 ZDOS_WS2_NAME int shutdown(int fd, int how) {
@@ -294,6 +370,14 @@ ZDOS_WS2_NAME int setsockopt(int fd, int level, int name, const void *value, soc
     if (level == SOL_SOCKET && (name == SO_RCVBUF || name == SO_SNDBUF)) {
         return 0; /* fixed sizes: accepted and ignored, as many systems round them anyway */
     }
+    if (level == IPPROTO_IP && name == IP_PKTINFO) {
+        uint32_t kind;
+        if (len < sizeof(int)) return fail(EINVAL);
+        if (!zdos->net->get_option(h, ZDOS_SO_TYPE, &kind)) return fail_last();
+        // Only datagrams have it:
+        *zdos_fd_pktinfo(fd) = kind == ZDOS_SOCKET_DATAGRAM && *(const int *)value != 0;
+        return 0;
+    }
     bool ms;
     uint32_t opt = option_of(level, name, &ms);
     if (opt == 0 || opt == ZDOS_SO_PENDING_ERROR || opt == ZDOS_SO_TYPE) {
@@ -323,6 +407,12 @@ ZDOS_WS2_NAME int getsockopt(int fd, int level, int name, void *value, socklen_t
     if (level == SOL_SOCKET && (name == SO_RCVBUF || name == SO_SNDBUF)) {
         if (*len < sizeof(int)) return fail(EINVAL);
         *(int *)value = 46720; /* the TCP window and send buffer */
+        *len = sizeof(int);
+        return 0;
+    }
+    if (level == IPPROTO_IP && name == IP_PKTINFO) {
+        if (*len < sizeof(int)) return fail(EINVAL);
+        *(int *)value = *zdos_fd_pktinfo(fd);
         *len = sizeof(int);
         return 0;
     }

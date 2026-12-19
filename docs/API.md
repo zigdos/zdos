@@ -319,7 +319,7 @@ TCP/IP over IPv4 (lwIP in the kernel), group `net`, when `SYSTEM.CFG` has `NETWO
 - `resolve(name)` -> `[4]u8` (C: `net->resolve(name, len, out)`): an address written out, `localhost`, `HOSTS.CFG`, then DNS; `HostNotFound`.
 - `ping(addr, seq, size, ttl, timeout_ms)` -> `PingReply`: one echo request; `result` reply, unreachable or TTL expired, `rtt_ms`, `ttl`, `from`; `TimedOut` without an answer.
 - `arpEntry(i)`, `arpAdd(addr, mac)`, `arpRemove(addr or null for all)`; `connection(i)`: the ARP table and the TCP/UDP sockets (for `ARP`, `NETSTAT`). Adding and removing ARP entries is for admins.
-- Sockets (`Socket`; C: `net->socket` and the rest, or `sys/socket.h`): `open`, `bind`, `listen`, `accept`, `connect`, `send`, `recv`, `sendTo`, `recvFrom`, `sendVia` / `recvVia` (with the card and addresses, as `IP_PKTINFO`), `shutdown` (C), `address`, options. A socket is a handle: `read`, `write`, `poll`, `dup`, `close` work on it. Ports below 1024 are admins'.
+- Sockets (`Socket`; C: `net->socket` and the rest, or `sys/socket.h`): `open`, `bind`, `listen`, `accept`, `connect`, `send`, `recv`, `sendTo`, `recvFrom`, `sendVia` / `recvVia` (with the card and addresses; in C also `recvmsg` / `sendmsg` with `IP_PKTINFO`), `shutdown` (C), `address`, options. A socket is a handle: `read`, `write`, `poll`, `dup`, `close` work on it. Ports below 1024 are admins'.
 
 ## Sound (sound.zig)
 

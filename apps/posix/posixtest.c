@@ -14,6 +14,7 @@
 #include <netdb.h>
 #include <search.h>
 #include <sys/resource.h>
+#include <net/if.h>
 #include <sys/uio.h>
 #include <threads.h>
 #include <wchar.h>
@@ -1985,6 +1986,46 @@ static void net_lo_many(const char *addr, int port) {
     if (l >= 0) close(l);
 }
 
+/* IP_PKTINFO: where a datagram was sent to, and an answer from there */
+static void net_lo_pktinfo(void) {
+    int a = socket(AF_INET, SOCK_DGRAM, 0), b = socket(AF_INET, SOCK_DGRAM, 0), on = 1;
+    struct sockaddr_in any = {0}, to = net_at("127.0.0.1", 7105), from;
+    any.sin_family = AF_INET;
+    any.sin_port = htons(7105);
+    struct timeval wait = {3, 0};
+    setsockopt(a, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof(wait));
+    setsockopt(b, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof(wait));
+    net_check(bind(a, (struct sockaddr *)&any, sizeof(any)) == 0 && setsockopt(a, IPPROTO_IP, IP_PKTINFO, &on, sizeof(on)) == 0, "IP_PKTINFO set");
+    char data[16], two[4], control[CMSG_SPACE(sizeof(struct in_pktinfo))] __attribute__((aligned(8)));
+    struct iovec parts[2] = {{two, sizeof(two)}, {data, sizeof(data)}};
+    struct msghdr m = {0};
+    m.msg_name = &from;
+    m.msg_namelen = sizeof(from);
+    m.msg_iov = parts;
+    m.msg_iovlen = 2;
+    m.msg_control = control;
+    m.msg_controllen = sizeof(control);
+    int ok = sendto(b, "question", 8, 0, (struct sockaddr *)&to, sizeof(to)) == 8 && recvmsg(a, &m, 0) == 8;
+    struct cmsghdr *c = ok ? CMSG_FIRSTHDR(&m) : NULL;
+    struct in_pktinfo p = {0};
+    if (c != NULL) memcpy(&p, CMSG_DATA(c), sizeof(p));
+    net_check(ok && memcmp(two, "ques", 4) == 0 && memcmp(data, "tion", 4) == 0 && c != NULL && c->cmsg_level == IPPROTO_IP &&
+              c->cmsg_type == IP_PKTINFO && CMSG_NXTHDR(&m, c) == NULL && p.ipi_addr.s_addr == htonl(0x7F000001) &&
+              p.ipi_ifindex == (int)if_nametoindex("lo"), "recvmsg: the address it was sent to, the interface");
+    /* The control data back as it came, to answer from that address: */
+    parts[0].iov_len = 4;
+    parts[1].iov_len = 4;
+    socklen_t fl = sizeof(from);
+    ok = ok && sendmsg(a, &m, 0) == 8 && recvfrom(b, data, sizeof(data), 0, (struct sockaddr *)&from, &fl) == 8;
+    net_check(ok && memcmp(data, "question", 8) == 0 && from.sin_addr.s_addr == htonl(0x7F000001) && from.sin_port == htons(7105), "sendmsg: from the address it was sent to");
+    m.msg_controllen = 4;
+    parts[1].iov_len = sizeof(data);
+    ok = sendto(b, "again", 5, 0, (struct sockaddr *)&to, sizeof(to)) == 5 && recvmsg(a, &m, 0) == 5;
+    net_check(ok && (m.msg_flags & MSG_CTRUNC) && m.msg_controllen == 0, "recvmsg: no room for it (MSG_CTRUNC)");
+    close(a);
+    close(b);
+}
+
 static void net_lo_udp(void) {
     int a = socket(AF_INET, SOCK_DGRAM, 0), b = socket(AF_INET, SOCK_DGRAM, 0);
     struct sockaddr_in at_a = net_at("127.0.0.1", 7104);
@@ -2054,6 +2095,7 @@ static int net_loopback(const char *own) {
     close(s);
     net_lo_many("127.0.0.1", 7102);
     net_lo_udp();
+    net_lo_pktinfo();
     char me[32];
     if (own != NULL || net_own_address(me, sizeof(me))) {
         if (own != NULL) snprintf(me, sizeof(me), "%s", own);

@@ -54,6 +54,7 @@ static uint8_t zdos_file_alias[MAX_ZDOS_FILES];
 static bool zdos_file_nonblock[MAX_ZDOS_FILES]; /* O_NONBLOCK: a pipe read doesn't wait */
 static bool zdos_file_tty[MAX_ZDOS_FILES]; /* opened as /dev/tty: a terminal */
 static bool zdos_file_socket[MAX_ZDOS_FILES]; /* a socket (zdos_net.c) */
+static bool zdos_file_pktinfo[MAX_ZDOS_FILES]; /* with IP_PKTINFO */
 
 /* Standard streams moved by dup2: a handle of ours for each (-1:
    none). ZDOS's own streams are redirected to it too (programs
@@ -685,6 +686,7 @@ static int fd_for_handle(int32_t handle, bool readable, bool writable, int min_f
             zdos_file_nonblock[i] = false;
             zdos_file_tty[i] = false;
             zdos_file_socket[i] = false;
+            zdos_file_pktinfo[i] = false;
             return i;
         }
     }
@@ -713,6 +715,10 @@ int32_t zdos_fd_socket(int fd) {
         return fail(ENOTSOCK);
     }
     return zdos_file_handles[fd];
+}
+
+bool *zdos_fd_pktinfo(int fd) {
+    return &zdos_file_pktinfo[fd];
 }
 
 static int open_file(const char *pathname, int flags);
@@ -1654,6 +1660,7 @@ static int dup_at_least(int fd, int min_fd) {
         zdos_file_append[n] = zdos_file_append[src];
         zdos_file_drive[n] = zdos_file_drive[src];
         zdos_file_socket[n] = zdos_file_socket[src];
+        zdos_file_pktinfo[n] = zdos_file_pktinfo[src];
         zdos_file_nonblock[n] = zdos_file_nonblock[src];
         if (zdos_dirfd_dup_hook != NULL) {
             zdos_dirfd_dup_hook(src, n);

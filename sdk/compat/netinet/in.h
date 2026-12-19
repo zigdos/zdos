@@ -36,6 +36,13 @@ struct sockaddr_in6 {
     uint32_t sin6_scope_id;
 };
 
+/* A datagram's interface and addresses (IP_PKTINFO) */
+struct in_pktinfo {
+    int ipi_ifindex;             /* if_nametoindex's; sending: 0 any */
+    struct in_addr ipi_spec_dst; /* ours there; sending: the source */
+    struct in_addr ipi_addr;     /* received: where it was sent to */
+};
+
 #define IPPROTO_IP 0
 #define IPPROTO_ICMP 1
 #define IPPROTO_TCP 6
@@ -48,6 +55,8 @@ struct sockaddr_in6 {
 #define INADDR_NONE ((in_addr_t)0xffffffff)
 #define INADDR_LOOPBACK ((in_addr_t)0x7f000001)
 #define IP_TTL 2
+#define IP_PKTINFO 8
+#define SOL_IP IPPROTO_IP
 #define IPV6_V6ONLY 26 /* no IPv6 sockets to set it on */
 #define INET_ADDRSTRLEN 16
 #define INET6_ADDRSTRLEN 46

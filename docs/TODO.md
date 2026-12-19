@@ -51,7 +51,7 @@
 - [x] RTL8168 interrupts on real cards tests.
 - [ ] Sockets as standard streams.
 - [ ] Virtio and Amazon ENA driver tests on Cloud VMs and EC2 instance.
-- [ ] DHCP leases kept across restarts, IP_PKTINFO / `recvmsg` for C programs.
+- [x] DHCP check for existing IP, IP_PKTINFO / `recvmsg` for C programs.
 - [ ] DNS over TCP.
 - [ ] NAT as a firewall, hairpin NAT.
 - [ ] Multiple default routers (`LWIP_HOOK_IP4_ROUTE_SRC`); `choose_default()` on link changes.

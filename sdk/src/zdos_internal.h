@@ -138,6 +138,8 @@ int32_t zdos_fd_spawn_handle(int fd);
    EBADF, ENOTSOCK) */
 int zdos_fd_for_socket(int32_t handle);
 int32_t zdos_fd_socket(int fd);
+/* Its IP_PKTINFO option (a socket's descriptor) */
+bool *zdos_fd_pktinfo(int fd);
 /* A descriptor for another handle read and written as it
    is (event queues, counters: zdos_linux.c);
    closed again if none is free */

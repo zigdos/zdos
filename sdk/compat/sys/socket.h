@@ -38,6 +38,26 @@ struct msghdr {
     int msg_flags;
 };
 
+/* Control data of recvmsg and sendmsg: IP_PKTINFO (netinet/in.h) */
+struct cmsghdr {
+    size_t cmsg_len; /* with this header */
+    int cmsg_level;
+    int cmsg_type;
+};
+
+#define CMSG_ALIGN(n) (((n) + sizeof(size_t) - 1) & ~(sizeof(size_t) - 1))
+#define CMSG_LEN(n) (CMSG_ALIGN(sizeof(struct cmsghdr)) + (n))
+#define CMSG_SPACE(n) (CMSG_ALIGN(sizeof(struct cmsghdr)) + CMSG_ALIGN(n))
+#define CMSG_DATA(c) ((unsigned char *)(c) + CMSG_ALIGN(sizeof(struct cmsghdr)))
+#define CMSG_FIRSTHDR(m) \
+    ((m)->msg_controllen >= sizeof(struct cmsghdr) ? (struct cmsghdr *)(m)->msg_control : (struct cmsghdr *)0)
+#define CMSG_NXTHDR(m, c) \
+    ((c)->cmsg_len < sizeof(struct cmsghdr) || \
+             (size_t)((char *)(m)->msg_control + (m)->msg_controllen - (char *)(c)) < \
+                 CMSG_ALIGN((c)->cmsg_len) + sizeof(struct cmsghdr) \
+         ? (struct cmsghdr *)0 \
+         : (struct cmsghdr *)((char *)(c) + CMSG_ALIGN((c)->cmsg_len)))
+
 #define AF_UNSPEC 0
 #define AF_UNIX 1
 #define AF_LOCAL AF_UNIX
@@ -64,6 +84,7 @@ struct msghdr {
 #define SO_SNDTIMEO 21
 #define SOMAXCONN 128
 #define MSG_PEEK 2
+#define MSG_CTRUNC 8
 #define MSG_DONTWAIT 0x40
 #define MSG_NOSIGNAL 0x4000
 #define SHUT_RD 0
