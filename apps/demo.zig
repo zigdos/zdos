@@ -944,6 +944,33 @@ fn bigStack() u64 {
     return sum;
 }
 
+fn testTwoHandles() void {
+    const path = "DEMOTEST\\SHARED.TXT";
+    const a = zdos.open(path, .write) catch |err| return check(false, "create {s}: {s}", .{ path, @errorName(err) });
+    defer a.close();
+    a.writeAll("one ") catch {};
+    const b = zdos.open(path, .update) catch |err| return check(false, "open {s} again: {s}", .{ path, @errorName(err) });
+    defer b.close();
+    const before = b.size() catch 0;
+    a.writeAll("two ") catch {};
+    const after = b.size() catch 0;
+    check(before == 4 and after == 8, "two handles: the size after the other wrote, {d} then {d}", .{ before, after });
+    // Each adds to the end in turn:
+    for ([_]zdos.File{ b, a, b }, [_][]const u8{ "three ", "four ", "five" }) |f, text| {
+        f.seek(zdos.seek_end) catch {};
+        f.writeAll(text) catch {};
+    }
+    var buf: [64]u8 = undefined;
+    a.seek(0) catch {};
+    const n = a.read(&buf) catch 0;
+    check(std.mem.eql(u8, buf[0..n], "one two three four five"), "two handles add to the end in turn: \"{s}\"", .{buf[0..n]});
+    a.setSize(3) catch {};
+    const cut = b.size() catch 0;
+    b.seek(0) catch {};
+    const m = b.read(&buf) catch 0;
+    check(cut == 3 and std.mem.eql(u8, buf[0..m], "one"), "two handles: cut by the other to {d} bytes", .{cut});
+}
+
 fn testFiles() void {
     section("Files and folders");
     var drives: [26]u8 = undefined;
@@ -1038,6 +1065,10 @@ fn testFiles() void {
         expectError(f.setSize(0), error.AccessDenied, "setSize on a file opened for reading");
         f.close();
     } else |_| {}
+
+    // Two handles on a file see each other's changes (ZFS refuses
+    // the second while one writes):
+    if (fs != .zfs) testTwoHandles();
 
     expectError(zdos.open("DEMOTEST\\MISSING.TXT", .read), error.NotFound, "open a missing file");
     expectError(zdos.open("DEMOTEST\\NO_DIR\\X.TXT", .write), error.PathNotFound, "create in a missing folder");

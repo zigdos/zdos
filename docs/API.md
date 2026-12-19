@@ -54,7 +54,7 @@ Blocks still allocated when the program ends are freed by zdos.
 
 ## Files
 
-- `open(path, mode)` -> `Error!File` (C: `files->open(path, len, mode)` -> handle or -1): open a file. Modes: **read** (an existing file), **write** (create, or empty an existing file), **update** (create if missing, keep the contents, read and write; seek to the end to append).
+- `open(path, mode)` -> `Error!File` (C: `files->open(path, len, mode)` -> handle or -1): open a file. Modes: **read** (an existing file), **write** (create, or empty an existing file), **update** (create if missing, keep the contents, read and write; seek to the end to append). A file can be open several times, also by several programs; on ZFS not while one of them writes (`AccessDenied`).
 - `file.read(buf)` -> `Error!usize` (C: `files->read(h, buf, len)`): the bytes read, 0 at the end.
 - `file.write(data)` -> `Error!usize` (C: `files->write(h, buf, len)`): the bytes written, fewer when the disk fills up. `file.writeAll(data)` writes everything or fails.
 - `file.seek(pos)` (C: `files->seek(h, pos)`): set the position; `seek_end` / `ZDOS_SEEK_END` is the end.

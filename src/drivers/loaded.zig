@@ -34,7 +34,6 @@ pub const Volume = struct {
 
 pub const File = struct {
     in_use: bool = false,
-    size: u64 = 0, // as of the last call
     v: *Volume = undefined,
     handle: *anyopaque = undefined,
     pos: u64 = 0,
@@ -402,7 +401,6 @@ pub fn openFile(v: *Volume, path: []const u8, mode: platform.OpenMode, f: *File)
     f.* = .{ .in_use = true, .v = v, .handle = h.?, .writable = mode != .read, .gen = v.generation };
     var e: drv.FsEntry = .{};
     if (m.fs.fstat(f.handle, &e) == 0) {
-        f.size = e.size;
         f.id = e.id;
     }
     if (f.id == 0) f.id = @intFromPtr(f.handle);
@@ -422,32 +420,31 @@ pub fn write(f: *File, data: []const u8) Error!usize {
     var got: usize = 0;
     try check(w(f.handle, f.pos, data.ptr, data.len, &got));
     f.pos += got;
-    f.size = @max(f.size, f.pos);
     return got;
 }
 
 pub fn seek(f: *File, pos: u64) Error!void {
-    if (pos == platform.seek_end) {
-        var e: drv.FsEntry = .{};
-        const m = try current(f);
-        try check(m.fs.fstat(f.handle, &e));
-        f.size = e.size;
-        f.pos = e.size;
-    } else f.pos = pos;
+    f.pos = if (pos == platform.seek_end) try fileSize(f) else pos;
+}
+
+// From the driver: another handle may have changed it.
+pub fn fileSize(f: *File) Error!u64 {
+    const m = try current(f);
+    var e: drv.FsEntry = .{};
+    try check(m.fs.fstat(f.handle, &e));
+    return e.size;
 }
 
 pub fn setSize(f: *File, new_size: u64) Error!void {
     const m = try current(f);
     const s = m.fs.set_size orelse return error.NotSupported;
     try check(s(f.handle, new_size));
-    f.size = new_size;
 }
 
 pub fn fstat(f: *File, out: *platform.EntryInfo) Error!void {
     const m = try current(f);
     var e = entryFor(out);
     try check(m.fs.fstat(f.handle, &e));
-    f.size = e.size;
     fill(&e, out);
 }
 

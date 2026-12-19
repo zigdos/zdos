@@ -488,7 +488,6 @@ pub const Volume = struct {
 
 pub const File = struct {
     in_use: bool = false,
-    size: u64 = 0,
     v: *Volume = undefined,
     ino: u32 = 0,
     pos: u64 = 0,
@@ -1457,7 +1456,7 @@ pub fn openFile(v: *Volume, path: []const u8, mode: platform.OpenMode, f: *File)
         if (!v.writable) return error.WriteProtected;
         try emptyInode(v, n, &x);
     }
-    f.* = .{ .in_use = true, .size = x.size, .v = v, .ino = n, .gen = v.generation, .writable = mode != .read };
+    f.* = .{ .in_use = true, .v = v, .ino = n, .gen = v.generation, .writable = mode != .read };
     keep_writer = mode != .read;
 }
 pub fn read(f: *File, b: []u8) Error!usize {
@@ -1469,7 +1468,12 @@ pub fn read(f: *File, b: []u8) Error!usize {
 }
 pub fn seek(f: *File, p: u64) Error!void {
     if (!f.in_use or f.gen != f.v.generation) return error.InvalidHandle;
-    f.pos = if (p == platform.seek_end) f.size else p;
+    f.pos = if (p == platform.seek_end) try fileSize(f) else p;
+}
+// From the inode: another handle may have changed it.
+pub fn fileSize(f: *File) Error!u64 {
+    if (!f.in_use or f.gen != f.v.generation) return error.InvalidHandle;
+    return (try inode(f.v, f.ino)).size;
 }
 pub fn write(f: *File, data: []const u8) Error!usize {
     if (!f.in_use or f.gen != f.v.generation) return error.InvalidHandle;
@@ -1483,7 +1487,6 @@ pub fn write(f: *File, data: []const u8) Error!usize {
     x.ctime = x.mtime;
     try writeInode(f.v, f.ino, &x);
     f.pos += n;
-    f.size = x.size;
     return n;
 }
 pub fn setSize(f: *File, size: u64) Error!void {
@@ -1509,7 +1512,6 @@ pub fn setSize(f: *File, size: u64) Error!void {
     x.ctime = currentTime();
     x.mtime = x.ctime;
     try writeInode(f.v, f.ino, &x);
-    f.size = size;
 }
 // Everything written so far put on the disk and the volume
 // marked clean, though the file stays open: a reset now loses

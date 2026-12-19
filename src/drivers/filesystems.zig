@@ -261,7 +261,7 @@ pub fn setModifiedOpen(f: *OpenFile, when: platform.DateTime) Error!void {
 pub fn size(f: *OpenFile) Error!u64 {
     return switch (f.*) {
         .free => error.InvalidHandle,
-        inline else => |*x| x.size,
+        inline else => |*x, tag| if (@hasDecl(driverOf(tag), "fileSize")) driverOf(tag).fileSize(x) else x.size,
     };
 }
 
