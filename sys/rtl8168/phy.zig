@@ -1,4 +1,4 @@
-// RTL8169.SYS's per-chip PHY and PCIe PHY settings, as if_re.c makes
+// RTL8168.SYS's per-chip PHY and PCIe PHY settings, as if_re.c makes
 // them after its PHY firmware, which isn't loaded here. ALDPS stays off.
 const r = @import("root");
 const delay_us = r.delayUs;

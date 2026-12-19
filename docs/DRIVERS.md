@@ -23,7 +23,7 @@ The hardware ZDOS drives itself, on the metal editions (x86-64, ARM64) and the B
 **NICs**  
 [e1000 / e1000e](#e1000--e1000e)  
 [RTL8139.SYS](#rtl8139sys)  
-[RTL8169.SYS](#rtl8169sys)  
+[RTL8168.SYS](#rtl8168sys)  
 [virtio-net](#virtio-net)  
 [Amazon ENA](#amazon-ena)  
 
@@ -104,7 +104,7 @@ Intel's 8254x gigabit cards (82540, 82541, 82543, 82544, 82545, 82546, 82547) an
 
 Realtek RTL8139 and RTL8129, 10/100 Mbit/s, and their clones (D-Link, SMC, Accton, Allied Telesyn, Planex, Edimax and others), a `.SYS` driver for metal and BIOS. Metal: polled at 2 ms (the card has no MSI, and metal has no wired interrupts yet); BIOS: interrupts.
 
-### RTL8169.SYS
+### RTL8168.SYS
 
 Realtek's gigabit and 2.5 gigabit PCIe cards: RTL8168 / 8111 (most onboard LAN), 8411B and 8125A / B, set up after Realtek's FreeBSD driver; other members of the family are recognized but left alone. A `.SYS` driver for metal and BIOS. Metal: interrupts (MSI-X or MSI), polled at 2 ms if they can't be connected; BIOS: interrupts, likewise. Run on a real RTL8111/8168 card, polled; its interrupts not yet tried there.
 

@@ -16,6 +16,6 @@ A sound card registers a `drv.SoundCard` (`api.register_sound`) to play and a `d
 
 A file system driver names file systems instead of devices (`drv.fsId("ext2")`, or `drv.fs_any` for any partition no other driver reads) and registers a `drv.Fs` table with `api.register_fs`; `sys/common/fscommon.zig` makes that table for a driver shaped as the built-in ones (`sys/ext2.zig`, `sys/zfs.zig`). ZDOS loads it on every edition when a partition no driver reads turns up, then mounts that disk again; one that mounts nothing is unloaded. The file systems ZDOS boots from (FAT, Minix) stay built in.
 
-Every `sys/*.zig` becomes a driver, so files a driver imports go in a folder of its own (`sys/rtl8169/phy.zig`).
+Every `sys/*.zig` becomes a driver, so files a driver imports go in a folder of its own (`sys/rtl8168/phy.zig`).
 
 See [API](API.md#drivers-sys).

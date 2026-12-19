@@ -1,4 +1,4 @@
-// RTL8169.SYS: Realtek's PCIe 1 and 2.5 gigabit cards. RTL8168/8111 G, GU, EP,
+// RTL8168.SYS: Realtek's PCIe 1 and 2.5 gigabit cards. RTL8168/8111 G, GU, EP,
 // H, FP, 8411B and 8125A/B are set up as if_re.c (Realtek's FreeBSD driver),
 // others named and left alone. 128 receive and 64 transmit descriptors;
 // MSI-X or MSI where ZDOS connects them, else polled. QEMU has no such
@@ -6,7 +6,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const drv = @import("drv");
-const phy = @import("rtl8169/phy.zig");
+const phy = @import("rtl8168/phy.zig");
 
 export const zdos_driver_ids = [_]drv.PciId{
     .{ .vendor = 0x10EC, .device = 0x8168 }, // RTL8168/8111 (most onboard LAN)
@@ -70,7 +70,7 @@ fn rd(off: usize, comptime T: type) T {
                 : "memory"
             ),
         },
-        else => @compileError("RTL8169.SYS: x86 and ARM64 only"),
+        else => @compileError("RTL8168.SYS: x86 and ARM64 only"),
     };
     return @truncate(v);
 }
@@ -121,7 +121,7 @@ fn wr(off: usize, comptime T: type, v: T) void {
                 ),
             }
         },
-        else => @compileError("RTL8169.SYS: x86 and ARM64 only"),
+        else => @compileError("RTL8168.SYS: x86 and ARM64 only"),
     }
 }
 
@@ -1216,7 +1216,7 @@ fn readAddress() void {
         // A locally administered one from the clock:
         const t = api.millis() *% 0x9E37_79B9_7F4A_7C15;
         m = .{ 0x02, 0xE0, 0x4C, @truncate(t >> 40), @truncate(t >> 48), @truncate(t >> 56) };
-        log("RTL8169: no address in the chip, using a made-up one\n", .{});
+        log("RTL8168: no address in the chip, using a made-up one\n", .{});
     }
     card.mac = m;
 }
@@ -1243,7 +1243,7 @@ export fn zdos_driver_init(a: *const drv.Api, dev: *const drv.Device) callconv(d
         }
     }
     if (phys == 0 or phys > std.math.maxInt(usize) or !api.map_device(phys, 0x1000)) {
-        log("RTL8169: registers not reachable\n", .{});
+        log("RTL8168: registers not reachable\n", .{});
         return false;
     }
     regs = @intCast(phys);
@@ -1273,11 +1273,11 @@ export fn zdos_driver_init(a: *const drv.Api, dev: *const drv.Device) callconv(d
         if (v == 0x0100) mac = 74 else if (v == 0x0300) mac = 75;
     }
     if (mac == 0) {
-        log("RTL8169: unknown chip (TxConfig {X:0>8})\n", .{txcfg});
+        log("RTL8168: unknown chip (TxConfig {X:0>8})\n", .{txcfg});
         return false;
     }
     if (!supported()) {
-        log("RTL8169: RTL{s} (MAC version {d}) not supported\n", .{ name, mac });
+        log("RTL8168: RTL{s} (MAC version {d}) not supported\n", .{ name, mac });
         return false;
     }
     if (is8125() and !api.map_device(phys, 0x10000)) return false;
@@ -1323,7 +1323,7 @@ export fn zdos_driver_init(a: *const drv.Api, dev: *const drv.Device) callconv(d
     const label = std.fmt.bufPrint(&card.name, "Realtek RTL{s} {X:0>4}:{X:0>4}", .{ name, dev.vendor, dev.device }) catch "Realtek";
     card.name_len = @intCast(label.len);
     const m = card.mac;
-    log("RTL8169: RTL{s} (MAC version {d}), {X:0>2}:{X:0>2}:{X:0>2}:{X:0>2}:{X:0>2}:{X:0>2}\n", .{ name, mac, m[0], m[1], m[2], m[3], m[4], m[5] });
+    log("RTL8168: RTL{s} (MAC version {d}), {X:0>2}:{X:0>2}:{X:0>2}:{X:0>2}:{X:0>2}:{X:0>2}\n", .{ name, mac, m[0], m[1], m[2], m[3], m[4], m[5] });
     if (!api.register_net(&card)) return false;
     // A ZDOS without net_interrupts polls:
     if (api.slots * @sizeOf(usize) >= @offsetOf(drv.Api, "net_interrupts")) _ = api.net_interrupts(&card, dev, &control);

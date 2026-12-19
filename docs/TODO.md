@@ -48,7 +48,7 @@
 ## Network
 - [ ] IPv6.
 - [ ] RPi 4's GENET.
-- [ ] RTL8169 interrupts on real cards tests.
+- [x] RTL8168 interrupts on real cards tests.
 - [ ] Sockets as standard streams.
 - [ ] Virtio and Amazon ENA driver tests on Cloud VMs and EC2 instance.
 - [ ] DHCP leases kept across restarts, IP_PKTINFO / `recvmsg` for C programs.
