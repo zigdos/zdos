@@ -5,13 +5,14 @@
 // progress as lines (zdos/progress.zig), for EXPLORER
 const std = @import("std");
 const zdos = @import("zdos/zdos.zig");
+const system = @import("zdos/system.zig");
 const progress = @import("zdos/progress.zig");
 
 comptime {
     _ = zdos;
 }
 
-pub const zdos_file_version = [4]u8{ 0, 6, 1, 0 };
+pub const zdos_file_version = [4]u8{ 0, 6, 2, 0 };
 
 const gzip = std.compress.gzip;
 
@@ -839,17 +840,7 @@ fn confirmOverwrite(path: []const u8) bool {
         .ask => {},
     }
     zdos.printf("Overwrite {s}? (Y/N) ", .{path});
-    while (true) {
-        const key = zdos.readKey();
-        if (key.char == 'y' or key.char == 'Y') {
-            zdos.print("Y\n");
-            return true;
-        }
-        if (key.char == 'n' or key.char == 'N') {
-            zdos.print("N\n");
-            return false;
-        }
-    }
+    return system.askYes();
 }
 
 fn joinPath(parent: []const u8, child: []const u8, separator: u8) ![]u8 {

@@ -5,6 +5,7 @@
 // progress as lines (zdos/progress.zig), for EXPLORER
 const std = @import("std");
 const zdos = @import("zdos/zdos.zig");
+const system = @import("zdos/system.zig");
 const progress = @import("zdos/progress.zig");
 const archive = @import("vendor/zig-archive/src/main.zig");
 
@@ -12,7 +13,7 @@ comptime {
     _ = zdos;
 }
 
-pub const zdos_file_version = [4]u8{ 0, 6, 1, 0 };
+pub const zdos_file_version = [4]u8{ 0, 6, 2, 0 };
 
 const ZipWriter = archive.formats.zip.writer.ArchiveWriter;
 const ZipReader = archive.formats.zip.reader.ArchiveReader;
@@ -681,17 +682,7 @@ fn confirmOverwrite(path: []const u8) bool {
         .ask => {},
     }
     zdos.printf("Overwrite {s}? (Y/N) ", .{path});
-    while (true) {
-        const key = zdos.readKey();
-        if (key.char == 'y' or key.char == 'Y') {
-            zdos.print("Y\n");
-            return true;
-        }
-        if (key.char == 'n' or key.char == 'N') {
-            zdos.print("N\n");
-            return false;
-        }
-    }
+    return system.askYes();
 }
 
 fn baseName(path: []const u8) []const u8 {
