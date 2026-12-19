@@ -74,8 +74,8 @@
 - [ ] MicroPython build folder as for other ports; now builds inside its repo.
 - [ ] Quake II (yquake2) - under question.
 - [ ] From Minix / BSD: curses, terminfo, nvi, less, more; tr, tee, seq, paste, join, split, fold, fmt, column, comm, cmp, rev, nl ... as ash built-ins or programs; bzip2, xz, libarchive, libedit.
-- [ ] C:`setjmp` saving FPU control state; file creation and access times.
-- [ ] C++: `std::filesystem` with ZDOS paths, a tz database, smaller programs (`iostream`).
+- [ ] C: file creation and access times.
+- [x] C++: `std::filesystem` with ZDOS paths.
 - [ ] Console in event queues and `socketpair` (Rust terminal programs) - under question.
 - [x] QuickJS-ng with web server and SQLite.
 - [ ] QuickJS-ng: database clients (Mongo, Redis).

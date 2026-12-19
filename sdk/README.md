@@ -25,6 +25,7 @@ Everything needed to write ZDOS programs in C, C++ and Rust: the header for the 
 - `src/zdos_zwin.h`: ZWIN's protocol for C programs drawing their own windows (SDL's driver).
 - `src/zdos_media.h`: display, input and sound for ported libraries and games ([below](#display-input-and-sound-zdos_mediah)).
 - `compat/`: the C library's headers.
+- `cxx/`: the edits to Zig's libc++ that give `std::filesystem` ZDOS paths.
 - `linkers/`: `app-*.ld` for programs (`*-compac.ld` without page padding), `lib-*.ld` for libraries (`.ZDL`), `sys-*.ld` for drivers (`.SYS`).
 - `bin/`: `zdos-cc`, `zdos-c++`, `zdos-ar`, `zdos-ranlib`, `zdos-stubs`, `zdos-cargo`, `zdos-rc` (a Win32 program's `.rc` resources as an object to link in; `-c CODEPAGE` for its text, rc's and windres' options too).
 - `rust/`: the `zdos` crate, a template project and examples.
@@ -95,7 +96,7 @@ It is a cross-compilation: `configure` can't run test programs and guesses inste
 `zdos-c++` uses LLVM's libc++ 19 (Zig's) with libc++abi and libunwind, built on the first C++ link (`zdos-cc --build-cxx` builds them ahead). Exceptions, RTTI, `std::thread` and `thread_local` work.
 
 - The "C" locale only, and no time zone database (the C library's `TZ` works).
-- `std::filesystem` has POSIX path rules: only paths starting with `/` are absolute, so write `/D:/DOCS/X.TXT` where it matters.
+- `std::filesystem` knows ZDOS paths: `D:\DOCS\X.TXT`, with `/` too, and `/D:/DOCS/X.TXT` is the same path. `/DOCS` is absolute, on the current drive; `D:X.TXT` is relative. Parts are joined with the separator the path has; `generic_string`, `make_preferred`, and `lexically_normal` give `/`. These rules are edits to Zig's libc++ (`cxx/`).
 - `-nostdlib++` links `src/zdos_cxx.c`'s small runtime instead, for programs without exceptions and library classes.
 - Libraries (`.ZDL`) are linked without libc++.
 

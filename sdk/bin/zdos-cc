@@ -115,7 +115,9 @@ cxx_config=(-D_LIBCPP_ABI_VERSION=1 -D_LIBCPP_ABI_NAMESPACE=__1 -D_LIBCPP_HAS_NO
     -D_LIBCPP_DISABLE_VISIBILITY_ANNOTATIONS -D_LIBCXXABI_DISABLE_VISIBILITY_ANNOTATIONS -D_LIBCPP_PSTL_BACKEND_SERIAL
     -D_LIBCPP_HARDENING_MODE_DEFAULT=_LIBCPP_HARDENING_MODE_NONE -D_LIBCPP_HAS_THREAD_API_PTHREAD
     -D_LIBCPP_PROVIDES_DEFAULT_RUNE_TABLE -D_LIBCPP_USING_GETENTROPY -D_LIBCPP_HAS_NO_TIME_ZONE_DATABASE)
-cxxbase=($target -fhosted -fPIE -fno-stack-protector -D__zdos__=1 -nostdinc++ -I"$zig_lib/libcxx/include"
+# libc++'s std::filesystem with ZDOS paths (cxx_paths):
+cxxpaths=${ZDOS_SDK_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/zdos-sdk}/cxx-paths
+cxxbase=($target -fhosted -fPIE -fno-stack-protector -D__zdos__=1 -nostdinc++ -I"$cxxpaths/include" -I"$zig_lib/libcxx/include"
     -I"$zig_lib/libcxxabi/include" -I"$SDK/compat" -I"$SDK/src" "${cxx_config[@]}")
 cxxflags=("${cxxbase[@]}" -fno-asynchronous-unwind-tables -fno-unwind-tables -fexceptions -frtti)
 
@@ -127,13 +129,42 @@ cxx_cache() {
     echo "${ZDOS_SDK_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/zdos-sdk}/$arch$([ $w16 = 1 ] && echo -w16)"
 }
 
+# Copies of Zig's files, edited by sdk/cxx/*.sed: all edits must be in
+cxx_paths() {
+    local from=$zig_lib/libcxx
+    if [ "$(cat "$cxxpaths/made-of" 2>/dev/null)" = "$from" ] &&
+        [ -z "$(find "$SDK/cxx" "$from/include/__filesystem/path.h" -newer "$cxxpaths/made-of" -print -quit)" ]; then
+        return
+    fi
+    mkdir -p "$cxxpaths"
+    local tmp file n
+    tmp=$(mktemp -d "$cxxpaths/build.XXXXXX")
+    mkdir -p "$tmp/include/__filesystem" "$tmp/filesystem"
+    cp "$from"/src/filesystem/* "$tmp/filesystem/"
+    sed -f "$SDK/cxx/path.h.sed" "$from/include/__filesystem/path.h" > "$tmp/include/__filesystem/path.h"
+    sed -f "$SDK/cxx/path_parser.h.sed" "$from/src/filesystem/path_parser.h" > "$tmp/filesystem/path_parser.h"
+    for file in include/__filesystem/path.h filesystem/path_parser.h; do
+        for n in $(grep -o 'ZDOS_EDIT [0-9]*' "$SDK/cxx/${file##*/}.sed" | sort -u | cut -d' ' -f2); do
+            grep -q "ZDOS_EDIT $n " "$tmp/$file" && continue
+            echo "$me: sdk/cxx/${file##*/}.sed: edit $n doesn't fit this Zig's libc++" >&2
+            rm -rf "$tmp"
+            exit 1
+        done
+    done
+    mkdir -p "$cxxpaths/include/__filesystem" "$cxxpaths/filesystem"
+    for file in include/__filesystem/path.h $(cd "$tmp" && ls filesystem/*); do mv -f "$tmp/$file" "$cxxpaths/$file"; done
+    rm -rf "$tmp"
+    echo "$from" > "$cxxpaths/made-of"
+}
+
 cxx_libraries() {
+    cxx_paths
     local cache
     cache=$(cxx_cache)
     local stamp=$cache/cxx-sources
     if [ -f "$cache/libc++.a" ] && [ -f "$cache/libc++abi.a" ] && [ -f "$cache/libunwind.a" ] &&
         [ "$(cat "$stamp" 2>/dev/null)" = "$SDK $zig_lib" ] &&
-        [ -z "$(find "$SDK/compat" "$SDK/src/zdos_wchar16.c" "$self" -newer "$cache/libc++.a" -print -quit)" ]; then
+        [ -z "$(find "$SDK/compat" "$SDK/cxx" "$SDK/src/zdos_wchar16.c" "$self" -newer "$cache/libc++.a" -print -quit)" ]; then
         return
     fi
     mkdir -p "$cache"
@@ -164,7 +195,7 @@ cxx_libraries() {
         jobs=$((jobs + 1))
         if [ $jobs -ge "$max" ]; then wait -n || exit 1; jobs=$((jobs - 1)); fi
     }
-    for src in "$zig_lib"/libcxx/src/{,filesystem/,ryu/}*.cpp; do
+    for src in "$zig_lib"/libcxx/src/{,ryu/}*.cpp "$cxxpaths"/filesystem/*.cpp; do
         job zig cc "${cxx[@]}" -c "$src" -o "$tmp/cxx/$(basename "$src" .cpp).o"
     done
     for src in "$zig_lib"/libcxxabi/src/*.cpp; do
@@ -303,7 +334,10 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-[ $cxx = 1 ] && cflags=("${cxxflags[@]}")
+if [ $cxx = 1 ]; then
+    cxx_paths
+    cflags=("${cxxflags[@]}")
+fi
 for a in ${args[@]+"${args[@]}"}; do [ "$a" = -fshort-wchar ] && w16=1; done
 
 # _WIN32: in C++ after libc++ has been configured for ZDOS's C library

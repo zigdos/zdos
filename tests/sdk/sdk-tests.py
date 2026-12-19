@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
-# The SDK's C library at run time (st.h: named cases, a line each),
-# a program per suite typed at the prompt, results on the serial
-# console and in the test disk's RESULTS.TXT: LIBC (timerfd,
-# inotify on Minix and FAT, long names, sigwait, the extras). Pure
-# functions are checked on the host.
+# The SDK at run time: a program per suite, typed at the prompt; its
+# results (st.h) on the serial console and in RESULTS.TXT.
+#   LIBC      the C library
+#   CXXPATH   std::filesystem with ZDOS paths
 #   sdk-tests.py [SUITE...]   metal x86_64; any edition (tests/common.py)
 #   ZDOS_EDITION=bios ZDOS_ARCH=x86 python3 tests/sdk/sdk-tests.py
-# Needs the edition built and the SDK.
-# Results: build/sdk-tests-<edition>/RESULTS.md.
+# Needs the edition built. Results: build/sdk-tests-<edition>/RESULTS.md.
 import os
 import re
 import shutil
@@ -24,7 +22,7 @@ OUT = h.suite_dir("sdk-tests")
 DISK = os.path.join(OUT, "test.img")
 MIB = 2048
 PART_START, PART_SECTORS = 2048, 32 * MIB
-SUITES = [("LIBC", "libc.c")]
+SUITES = [("LIBC", "libc.c"), ("CXXPATH", "cxxpath.cpp")]
 LIMIT = 3  # minutes a suite may take (emulated: SLOW times)
 
 
