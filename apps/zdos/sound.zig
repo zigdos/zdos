@@ -1,5 +1,5 @@
-// Sound (group sound): the PC speaker; samples need a sound card's
-// driver (not_supported without one).
+// Sound (group sound): the PC speaker; samples need a sound card or
+// USB device (not_supported without one).
 const zdos = @import("zdos.zig");
 const abi = @import("abi");
 
@@ -86,8 +86,8 @@ pub const Input = struct {
     }
 
     // The input it records (what auto chose).
-    pub fn info(self: Input) Error!InputInfo {
-        var out: InputInfo = .{};
+    pub fn info(self: Input) Error!DeviceInfo {
+        var out: DeviceInfo = .{};
         try zdos.check(api().sound.recorded_input(self.handle, &out));
         return out;
     }
@@ -129,11 +129,11 @@ pub fn input(buf: []u8) ?[]const u8 {
     return if (n < 0) null else buf[0..@intCast(n)];
 }
 
-pub const InputInfo = abi.SoundInputInfo;
+pub const DeviceInfo = abi.SoundDeviceInfo;
 
 // The index-th input, null past the last.
-pub fn inputInfo(index: u32) ?InputInfo {
-    var out: InputInfo = .{};
+pub fn inputInfo(index: u32) ?DeviceInfo {
+    var out: DeviceInfo = .{};
     return if (api().sound.input_info(index, &out)) out else null;
 }
 
@@ -148,17 +148,32 @@ pub fn kindName(kind: u32) []const u8 {
     };
 }
 
-// SNDOUTPUT= until the next start (admins).
-pub const OutputMode = enum(u32) { auto, both, headphones, speakers };
-
-pub fn setOutput(o: OutputMode) Error!void {
-    return zdos.check(api().sound.set_output(@intFromEnum(o)));
+// SNDOUTPUT= until the next start (admins), at once: an ID or auto.
+pub fn setOutput(id: []const u8) Error!void {
+    return zdos.check(api().sound.set_output(id.ptr, id.len));
 }
 
 // null without a card.
-pub fn output() ?OutputMode {
-    const v = api().sound.output();
-    return if (v < 0 or v > 3) null else @enumFromInt(v);
+pub fn output(buf: []u8) ?[]const u8 {
+    const n = api().sound.output(buf.ptr, buf.len);
+    return if (n < 0) null else buf[0..@intCast(n)];
+}
+
+// The index-th output, null past the last.
+pub fn outputInfo(index: u32) ?DeviceInfo {
+    var out: DeviceInfo = .{};
+    return if (api().sound.output_info(index, &out)) out else null;
+}
+
+// A kind (abi.sound_output) in words.
+pub fn outputName(kind: u32) []const u8 {
+    return switch (kind) {
+        abi.sound_output.both => "Speakers and headphones",
+        abi.sound_output.headphones => "Headphones only",
+        abi.sound_output.speakers => "Speakers only",
+        abi.sound_output.usb => "USB",
+        else => "Output",
+    };
 }
 
 // 0-100; null without a card.

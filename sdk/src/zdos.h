@@ -1305,6 +1305,14 @@ typedef struct {
     zdos_reserved reserved_sockets[4];
 } zdos_net_api;
 
+/* Output kinds (SNDOUTPUT=auto: one plugged in, in the order USB,
+   HEADPHONES, SPEAKERS) */
+#define ZDOS_SOUND_OUTPUT_AUTO 0
+#define ZDOS_SOUND_OUTPUT_BOTH 1
+#define ZDOS_SOUND_OUTPUT_HEADPHONES 2
+#define ZDOS_SOUND_OUTPUT_SPEAKERS 3
+#define ZDOS_SOUND_OUTPUT_USB 4
+
 /* Input kinds (SNDINPUT=auto: one plugged in, in the order USB,
    HEADSET, BUILTIN, LINE) */
 #define ZDOS_SOUND_INPUT_HEADSET 1 /* or a microphone jack */
@@ -1313,16 +1321,16 @@ typedef struct {
 #define ZDOS_SOUND_INPUT_USB 4
 
 typedef struct {
-    char id[32]; /* for SNDINPUT= and open_input; not 0-terminated */
+    char id[32]; /* for SNDOUTPUT=, SNDINPUT=, open_input; not 0-terminated */
     uint32_t id_len;
-    uint32_t kind;    /* ZDOS_SOUND_INPUT_... */
+    uint32_t kind;    /* ZDOS_SOUND_OUTPUT_ or _INPUT_... */
     uint32_t plugged; /* 1 also where the card can't tell */
     uint32_t name_len;
     char name[32]; /* the card */
-} zdos_sound_input_info;
+} zdos_sound_device_info;
 
-/* Sound (group "sound"): the PC speaker (x86), and samples on a sound card
-   (its .SYS driver; without one they fail with NOT_SUPPORTED). */
+/* Sound (group "sound"): the PC speaker (x86), and samples on a sound
+   card or USB device (without one they fail with NOT_SUPPORTED). */
 typedef struct {
     uintptr_t slots;
 
@@ -1357,11 +1365,13 @@ typedef struct {
     /* MIXER= and SOUNDRATE= until the next start (admins; Settings):
        mixing for the next open, the rate when nothing plays */
     bool (ZDOS_CALL *configure)(bool mixer, const char *rate, size_t len);
-    /* SNDOUTPUT= until the next start (admins; Settings): a
-       ZDOS_SOUND_OUTPUT_ value. output: -1 without a card. */
-    bool (ZDOS_CALL *set_output)(uint32_t mode);
-    int32_t (ZDOS_CALL *output)(void);
-    zdos_reserved reserved_samples[1];
+    /* SNDOUTPUT= until the next start (admins; Settings): an ID or auto,
+       at once. output: its bytes into buf, their count, or -1 without a
+       card. */
+    bool (ZDOS_CALL *set_output)(const char *id, size_t len);
+    int32_t (ZDOS_CALL *output)(char *buf, size_t max);
+    /* The index-th output (from 0); false past the last */
+    bool (ZDOS_CALL *output_info)(uint32_t index, zdos_sound_device_info *out);
 
     /* Recording the input with this ID (input_info), or without one
        (id_len 0) the one set; rate, channels, and bits as open: a handle
@@ -1386,18 +1396,11 @@ typedef struct {
     bool (ZDOS_CALL *set_input)(const char *id, size_t len);
     int32_t (ZDOS_CALL *input)(char *buf, size_t max);
     /* The index-th input (from 0); false past the last */
-    bool (ZDOS_CALL *input_info)(uint32_t index, zdos_sound_input_info *out);
+    bool (ZDOS_CALL *input_info)(uint32_t index, zdos_sound_device_info *out);
     /* The input a recording uses (what auto chose) */
-    bool (ZDOS_CALL *recorded_input)(int32_t handle, zdos_sound_input_info *out);
+    bool (ZDOS_CALL *recorded_input)(int32_t handle, zdos_sound_device_info *out);
     zdos_reserved reserved_recording[3];
 } zdos_sound_api;
-
-/* Where a card plays (SNDOUTPUT=): AUTO turns the speakers off
-   while headphones are plugged */
-#define ZDOS_SOUND_OUTPUT_AUTO 0
-#define ZDOS_SOUND_OUTPUT_BOTH 1
-#define ZDOS_SOUND_OUTPUT_HEADPHONES 2
-#define ZDOS_SOUND_OUTPUT_SPEAKERS 3
 
 /* Services (group "services"): SERVICES.CFG's programs, run by ZDOS as root,
    apart from any session (started at boot when their line says true, or
@@ -1472,7 +1475,7 @@ ZDOS_ASSERT(sizeof(zdos_display_api) == (16 + 1) * sizeof(void *), "group displa
 ZDOS_ASSERT(sizeof(zdos_services_api) == (8 + 1) * sizeof(void *), "group services: shrink the reserve the new function went into");
 ZDOS_ASSERT(sizeof(zdos_service_info) == 44, "zdos_service_info must match the kernel's ServiceInfo");
 ZDOS_ASSERT(sizeof(zdos_tab_info) == 52 && sizeof(zdos_display_event) == 16, "the display records must match the kernel's");
-ZDOS_ASSERT(sizeof(zdos_sound_input_info) == 80, "zdos_sound_input_info must match the kernel's SoundInputInfo");
+ZDOS_ASSERT(sizeof(zdos_sound_device_info) == 80, "zdos_sound_device_info must match the kernel's SoundDeviceInfo");
 ZDOS_ASSERT(sizeof(zdos_net_info) == 112 && sizeof(zdos_connection) == 28 && sizeof(zdos_net_route) == 16 && sizeof(zdos_net_via) == 8, "the net records must match the kernel's");
 ZDOS_ASSERT(sizeof(zdos_stat_ex) == 96 && offsetof(zdos_stat_ex, file_size) == 40, "zdos_stat_ex must match the kernel's StatEx");
 #undef ZDOS_ASSERT

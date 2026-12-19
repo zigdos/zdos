@@ -1,5 +1,5 @@
-// VOLUME [-R] [0-100]: the sound card's output volume, for every
-// program, or the recording volume (-R)
+// VOLUME [-R] [0-100]: the output volume, for every program;
+// -R: the recording volume
 const std = @import("std");
 const zdos = @import("zdos/zdos.zig");
 const sound = @import("zdos/sound.zig");

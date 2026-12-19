@@ -548,7 +548,7 @@ const sound_group: abi.SoundApi = .{
     .configure = soundConfigure,
     .set_output = soundSetOutput,
     .output = soundOutput,
-    .reserved_samples = @splat(&notSupported),
+    .output_info = soundOutputInfo,
     .open_input = soundOpenInput,
     .read = soundRead,
     .available = soundAvailable,
@@ -1264,7 +1264,7 @@ fn coreWait(core: u32) callconv(abi.cc) void {
 // SOUND
 // The speaker belongs to the program that last set a tone: its
 // end silences it.
-// Samples go to a sound card's driver (sound.zig).
+// Samples go to a sound card or USB device (sound.zig).
 
 var speaker_owner: ?*Program = null;
 
@@ -1358,16 +1358,24 @@ fn soundConfigure(mixer: bool, rate: [*]const u8, len: usize) callconv(abi.cc) b
     return true;
 }
 
-fn soundSetOutput(mode: u32) callconv(abi.cc) bool {
-    sound.setOutput(mode) catch |err| return fail(soundError(err));
+fn soundSetOutput(id: [*]const u8, len: usize) callconv(abi.cc) bool {
+    sound.setOutput(id[0..len]) catch |err| return fail(soundError(err));
     errorSlot().* = .none;
     return true;
 }
 
-fn soundOutput() callconv(abi.cc) i32 {
-    const v = sound.getOutput() catch |err| return failInt(soundError(err));
+fn soundOutput(buf: [*]u8, max: usize) callconv(abi.cc) i32 {
+    const id = sound.getOutput() catch |err| return failInt(soundError(err));
+    const n = @min(id.len, max);
+    @memcpy(buf[0..n], id[0..n]);
     errorSlot().* = .none;
-    return @intCast(v);
+    return @intCast(n);
+}
+
+fn soundOutputInfo(index: u32, out: *abi.SoundDeviceInfo) callconv(abi.cc) bool {
+    if (!sound.outputInfo(index, out)) return fail(.not_found);
+    errorSlot().* = .none;
+    return true;
 }
 
 fn soundOpenInput(id: [*]const u8, id_len: usize, rate: u32, channels: u32, bits: u32) callconv(abi.cc) i32 {
@@ -1420,13 +1428,13 @@ fn soundInput(buf: [*]u8, max: usize) callconv(abi.cc) i32 {
     return @intCast(n);
 }
 
-fn soundInputInfo(index: u32, out: *abi.SoundInputInfo) callconv(abi.cc) bool {
+fn soundInputInfo(index: u32, out: *abi.SoundDeviceInfo) callconv(abi.cc) bool {
     if (!record.info(index, out)) return fail(.not_found);
     errorSlot().* = .none;
     return true;
 }
 
-fn soundRecordedInput(handle: i32, out: *abi.SoundInputInfo) callconv(abi.cc) bool {
+fn soundRecordedInput(handle: i32, out: *abi.SoundDeviceInfo) callconv(abi.cc) bool {
     record.recordedInput(prog(), handle, out) catch |err| return fail(soundError(err));
     errorSlot().* = .none;
     return true;

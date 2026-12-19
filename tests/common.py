@@ -238,9 +238,10 @@ SILENT = ["-audiodev", "none,id=snd", "-device", "intel-hda", "-device", "hda-du
 
 
 def card_args(card, wav=None):
-    # hda, ac97 or sb16; with wav, what it plays recorded there:
+    # hda, ac97, sb16, or usb; with wav, what it plays recorded there:
     dev = {"hda": ["-device", "intel-hda", "-device", "hda-duplex,audiodev=snd"],
-           "ac97": ["-device", "AC97,audiodev=snd"], "sb16": ["-device", "sb16,audiodev=snd"]}[card]
+           "ac97": ["-device", "AC97,audiodev=snd"], "sb16": ["-device", "sb16,audiodev=snd"],
+           "usb": ["-device", "usb-audio,audiodev=snd"]}[card]
     back = f"wav,id=snd,path={wav},out.frequency=48000" if wav else "none,id=snd"
     return ["-audiodev", back, *dev]
 

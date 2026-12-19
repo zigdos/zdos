@@ -2,11 +2,17 @@
 // its rate isn't the card rate (SOUNDRATE=); the task SOUND
 // mixes them every 5 ms (10 for one), as do sound calls.
 //
+// ANOTHER CARD (a USB device came or went, SNDOUTPUT=)
+// Writers wait while the old card plays what it has; then the
+// new one starts and each writer follows its rate. What a card
+// pulled out still held is lost.
+//
 // LOCKS
 // Kernel lock: the stream table. A writer converts without it,
 // its stream marked writing. Sound lock: the card and the mix
 // (a ring has one writer and one reader). Kernel lock first.
 const std = @import("std");
+const abi = @import("abi.zig");
 const drv = @import("drv.zig");
 const drivers = @import("drivers.zig");
 const perm = @import("perm.zig");
@@ -31,7 +37,13 @@ const mix_frames = 1024;
 // THE CARD (SOUND LOCK)
 
 var card_on = false;
-var out_rate: u32 = 0;
+var card_now: *const drv.SoundCard = undefined; // while card_on
+var refused: u32 = 0; // bits: those that didn't start (cardBit)
+// Read by writers too, without the lock:
+var out_rate = std.atomic.Value(u32).init(0);
+var leaving = std.atomic.Value(bool).init(false); // the card plays out
+var leave_until: u64 = 0;
+var first_rate: u32 = 0; // the first program's
 var wanted: u32 = 0; // the rate asked of the card
 var rate_fixed: u32 = 0; // SOUNDRATE= (0: first)
 var rate_min: u32 = 0;
@@ -85,6 +97,7 @@ const Stream = struct {
     page_count: usize = 0,
     ring: [*]Frame = undefined,
     cap: usize = 0, // a power of two
+    rate: std.atomic.Value(u32) = .init(0), // in the ring
     // Frame counts, wrapping (no 64-bit atomics on 32-bit x86):
     rd: std.atomic.Value(usize) = .init(0), // the mix
     wr: std.atomic.Value(usize) = .init(0), // the writer
@@ -107,8 +120,11 @@ const Stream = struct {
 
 var streams = [_]Stream{.{}} ** max_streams;
 
-fn card() Error!*const drv.SoundCard {
-    return drivers.sound_card orelse error.NotSupported;
+// Any card there is: else nothing plays
+fn haveCard() Error!void {
+    if (drivers.sound_card != null) return;
+    for (drivers.usb_outputs) |c| if (c != null) return;
+    return error.NotSupported;
 }
 
 // Handles: the generation above the slot number
@@ -123,7 +139,7 @@ fn mine(program: *const anyopaque, handle: i32) Error!*Stream {
 }
 
 pub fn open(program: *const anyopaque, rate: u32, channels: u32, bits: u32) Error!i32 {
-    const c = try card();
+    try haveCard();
     if (rate < 8000 or rate > 192_000 or (channels != 1 and channels != 2) or (bits != 8 and bits != 16)) return error.InvalidArgument;
     if (!mixing) try alone(program);
     const slot = for (&streams, 0..) |*s, i| {
@@ -133,12 +149,17 @@ pub fn open(program: *const anyopaque, rate: u32, channels: u32, bits: u32) Erro
     {
         tasks.soundLock();
         defer tasks.soundUnlock();
-        if (live_count == 0) try startCard(c, rate);
-        // The ring in whole pages, the window after it:
-        const cap = std.math.ceilPowerOfTwoAssert(usize, @intCast(@as(u64, out_rate) * ring_ms / 1000));
-        const resampled = rate != out_rate;
+        if (live_count == 0) {
+            first_rate = rate;
+            refused = 0;
+            try startCard();
+        }
+        // The ring in whole pages (enough for another card), the
+        // window after it:
+        const to = out_rate.raw;
+        const cap = std.math.ceilPowerOfTwoAssert(usize, @intCast(@as(u64, @max(to, 48_000)) * ring_ms / 1000));
         const ring_bytes = cap * 4;
-        const count = ring_bytes / 4096 + @as(usize, if (resampled) window_frames * 4 / 4096 else 0);
+        const count = (ring_bytes + window_frames * 4) / 4096;
         const pages = platform.memory.allocPages(count, false) orelse return error.OutOfMemory;
         const gen = s.gen +% 1;
         s.* = .{
@@ -152,10 +173,12 @@ pub fn open(program: *const anyopaque, rate: u32, channels: u32, bits: u32) Erro
             .page_count = count,
             .ring = @ptrCast(@alignCast(pages)),
             .cap = cap,
+            .rate = .init(to),
             .live = true,
             .end = head,
         };
-        if (resampled) setupResampler(&s.rs, rate, out_rate, @ptrCast(@alignCast(pages + ring_bytes)));
+        s.rs.window = @ptrCast(@alignCast(pages + ring_bytes));
+        if (rate != to) setupResampler(&s.rs, rate, to, s.rs.window);
         live_count += 1;
     }
     wakeTask();
@@ -178,22 +201,76 @@ fn alone(program: *const anyopaque) Error!void {
     }
 }
 
-// Sound lock held, no stream live
-fn startCard(c: *const drv.SoundCard, rate: u32) Error!void {
-    const want = if (rate_fixed != 0) rate_fixed else @max(rate, rate_min);
-    if (card_on and wanted == want) return;
-    if (card_on) c.stop(c.ctx);
-    card_on = false;
-    wanted = want;
-    out_rate = for ([_]u32{ want, 48_000, 44_100 }) |r| {
-        if (c.start(c.ctx, r)) break r;
-    } else return error.NotSupported;
-    c.set_volume(c.ctx, volume);
-    card_on = true;
-    head = 0;
-    heard = 0;
-    floor_ms = floor_start_ms;
-    flowing = false;
+// Bit 0 the sound card, then the USB outputs
+fn cardBit(c: *const drv.SoundCard) u32 {
+    for (drivers.usb_outputs, 1..) |u, i| {
+        if (u == c) return @as(u32, 1) << @intCast(i);
+    }
+    return 1;
+}
+
+// The card to play on (SNDOUTPUT=): a USB one set that isn't
+// there gives way to the sound card, and the other way round
+fn wantedCard() ?*const drv.SoundCard {
+    var usb: ?*const drv.SoundCard = null;
+    var number: u32 = 0;
+    for (drivers.usb_outputs) |entry| {
+        const c = entry orelse continue;
+        number += 1;
+        if (refused & cardBit(c) != 0) continue;
+        if (usb == null or number == output_usb) usb = c;
+    }
+    const to_usb = output_usb != 0 and (output_usb <= number or output_usb == any_usb);
+    const plain = if (refused & 1 == 0) drivers.sound_card else null;
+    return if (to_usb) usb orelse plain else plain orelse usb;
+}
+
+// Sound lock held: the card wanted started, the one on stopped
+fn startCard() Error!void {
+    const want = if (rate_fixed != 0) rate_fixed else @max(first_rate, rate_min);
+    leaving.store(false, .release);
+    while (wantedCard()) |c| {
+        if (card_on and card_now == c and wanted == want) return;
+        if (card_on) card_now.stop(card_now.ctx);
+        card_on = false;
+        wanted = want;
+        const rate = for ([_]u32{ want, 48_000, 44_100, 96_000, 32_000, 16_000 }) |r| {
+            if (c.start(c.ctx, r)) break r;
+        } else {
+            refused |= cardBit(c);
+            continue;
+        };
+        c.set_volume(c.ctx, volume);
+        card_now = c;
+        card_on = true;
+        out_rate.store(rate, .release);
+        head = 0;
+        heard = 0;
+        floor_ms = floor_start_ms;
+        flowing = false;
+        for (&streams) |*s| {
+            s.end = 0;
+            s.in_step = false;
+        }
+        return;
+    }
+    return error.NotSupported;
+}
+
+// A USB output plugged in (or null: pulled out, at once off)
+pub fn usbOutput(i: usize, c: ?*const drv.SoundCard) void {
+    {
+        tasks.soundLock();
+        defer tasks.soundUnlock();
+        if (c == null and card_on and card_now == drivers.usb_outputs[i]) {
+            card_now.stop(card_now.ctx);
+            card_on = false;
+        }
+        drivers.usb_outputs[i] = c;
+        refused = 0;
+        if (live_count == 0) return;
+    }
+    wakeTask();
 }
 
 // Out of the mix, memory freed; the last stops the card
@@ -203,7 +280,7 @@ fn release(s: *Stream) void {
         s.live = false;
         live_count -= 1;
         if (live_count == 0 and card_on) {
-            if (drivers.sound_card) |c| c.stop(c.ctx);
+            card_now.stop(card_now.ctx);
             card_on = false;
         }
     }
@@ -245,6 +322,11 @@ fn fill(s: *Stream, data: []const u8) usize {
     var block: [256]Frame = undefined;
     var done: usize = 0;
     while (true) {
+        if (!atCardRate(s)) {
+            pump();
+            if (!tasks.sleep(2)) break;
+            continue;
+        }
         if (s.rs.on) resample(s);
         if (done == data.len) break;
         var room: usize = 0;
@@ -271,6 +353,29 @@ fn fill(s: *Stream, data: []const u8) usize {
     }
     pump();
     return done;
+}
+
+// The writer (or drain): false while the card changes. Once the
+// mix is through with the ring, the resampler makes the new rate.
+fn atCardRate(s: *Stream) bool {
+    if (leaving.load(.acquire)) return false;
+    const to = out_rate.load(.acquire);
+    if (s.rate.raw == to) return true;
+    if (s.wr.raw != s.rd.load(.acquire)) return false;
+    // Frames not yet resampled stay, after zeros:
+    const r = &s.rs;
+    const reach = reachOf(s.in_rate, to);
+    const from = r.pos;
+    const left = if (r.on) @min(r.count -| from, window_frames - reach) else 0;
+    if (left > 0) {
+        const src = r.window[from..][0..left];
+        const dst = r.window[reach..][0..left];
+        if (from > reach) std.mem.copyForwards(Frame, dst, src) else std.mem.copyBackwards(Frame, dst, src);
+    }
+    setupResampler(r, s.in_rate, to, r.window);
+    r.count += left;
+    s.rate.store(to, .release);
+    return true;
 }
 
 // A wait with the kernel lock given up: else the console, keys
@@ -328,7 +433,7 @@ pub fn queued(program: *const anyopaque, handle: i32) Error!usize {
     _ = tick();
     const frames = pendingFrames(s);
     tasks.soundUnlock();
-    var in_frames = frames * s.in_rate / out_rate;
+    var in_frames = frames * s.in_rate / s.rate.raw;
     if (s.rs.on) in_frames += s.rs.count -| s.rs.pos;
     return @intCast(in_frames * (s.channels * s.bits / 8));
 }
@@ -340,8 +445,8 @@ fn pendingFrames(s: *const Stream) u64 {
 }
 
 // Plays what is queued, then ends: at once if drop, when a
-// signal ends the wait, or after that time and a second (a
-// card that stops playing)
+// signal ends the wait, or after that time and 2 s (a
+// card that stops playing, or changes)
 pub fn close(program: *const anyopaque, handle: i32, drop: bool) Error!void {
     _ = try mine(program, handle);
     var s = untilIdle(program, handle) orelse return;
@@ -361,9 +466,10 @@ fn drain(program: *const anyopaque, handle: i32) void {
     tasks.soundLock();
     const ahead = pendingFrames(s) + zeros * 2 + (s.rs.count -| s.rs.pos);
     tasks.soundUnlock();
-    const until = platform.clock.millis() + ahead * 1000 / out_rate + 1000;
+    const until = platform.clock.millis() + ahead * 1000 / s.rate.raw + 2000;
     while (true) {
-        if (s.rs.on) {
+        const ready = atCardRate(s);
+        if (ready and s.rs.on) {
             resample(s);
             if (zeros > 0) {
                 if (window_frames - s.rs.count < zeros) compact(&s.rs);
@@ -379,7 +485,7 @@ fn drain(program: *const anyopaque, handle: i32) void {
         _ = tick();
         const left = pendingFrames(s);
         tasks.soundUnlock();
-        if ((left == 0 and window_done) or platform.clock.millis() >= until) return;
+        if ((ready and left == 0 and window_done) or platform.clock.millis() >= until) return;
         if (!pause(5)) return;
         s = mine(program, handle) catch return;
     }
@@ -393,11 +499,11 @@ pub fn programEnded(program: *const anyopaque) void {
 }
 
 pub fn setVolume(percent: u32) Error!void {
-    const c = try card();
+    try haveCard();
     tasks.soundLock();
     defer tasks.soundUnlock();
     volume = @min(percent, 100);
-    c.set_volume(c.ctx, volume);
+    if (card_on) card_now.set_volume(card_now.ctx, volume);
 }
 
 // MIXER= (CONFIG.md); false: not a valid value
@@ -448,32 +554,87 @@ pub fn configure(mixer: bool, rate: []const u8) Error!void {
     rate_min = if (mixer) r.min else 0;
 }
 
-// SNDOUTPUT= (CONFIG.md): drivers ask it
-pub var output: u32 = drv.sound_output.auto;
+// THE OUTPUTS
+// The ways the sound card plays, then each USB output. IDs: the
+// kind, the second USB one usb2.
 
-const output_names = [_][]const u8{ "auto", "both", "headphones", "speakers" };
+const output_names = [_][]const u8{ "auto", "both", "headphones", "speakers", "usb" };
 
-// False: not a valid value
+pub const max_id = 32;
+const any_usb = std.math.maxInt(u32);
+
+// SNDOUTPUT= (CONFIG.md): the ID, how the sound card plays (HDA
+// asks it), and the USB output (its number, any, or 0)
+var output: [max_id]u8 = "auto".* ++ [_]u8{0} ** (max_id - 4);
+var output_len: usize = 4;
+pub var output_mode: u32 = abi.sound_output.auto;
+var output_usb: u32 = any_usb;
+
+// False: not a valid value. A USB output may come later.
 pub fn startOutput(text: []const u8) bool {
     const t = std.mem.trim(u8, text, " \t");
-    for (output_names, 0..) |n, i| {
-        if (std.ascii.eqlIgnoreCase(t, n)) {
-            output = @intCast(i);
+    if (t.len > max_id) return false;
+    var mode: u32 = abi.sound_output.auto;
+    var usb: u32 = 0;
+    if (std.ascii.startsWithIgnoreCase(t, "usb")) {
+        usb = if (t.len == 3) 1 else std.fmt.parseInt(u32, t[3..], 10) catch return false;
+        if (usb == 0 or (usb == 1 and t.len > 3) or usb == any_usb) return false;
+    } else {
+        mode = for (output_names[0..4], 0..) |n, i| {
+            if (std.ascii.eqlIgnoreCase(t, n)) break @intCast(i);
+        } else return false;
+        if (mode == abi.sound_output.auto) usb = any_usb;
+    }
+    @memcpy(output[0..t.len], t);
+    output_len = t.len;
+    output_mode = mode;
+    output_usb = usb;
+    return true;
+}
+
+// At once, also while programs play
+pub fn setOutput(id: []const u8) Error!void {
+    if (!perm.isAdmin()) return error.AccessDenied;
+    tasks.soundLock();
+    defer tasks.soundUnlock();
+    if (!startOutput(id)) return error.InvalidArgument;
+    refused = 0;
+}
+
+pub fn getOutput() Error![]const u8 {
+    try haveCard();
+    return output[0..output_len];
+}
+
+// The index-th output; false past the last
+pub fn outputInfo(index: u32, to: *abi.SoundDeviceInfo) bool {
+    var left = index;
+    if (drivers.sound_card) |c| {
+        if (left < 3) {
+            describe(to, left + 1, output_names[left + 1], c);
             return true;
         }
+        left -= 3;
+    }
+    var number: u32 = 0;
+    for (drivers.usb_outputs) |entry| {
+        const c = entry orelse continue;
+        number += 1;
+        if (number != left + 1) continue;
+        var buf: [max_id]u8 = undefined;
+        const id = if (number == 1) "usb" else std.fmt.bufPrint(&buf, "usb{d}", .{number}) catch "usb";
+        describe(to, abi.sound_output.usb, id, c);
+        return true;
     }
     return false;
 }
 
-pub fn setOutput(mode: u32) Error!void {
-    if (!perm.isAdmin()) return error.AccessDenied;
-    if (mode >= output_names.len) return error.InvalidArgument;
-    output = mode;
-}
-
-pub fn getOutput() Error!u32 {
-    _ = try card();
-    return output;
+fn describe(to: *abi.SoundDeviceInfo, kind: u32, id: []const u8, c: *const drv.SoundCard) void {
+    to.* = .{ .kind = kind, .id_len = @intCast(id.len), .plugged = 1 };
+    @memcpy(to.id[0..id.len], id);
+    const n = @min(c.name_len, to.name.len);
+    @memcpy(to.name[0..n], c.name[0..n]);
+    to.name_len = n;
 }
 
 // VOLUME= in SYSTEM.CFG: the level from startup on (a card
@@ -484,7 +645,7 @@ pub fn startVolume(percent: u32) void {
 }
 
 pub fn getVolume() Error!u32 {
-    _ = try card();
+    try haveCard();
     return volume;
 }
 
@@ -539,10 +700,18 @@ fn besselI0(x: f64) f64 {
     return sum;
 }
 
+fn cutoffOf(from: u32, to: u32) u64 {
+    return if (to < from) @as(u64, cutoff_q16) * to / from else cutoff_q16;
+}
+
+fn reachOf(from: u32, to: u32) usize {
+    return @intCast((crossings << 16) / cutoffOf(from, to) + 1);
+}
+
 pub fn setupResampler(r: *Resampler, from: u32, to: u32, window: [*]Frame) void {
-    const fc: u64 = if (to < from) @as(u64, cutoff_q16) * to / from else cutoff_q16;
+    const fc = cutoffOf(from, to);
     const step = (@as(u64, from) << 32) / to;
-    const reach: usize = @intCast((crossings << 16) / fc + 1);
+    const reach = reachOf(from, to);
     r.* = .{
         .on = true,
         .window = window,
@@ -623,17 +792,40 @@ fn pump() void {
 const Mode = enum { off, on };
 
 fn tick() Mode {
-    if (!card_on) return .off;
-    const c = drivers.sound_card orelse return .off;
-    const q = sync(c);
-    if (live_count > 0) {
-        mix(c, q);
-        return .on;
+    if (live_count == 0) {
+        // On without a stream (an open failed after starting it):
+        if (card_on) card_now.stop(card_now.ctx);
+        card_on = false;
+        return .off;
     }
-    // On without a stream (an open failed after starting it):
-    c.stop(c.ctx);
-    card_on = false;
-    return .off;
+    const to = wantedCard();
+    if (!card_on or (to != null and to != card_now)) {
+        // No card at all: off until one is plugged in
+        if (!changeCard()) return if (card_on) .on else .off;
+    } else leaving.store(false, .release);
+    mix(card_now, sync(card_now));
+    return .on;
+}
+
+// To the card wanted, once the one on has played out (within a
+// second). False: not yet, or no card starts.
+fn changeCard() bool {
+    if (card_on) {
+        if (!leaving.raw) {
+            leave_until = platform.clock.millis() + 1000;
+            leaving.store(true, .release);
+        }
+        const q = sync(card_now);
+        const waiting = for (&streams) |*s| {
+            if (s.live and s.wr.load(.acquire) != s.rd.raw) break true;
+        } else false;
+        if ((waiting or q > 0) and platform.clock.millis() < leave_until) {
+            mix(card_now, q);
+            return false;
+        }
+    }
+    startCard() catch return false;
+    return true;
 }
 
 // Frames the card holds; heard moves on to match (head too,
@@ -648,7 +840,14 @@ fn sync(c: *const drv.SoundCard) u64 {
 // is waited for while the card holds more than the floor;
 // below it, the rest go on (that stream skips).
 fn mix(c: *const drv.SoundCard, q: u64) void {
-    const lead = @min(@as(u64, out_rate) * lead_ms / 1000, lead_bytes / 4);
+    const rate = out_rate.raw;
+    // What is left for a card before this one is dropped:
+    for (&streams) |*s| {
+        if (!s.live) continue;
+        const wr = s.wr.load(.acquire); // first: the writer may follow now
+        if (s.rate.load(.acquire) != rate) s.rd.store(wr, .release);
+    }
+    const lead = @min(@as(u64, rate) * lead_ms / 1000, lead_bytes / 4);
     if (q >= lead) return;
     var most: u64 = 0;
     var least: u64 = std.math.maxInt(u64);
@@ -664,9 +863,9 @@ fn mix(c: *const drv.SoundCard, q: u64) void {
     }
     // Ran dry while playing: a deeper floor from now on:
     if (q == 0 and flowing) floor_ms = @min(floor_ms + 5, floor_max_ms);
-    const must = (@as(u64, out_rate) * floor_ms / 1000) -| q;
+    const must = (@as(u64, rate) * floor_ms / 1000) -| q;
     const n = @min(lead - q, @max(least, must), most);
-    if (n == 0 or (must == 0 and n < out_rate / 1000)) return;
+    if (n == 0 or (must == 0 and n < rate / 1000)) return;
     var done: u64 = 0;
     while (done < n) {
         const m: usize = @intCast(@min(n - done, mix_frames));
@@ -683,7 +882,7 @@ fn mix(c: *const drv.SoundCard, q: u64) void {
                     a[1] += f[1];
                 }
             } else {
-                const ramp: i32 = @intCast(@max(1, (1 << 16) * 100 / out_rate));
+                const ramp: i32 = @intCast(@max(1, (1 << 16) * 100 / rate));
                 for (acc[0..t], 0..) |*a, k| {
                     const f = s.ring[(rd +% k) & (s.cap - 1)];
                     const g = s.applied;

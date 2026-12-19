@@ -6,10 +6,11 @@
 #            alone: sound recorded
 #   all      the three at once: their sum, nothing lost
 #   mixoff   MIXER=false: FFPLAY as alone, both PLAYs refused
-# Cards: BIOS hda, ac97, sb16; metal x86_64 hda, ac97; ARM64 hda.
+# headset: a USB one (usbmic.py), plugged in and pulled out while PLAY
+# plays on HDA, then played and recorded at once.
 # About 5 minutes a card: not in run-all.py. Needs KVM (emulated,
 # the sound breaks up), numpy and mtools.
-#   python3 tests/sound/sound-tests.py [CARD...]
+#   python3 tests/sound/sound-tests.py [hda|ac97|sb16|usb|headset ...]
 #   ZDOS_EDITION=bios ZDOS_ARCH=x86 python3 tests/sound/sound-tests.py
 # Results: build/sound-tests[-EDITION]/RESULTS.md.
 import os
@@ -21,7 +22,9 @@ import wave
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path.insert(0, HERE)
 import common as h  # noqa: E402
+import usbmic  # noqa: E402
 
 try:
     import numpy as np
@@ -29,7 +32,8 @@ except ImportError:
     raise SystemExit("numpy is needed")
 
 h.only("bios-x86", "metal-x86_64", "metal-arm64")
-CARDS = {"bios-x86": ("hda", "ac97", "sb16"), "metal-x86_64": ("hda", "ac97"), "metal-arm64": ("hda",)}[h.NAME]
+CARDS = {"bios-x86": ("hda", "ac97", "sb16"), "metal-x86_64": ("hda", "ac97", "usb", "headset"),
+         "metal-arm64": ("hda", "usb", "headset")}[h.NAME]
 OUT = h.suite_dir("sound-tests")
 DISK = os.path.join(OUT, "test.img")
 LETTER = h.TEST_LETTER
@@ -45,6 +49,13 @@ CASES = {
     "demo": ["DEMO api sound", 'echo "@@RC $?"'],
     "wav": [WAV], "midi": [MIDI], "mp3": [MP3], "all": ALL, "mixoff": ALL,
 }
+
+# The headset: a tone at 44100 Hz, the headset has 48000 only
+TONE, TONE_S = 500, 12
+TONES = (1000, 1500)  # into its microphone
+PACE = 1.002  # its clock: faster than the PC's
+HEADSET = {"move": [f"PLAY /{LETTER}:/tone.wav 50"],
+           "both": [f"PLAY /{LETTER}:/tone.wav 50 &", "sleep 1", f"REC /{LETTER}:/talk.wav 4 48000 usb", "wait"]}
 
 # What passes:
 GAIN = (0.97, 1.03)
@@ -64,8 +75,9 @@ def mixer_off_cfg():
 
 def make_disk():
     os.makedirs(OUT, exist_ok=True)
-    h.mkfs(DISK, "12", 4096, "SOUND")
+    h.mkfs(DISK, "16", 16 * 1024, "SOUND")
     files = {f"{case}.sh": ['echo "@@BEGIN"', *lines, 'echo "@@DONE"', "SHUTDOWN"] for case, lines in CASES.items()}
+    files |= {f"{case}.sh": [*lines, f'echo "@@DONE {case}"'] for case, lines in HEADSET.items()}
     files["cfg.sh"] = [f"cp /{LETTER}:/SYSTEM.CFG /C:/CONF/SYSTEM.CFG", 'echo "@@CFG"']
     for name, lines in files.items():
         path = os.path.join(OUT, name)
@@ -73,14 +85,24 @@ def make_disk():
             f.write("\n".join(lines) + "\n")
     with open(os.path.join(OUT, "SYSTEM.CFG"), "w", newline="") as f:
         f.write(mixer_off_cfg())
-    for name in [*files, "SYSTEM.CFG"]:
+    t = np.arange(44100 * TONE_S) / 44100
+    x = np.round(np.sin(2 * np.pi * TONE * t) * 16000).astype("<i2")
+    with wave.open(os.path.join(OUT, "tone.wav"), "wb") as w:
+        w.setparams((2, 2, 44100, 0, "NONE", ""))
+        w.writeframes(np.repeat(x, 2).tobytes())
+    for name in [*files, "SYSTEM.CFG", "tone.wav"]:
         h.run("mcopy", "-o", "-i", DISK, os.path.join(OUT, name), f"::/{name}")
 
 
 # ONE CASE: a boot, its script typed, the serial console text
 
+def usb_socket():
+    return os.path.join(OUT, "usb.sock")
+
+
 def machine(card, wav, sock, serial):
-    args = h.machine_args(sock, DISK, OUT, audio=h.card_args(card, wav))
+    audio = [*h.card_args("hda", wav), *usbmic.args(usb_socket())] if card == "headset" else h.card_args(card, wav)
+    args = h.machine_args(sock, DISK, OUT, audio=audio)
     args[args.index("-m") + 1] = "1G"
     if h.EDITION == "bios":
         # Accelerated, the Pentium 4 of run-bios-x86.sh:
@@ -144,7 +166,70 @@ def boot(card, case):
     return read_log(serial)
 
 
+def boot_headset():
+    # What HDA and the headset played (the headset per case), the log
+    wav, serial, sock = (os.path.join(OUT, n) for n in ("headset.wav", "headset.txt", "mon.sock"))
+    for path in (wav, serial, sock, usb_socket()):
+        if os.path.exists(path):
+            os.remove(path)
+    proc = subprocess.Popen(machine("headset", wav, sock, serial), cwd=h.ROOT, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL)
+    heard, pace = {}, 0
+    try:
+        mon = h.Monitor(sock)
+        time.sleep(h.BOOT_WAIT)
+        typed(mon, f"ash /{LETTER}:/move.sh")
+        time.sleep(3)
+        stick = usbmic.UsbMic(usb_socket(), TONES, 0.25, headset=True)
+        time.sleep(4)
+        stick.close()
+        heard["move"] = stick.heard
+        until(serial, "@@DONE move", proc, 30)
+        stick = usbmic.UsbMic(usb_socket(), TONES, 0.25, headset=True, pace=PACE)
+        until(serial, "output found", proc, 10)
+        time.sleep(2)
+        typed(mon, f"ash /{LETTER}:/both.sh")
+        time.sleep(3)
+        marks = []
+        for _ in range(2):
+            marks.append((time.monotonic(), len(stick.heard) / 4))
+            time.sleep(6)
+        pace = (marks[1][1] - marks[0][1]) / (marks[1][0] - marks[0][0]) / 48000
+        until(serial, "@@DONE both", proc, 40)
+        time.sleep(1)
+        heard["both"] = stick.heard
+        typed(mon, "SHUTDOWN")
+        try:
+            proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            mon.cmd("quit")
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+    return load(wav), {k: trimmed(v) for k, v in heard.items()}, pace, read_log(serial)
+
+
 # THE RECORDINGS
+
+def trimmed(data):
+    # 16-bit stereo as mono, from the first sound to the last
+    x = np.frombuffer(bytes(data), dtype="<i2", count=len(data) // 4 * 2).reshape(-1, 2).mean(axis=1)
+    nz = np.nonzero(x)[0]
+    return x[nz[0]:nz[-1] + 1] if len(nz) else None
+
+
+def breaks(x, rate, hz):
+    # Windows of 20 ms (the ends left out) that aren't one sine
+    n = rate // 50
+    t = np.arange(n) / rate
+    a = np.stack([np.sin(2 * np.pi * hz * t), np.cos(2 * np.pi * hz * t)], axis=1)
+    out = []
+    for i in range(n, len(x) - 2 * n, n):
+        fit, *_ = np.linalg.lstsq(a, x[i:i + n], rcond=None)
+        if np.std(x[i:i + n] - a @ fit) > 0.02 * np.std(x[n:-n]):
+            out.append(round(i / rate, 2))
+    return out
 
 def load(path):
     # Mono, from the first sound to the last; None without any:
@@ -242,6 +327,43 @@ def check_card(card, logs):
     return out
 
 
+def check_headset():
+    hda, heard, pace, log = boot_headset()
+    out = []
+
+    def result(name, passed, expect, detail=""):
+        out.append((f"headset: {name}", bool(passed), expect, detail, []))
+        print(f"{'PASS' if passed else 'FAIL'}  headset: {name}" + (f" ({detail})" if detail else ""), flush=True)
+
+    result("found", "USB: sound output found (Test headset)" in log, "a message with its name")
+    move, both = heard.get("move"), heard.get("both")
+    if hda is None or move is None or both is None:
+        result("plays", False, "sound on HDA, then on the headset", "silence")
+        return out
+    b = breaks(move, 48000, TONE)
+    result("plugged in while playing", len(move) > 2 * 48000 and not b, "the tone goes on there, no breaks",
+           f"{len(move) / 48000:.2f} s, breaks at {b[:5]}")
+    # HDA played before it and after it, with one break between:
+    b = breaks(hda, 48000, TONE)
+    total = (len(hda) + len(move)) / 48000
+    result("pulled out while playing", len(b) <= 2 and TONE_S - 1 < total < TONE_S + 0.2,
+           "HDA goes on, under a second lost", f"{total:.2f} of {TONE_S} s, breaks at {b[:5]}")
+    b = breaks(both, 48000, TONE)
+    result("plays while it records", abs(len(both) / 48000 - TONE_S) < 0.05 and not b, "the whole tone, no breaks",
+           f"{len(both) / 48000:.2f} s, breaks at {b[:5]}")
+    result("its own clock", abs(pace - PACE) < 0.0008, f"samples at {PACE} times 48000 Hz", f"{pace:.4f}")
+    path = os.path.join(OUT, "talk.wav")
+    if os.path.exists(path):
+        os.remove(path)
+    subprocess.run(["mcopy", "-n", "-i", DISK, "::/talk.wav", path], stderr=subprocess.DEVNULL)
+    talk = wave.open(path) if os.path.exists(path) else None
+    x = np.frombuffer(talk.readframes(4 * 48000), dtype="<i2").reshape(-1, 2)[4800:] if talk else np.zeros((0, 2))
+    b = [breaks(x[:, i].astype(np.float64), 48000, TONES[i]) for i in (0, 1)] if len(x) else []
+    result("records while it plays", len(x) == 4 * 48000 - 4800 and not any(b), "4 s, each tone in its channel",
+           f"{len(x) / 48000:.1f} s, breaks at {b}")
+    return out
+
+
 def main():
     cards = sys.argv[1:] or list(CARDS)
     for card in cards:
@@ -253,6 +375,10 @@ def main():
     make_disk()
     results = []
     for card in cards:
+        if card == "headset":
+            print("headset", flush=True)
+            results += check_headset()
+            continue
         logs = {}
         for case in CASES:
             print(f"{card}: {case}", flush=True)

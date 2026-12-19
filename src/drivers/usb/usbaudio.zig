@@ -1,10 +1,11 @@
-//! USB microphones (Audio Class 1): what a configuration
-//! descriptor says about them, and their requests.
+//! USB sound (Audio Class 1): what a configuration descriptor
+//! says about microphones and outputs, and their requests.
 
 const std = @import("std");
 const xhci = @import("xhci.zig");
 
-pub const Mic = struct {
+/// One direction of a device, its best setting
+pub const Stream = struct {
     control_iface: u8 = 0,
     iface: u8 = 0,
     alt: u8 = 0,
@@ -19,35 +20,50 @@ pub const Mic = struct {
     any_rate: bool = false,
     /// The endpoint takes a rate
     sets_rate: bool = false,
+    /// An output with a clock of its own reports its pace here
+    /// (0: none), every 2^feedback_period ms
+    feedback: u8 = 0,
+    feedback_packet: u16 = 0,
+    feedback_period: u8 = 0,
     /// The feature unit (0: none), its channels with a mute and
     /// with a volume (bit 0: the master)
     feature: u8 = 0,
     mutes: u8 = 0,
     volumes: u8 = 0,
 
-    pub fn can(m: *const Mic, rate: u32) bool {
-        if (m.any_rate) return rate >= m.rates[0] and rate <= m.rates[1];
-        return std.mem.indexOfScalar(u32, m.rates[0..m.rate_count], rate) != null;
+    pub fn can(s: *const Stream, rate: u32) bool {
+        if (s.any_rate) return rate >= s.rates[0] and rate <= s.rates[1];
+        return std.mem.indexOfScalar(u32, s.rates[0..s.rate_count], rate) != null;
     }
 
-    pub fn dci(m: *const Mic) u8 {
-        return (m.endpoint & 0x0F) * 2 + 1;
+    fn score(s: *const Stream) u32 {
+        const channels: u32 = if (s.channels > 2) 1 else s.channels;
+        return @as(u32, @intFromBool(s.can(48000))) * 8 + @as(u32, @intFromBool(s.can(44100))) * 4 + channels;
     }
 
-    fn score(m: *const Mic) u32 {
-        return @as(u32, @intFromBool(m.can(48000))) * 4 + @as(u32, @intFromBool(m.can(44100))) * 2 + m.channels;
+    fn usable(s: *const Stream) bool {
+        const most: u8 = if (s.endpoint & 0x80 != 0) 2 else 8;
+        return s.channels >= 1 and s.channels <= most and s.sample_bytes >= 2 and s.sample_bytes <= 4 and
+            s.rate_count > 0 and s.max_packet > 0 and s.max_packet <= 1024; // one transaction an interval
     }
 };
+
+pub const Device = struct { in: ?Stream = null, out: ?Stream = null };
+
+/// The index of an endpoint in the xHCI device context
+pub fn dciOf(endpoint: u8) u8 {
+    return (endpoint & 0x0F) * 2 + (endpoint >> 7);
+}
 
 const class_audio = 1;
 const sub_control = 1;
 const sub_streaming = 2;
 
-/// The best microphone in a configuration: PCM, 16 to 32 bits,
-/// one or two channels
-pub fn parse(cfg: []const u8) ?Mic {
-    var best: ?Mic = null;
-    var cur: Mic = .{};
+/// The best microphone and the best output in a configuration:
+/// PCM, 16 to 32 bits
+pub fn parse(cfg: []const u8) Device {
+    var found: Device = .{};
+    var cur: Stream = .{};
     var control_iface: u8 = 0;
     var streaming = false;
     var pcm = false;
@@ -56,6 +72,7 @@ pub fn parse(cfg: []const u8) ?Mic {
     while (it.next()) |d| {
         switch (d[1]) {
             4 => if (d.len >= 9) { // interface
+                if (streaming and pcm) keep(&found, cfg, link, &cur);
                 streaming = false;
                 // Class 1 has protocol 0 (class 2: 0x20):
                 if (d[5] != class_audio or d[7] != 0) continue;
@@ -77,23 +94,36 @@ pub fn parse(cfg: []const u8) ?Mic {
                 for (0..n) |i| cur.rates[i] = std.mem.readInt(u24, d[8 + i * 3 ..][0..3], .little);
                 cur.rate_count = @intCast(n);
             },
-            5 => if (streaming and d.len >= 7 and d[2] & 0x80 != 0 and d[3] & 3 == 1) { // isochronous in
-                cur.endpoint = d[2];
-                cur.max_packet = @as(u16, d[4]) | @as(u16, d[5]) << 8;
-                cur.interval = d[6];
+            5 => if (streaming and d.len >= 7 and d[3] & 3 == 1) { // isochronous
+                const packet = @as(u16, d[4]) | @as(u16, d[5]) << 8;
+                if (cur.endpoint == 0) {
+                    cur.endpoint = d[2];
+                    cur.max_packet = packet;
+                    cur.interval = d[6];
+                } else if (cur.endpoint & 0x80 == 0 and d[2] & 0x80 != 0 and d[3] >> 4 & 3 != 2) {
+                    cur.feedback = d[2];
+                    cur.feedback_packet = packet;
+                    cur.feedback_period = if (d.len >= 9 and d[7] <= 9) d[7] else 0;
+                }
             },
-            0x25 => if (streaming and d.len >= 4 and cur.endpoint != 0) {
+            0x25 => if (streaming and d.len >= 4 and cur.endpoint != 0 and cur.feedback == 0) {
                 cur.sets_rate = d[3] & 1 != 0;
-                const fits = cur.channels >= 1 and cur.channels <= 2 and cur.sample_bytes >= 2 and cur.sample_bytes <= 4;
-                // One transaction an interval is enough for these:
-                if (!pcm or !fits or cur.rate_count == 0 or cur.max_packet == 0 or cur.max_packet > 1024) continue;
-                findFeature(cfg, link, &cur);
-                if (best == null or cur.score() > best.?.score()) best = cur;
             },
             else => {},
         }
     }
-    return best;
+    if (streaming and pcm) keep(&found, cfg, link, &cur);
+    return found;
+}
+
+// The setting read, if it is the best so far in its direction
+fn keep(found: *Device, cfg: []const u8, link: u8, cur: *Stream) void {
+    if (cur.endpoint == 0 or !cur.usable()) return;
+    const in = cur.endpoint & 0x80 != 0;
+    const best = if (in) &found.in else &found.out;
+    if (best.*) |*b| if (cur.score() <= b.score()) return;
+    if (in) findInputFeature(cfg, link, cur) else findOutputFeature(cfg, link, cur);
+    best.* = cur.*;
 }
 
 const Descriptors = struct {
@@ -110,27 +140,46 @@ const Descriptors = struct {
 };
 
 // The feature unit the streaming terminal takes its sound from
-fn findFeature(cfg: []const u8, terminal: u8, mic: *Mic) void {
+fn findInputFeature(cfg: []const u8, terminal: u8, s: *Stream) void {
     const out = unit(cfg, terminal) orelse return;
     if (out[2] != 3 or out.len < 9) return; // an output terminal
     var id = out[7];
     for (0..4) |_| {
         const u = unit(cfg, id) orelse return;
-        switch (u[2]) {
-            6 => { // feature: id, source, control map size, the maps
-                if (u.len < 7 or u[5] == 0) return;
-                mic.feature = u[3];
-                var ch: usize = 0;
-                while (6 + (ch + 1) * u[5] < u.len and ch <= 2) : (ch += 1) {
-                    const map = u[6 + ch * u[5]];
-                    if (map & 1 != 0) mic.mutes |= @as(u8, 1) << @intCast(ch);
-                    if (map & 2 != 0) mic.volumes |= @as(u8, 1) << @intCast(ch);
-                }
-                return;
-            },
-            4, 5 => id = if (u.len > 5) u[5] else return, // mixer, selector: the first source
-            else => return,
+        if (u[2] == 6) return takeFeature(u, s);
+        id = sourceOf(u) orelse return;
+    }
+}
+
+// The feature unit that gets its sound from the streaming
+// terminal, directly or through a mixer or selector
+fn findOutputFeature(cfg: []const u8, terminal: u8, s: *Stream) void {
+    var id: u8 = 1;
+    while (id < 255) : (id += 1) {
+        const u = unit(cfg, id) orelse continue;
+        if (u[2] != 6) continue;
+        var from = u[4];
+        for (0..4) |_| {
+            if (from == terminal) return takeFeature(u, s);
+            from = sourceOf(unit(cfg, from) orelse break) orelse break;
         }
+    }
+}
+
+// A mixer or selector: its first source
+fn sourceOf(u: []const u8) ?u8 {
+    return if ((u[2] == 4 or u[2] == 5) and u.len > 5) u[5] else null;
+}
+
+// A feature unit: id, source, control map size, the maps
+fn takeFeature(u: []const u8, s: *Stream) void {
+    if (u.len < 7 or u[5] == 0) return;
+    s.feature = u[3];
+    var ch: usize = 0;
+    while (6 + (ch + 1) * u[5] < u.len and ch <= 2) : (ch += 1) {
+        const map = u[6 + ch * u[5]];
+        if (map & 1 != 0) s.mutes |= @as(u8, 1) << @intCast(ch);
+        if (map & 2 != 0) s.volumes |= @as(u8, 1) << @intCast(ch);
     }
 }
 
@@ -151,28 +200,28 @@ const set_cur = 0x01;
 const get_min = 0x82;
 const get_max = 0x83;
 
-pub fn select(drv: *xhci.XhciDriver, slot: u8, mic: *const Mic, on: bool) !void {
-    try drv.executeControlTransfer(slot, 0x01, 0x0B, if (on) mic.alt else 0, mic.iface, null, 0);
+pub fn select(drv: *xhci.XhciDriver, slot: u8, s: *const Stream, on: bool) !void {
+    try drv.executeControlTransfer(slot, 0x01, 0x0B, if (on) s.alt else 0, s.iface, null, 0);
 }
 
-pub fn setRate(drv: *xhci.XhciDriver, slot: u8, mic: *const Mic, rate: u32) !void {
-    if (!mic.sets_rate) return;
+pub fn setRate(drv: *xhci.XhciDriver, slot: u8, s: *const Stream, rate: u32) !void {
+    if (!s.sets_rate) return;
     var data: [4]u8 align(8) = undefined;
     std.mem.writeInt(u32, &data, rate, .little);
-    try drv.executeControlTransfer(slot, 0x22, set_cur, 0x0100, mic.endpoint, &data, 3);
+    try drv.executeControlTransfer(slot, 0x22, set_cur, 0x0100, s.endpoint, &data, 3);
 }
 
 /// 0-100 between the lowest and the highest level it has; false
 /// without a volume control
-pub fn setVolume(drv: *xhci.XhciDriver, slot: u8, mic: *const Mic, percent: u32) bool {
-    const index = @as(u16, mic.feature) << 8 | mic.control_iface;
+pub fn setVolume(drv: *xhci.XhciDriver, slot: u8, s: *const Stream, percent: u32) bool {
+    const index = @as(u16, s.feature) << 8 | s.control_iface;
     var done = false;
     for (0..3) |ch| {
         const channel: u16 = @intCast(ch);
         const b = @as(u8, 1) << @intCast(ch);
         var data: [2]u8 align(8) = .{ @intFromBool(percent == 0), 0 };
-        if (mic.mutes & b != 0) drv.executeControlTransfer(slot, 0x21, set_cur, 0x0100 | channel, index, &data, 1) catch {};
-        if (mic.volumes & b == 0) continue;
+        if (s.mutes & b != 0) drv.executeControlTransfer(slot, 0x21, set_cur, 0x0100 | channel, index, &data, 1) catch {};
+        if (s.volumes & b == 0) continue;
         const low = level(drv, slot, get_min, channel, index) orelse continue;
         const high = level(drv, slot, get_max, channel, index) orelse continue;
         if (high <= low) continue;

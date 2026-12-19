@@ -54,13 +54,13 @@ Every `NAME=value` line becomes a global variable, so batch files and programs s
 
 ## Sound
 
-`VOLUME=` (0-100, default 80) is the sound card's output volume at startup; `VOLUME` changes it later.
+`VOLUME=` (0-100, default 80) is the output volume at startup; `VOLUME` changes it later.
 
 `MIXER=` (default true) mixes several programs at once; `false` lets one program play at a time, as before ZDOS mixed (`SOUNDRATE=` then has no effect: the card plays at the rate of the program).
 
 `SOUNDRATE=` is the rate the card plays at: `first` (default) that of the first program playing, so a program alone is not resampled where the card has its rate; `first,44100` likewise, at least 44100 Hz; a number of Hz always that rate. Programs at other rates are resampled to it. A card without the rate plays 48000 (else 44100) Hz. Settings changes both at once, the rate once no program plays.
 
-`SNDOUTPUT=` is where an HDA card plays: `auto` (default) turns the speakers off while headphones are plugged, `both` plays on both, and `headphones` or `speakers` on that one only (on the other where the card lacks it).
+`SNDOUTPUT=` is where programs play: `auto` (default) takes the first of these that is plugged in: a USB audio device, headphones, speakers. `both` is speakers and headphones, `headphones` or `speakers` that one only (the other where the card lacks it; HDA cards tell them apart), and `usb` the USB audio device, `usb2` a second one. What is set but not there gives way to what is. A change, also by plugging in or pulling out, moves what plays within a second.
 
 `SNDINPUT=` is the input programs record unless they choose one: `auto` (default) takes one that is plugged in when the recording starts, in this order: USB microphones (`usb`), headset or microphone jacks (`headset`), built-in microphones (`builtin`), and line inputs (`line`). `REC` without a file lists the inputs there are; a second headset is `headset2`, and so on. `RECVOLUME=` (0-100, default 60) is the recording volume at startup; `VOLUME -R` changes it later. A change in Settings applies to the next recording, the volume at once.
 

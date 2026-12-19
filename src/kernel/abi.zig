@@ -1781,11 +1781,13 @@ pub const SoundApi = extern struct {
     // MIXER= and SOUNDRATE= until the next start (admins; Settings):
     // mixing for the next open, the rate when nothing plays
     configure: *const fn (mixer: bool, rate: [*]const u8, len: usize) callconv(cc) bool,
-    // SNDOUTPUT= until the next start (admins; Settings): a
-    // sound_output value. output: -1 without a card.
-    set_output: *const fn (mode: u32) callconv(cc) bool,
-    output: *const fn () callconv(cc) i32,
-    reserved_samples: [1]Reserved,
+    // SNDOUTPUT= until the next start (admins; Settings): an ID
+    // or auto, at once. output: its bytes into buf, their count,
+    // or -1 without a card.
+    set_output: *const fn (id: [*]const u8, len: usize) callconv(cc) bool,
+    output: *const fn (buf: [*]u8, max: usize) callconv(cc) i32,
+    // The index-th output (from 0); false past the last
+    output_info: *const fn (index: u32, out: *SoundDeviceInfo) callconv(cc) bool,
 
     // RECORDING (A SOUND CARD)
 
@@ -1813,19 +1815,20 @@ pub const SoundApi = extern struct {
     set_input: *const fn (id: [*]const u8, len: usize) callconv(cc) bool,
     input: *const fn (buf: [*]u8, max: usize) callconv(cc) i32,
     // The index-th input (from 0); false past the last
-    input_info: *const fn (index: u32, out: *SoundInputInfo) callconv(cc) bool,
+    input_info: *const fn (index: u32, out: *SoundDeviceInfo) callconv(cc) bool,
     // The input a recording uses (what auto chose)
-    recorded_input: *const fn (handle: i32, out: *SoundInputInfo) callconv(cc) bool,
+    recorded_input: *const fn (handle: i32, out: *SoundDeviceInfo) callconv(cc) bool,
     reserved_recording: [3]Reserved,
 };
 
-// Where a card plays (SNDOUTPUT=): auto turns the speakers off
-// while headphones are plugged
+// Output kinds (SNDOUTPUT=auto: one plugged in, in the order
+// usb, headphones, speakers)
 pub const sound_output = struct {
     pub const auto: u32 = 0;
     pub const both: u32 = 1;
     pub const headphones: u32 = 2;
     pub const speakers: u32 = 3;
+    pub const usb: u32 = 4;
 };
 
 // Input kinds (SNDINPUT=auto: one plugged in, in the order
@@ -1837,10 +1840,10 @@ pub const sound_input = struct {
     pub const usb: u32 = 4;
 };
 
-pub const SoundInputInfo = extern struct {
-    id: [32]u8 = @splat(0), // for SNDINPUT= and open_input
+pub const SoundDeviceInfo = extern struct {
+    id: [32]u8 = @splat(0), // for SNDOUTPUT=, SNDINPUT=, open_input
     id_len: u32 = 0,
-    kind: u32 = 0, // a sound_input value
+    kind: u32 = 0, // a sound_output or sound_input value
     plugged: u32 = 0, // 1 also where the card can't tell
     name_len: u32 = 0,
     name: [32]u8 = @splat(0), // the card

@@ -1,19 +1,19 @@
 // USB disks plugged in and pulled out (metal): a task woken by
 // the USB interrupt mounts or lets go of their volumes, gives
 // new ones letters and says so on the console; serial adapters'
-// COM numbers and microphones too.
+// COM numbers and sound devices too.
 const std = @import("std");
 const platform = @import("../platform.zig");
 const storage = platform.storage;
 const tasks = @import("tasks.zig");
 const fs = @import("fs.zig");
 const con = @import("console.zig");
-const usbmic = @import("usbmic.zig");
+const usbsound = @import("usbsound.zig");
 
 pub fn start() void {
     if (comptime !@hasDecl(storage, "hotplugStart")) return;
     if (!tasks.active() or tasks.kernelTask(&taskMain, 0, "USB", 20) == null) return;
-    if (comptime platform.has_usb_audio) usbmic.start();
+    if (comptime platform.has_usb_audio) usbsound.start();
     storage.hotplugStart(&wake);
 }
 
@@ -29,20 +29,20 @@ fn taskMain(_: usize) callconv(.c) noreturn {
         _ = tasks.enterKernel();
         update();
         serialNews();
-        microphones();
+        soundDevices();
         tasks.leaveKernel();
         _ = tasks.waitObjectSince(&waiters, null, storage.hotplug_news, seen);
-        // A recording to start doesn't wait for the debounce:
+        // Sound to start doesn't wait for the debounce:
         _ = tasks.enterKernel();
-        microphones();
+        soundDevices();
         tasks.leaveKernel();
         // The debounce after a connect; news of a few ports taken together
         _ = tasks.sleep(100);
     }
 }
 
-fn microphones() void {
-    if (comptime platform.has_usb_audio) usbmic.service();
+fn soundDevices() void {
+    if (comptime platform.has_usb_audio) usbsound.service();
 }
 
 fn update() void {

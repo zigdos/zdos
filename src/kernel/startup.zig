@@ -69,7 +69,7 @@ pub fn run() noreturn {
         if (!sound.startRate(v)) con.printf("SYSTEM.CFG: SOUNDRATE={s}: first, first,MIN or a rate (8000-192000 Hz)\n", .{v});
     }
     if (env.get("SNDOUTPUT")) |v| {
-        if (!sound.startOutput(v)) con.printf("SYSTEM.CFG: SNDOUTPUT={s}: auto, both, headphones, or speakers\n", .{v});
+        if (!sound.startOutput(v)) con.printf("SYSTEM.CFG: SNDOUTPUT={s}: auto, both, headphones, speakers, or usb\n", .{v});
     }
     if (env.get("SNDINPUT")) |v| {
         if (!record.startInput(v)) con.printf("SYSTEM.CFG: SNDINPUT={s}: auto or an input\n", .{v});

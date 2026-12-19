@@ -14,7 +14,7 @@ The hardware ZDOS drives itself, on the metal editions (x86-64, ARM64) and the B
 [USB mouse](#usb-mouse)  
 [USB mass storage](#usb-mass-storage)  
 [USB serial](#usb-serial)  
-[USB microphones](#usb-microphones)  
+[USB audio](#usb-audio)  
 
 **PS/2**  
 [PS/2 keyboard](#ps2-keyboard)  
@@ -78,9 +78,9 @@ USB sticks, card readers and disks speaking Bulk-Only Transport (SCSI commands),
 
 USB serial adapters as COM ports, built into the kernel: FTDI chips (FT232 and their kin), CDC-ACM devices (Arduinos, modems, most microcontroller boards) and WCH's CH340 and CH341. Each takes the lowest COM number no 16550 has (usually COM3), shown on the screen as it is plugged in (`USB: COM3 (FT232R USB UART)`). Bytes come in by the controller's interrupt.
 
-### USB microphones
+### USB audio
 
-USB Audio Class 1 microphones (in headsets and webcams too), built into the kernel, metal editions only; up to 2 at once, also plugged in while ZDOS runs. Of a headset, only the microphone is used. Polled at 10 ms while a program records, without interrupts.
+USB Audio Class 1 devices that play, record, or both, built into the kernel, metal editions only; up to 2 outputs and 2 inputs at once, also plugged in while ZDOS runs. Polled at 5 or 10 ms while a program plays or records, without interrupts.
 
 ## PS/2
 
@@ -118,7 +118,7 @@ The Elastic Network Adapter of AWS's Nitro instances (x86-64 and Graviton), buil
 
 ## Audio
 
-Cards play 16-bit stereo, at the rate `SOUNDRATE=` sets ([CONFIG](CONFIG.md#sound)); ZDOS converts, resamples, and mixes what programs give, so several play at once (`MIXER=`), each with a volume of its own under the card volume. One card plays, the first a driver registers; every card that can record does, one input at a time (`SNDINPUT=`).
+Cards play 16-bit stereo, at the rate `SOUNDRATE=` sets ([CONFIG](CONFIG.md#sound)); ZDOS converts, resamples, and mixes what programs give, so several play at once (`MIXER=`), each with a volume of its own under the card volume. One card plays: a USB audio device when one is plugged in, else the first a driver registers (`SNDOUTPUT=`); every card that can record does, one input at a time (`SNDINPUT=`).
 
 ### HDA.SYS
 

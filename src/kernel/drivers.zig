@@ -28,8 +28,9 @@ pub var net_controls: [max_net_cards]?drv.NetControl = @splat(null);
 pub var net_devices: [max_net_cards]pci.PciDeviceLocation = undefined;
 // net_promiscuous' switch, per card (null: own frames only)
 pub var net_promiscuous: [max_net_cards]?drv.NetPromiscuous = @splat(null);
-// The sound card, for sound.zig
+// The sound card, and the USB outputs plugged in, for sound.zig
 pub var sound_card: ?*const drv.SoundCard = null;
+pub var usb_outputs: [2]?*const drv.SoundCard = @splat(null);
 // What records, for record.zig
 pub const max_sound_inputs = 8;
 pub var sound_inputs: [max_sound_inputs]*const drv.SoundInput = undefined;
@@ -337,7 +338,7 @@ fn now() callconv(drv.cc) drv.FsTime {
 }
 
 fn soundOutput() callconv(drv.cc) u32 {
-    return sound.output;
+    return sound.output_mode;
 }
 
 // At startup and in fs.volumesChanged; true if one loaded

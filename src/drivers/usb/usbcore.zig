@@ -16,7 +16,7 @@ pub const AttachedDeviceType = enum {
     keyboard,
     storage,
     serial,
-    microphone,
+    sound,
     hub,
     composite,
 };
@@ -29,7 +29,7 @@ pub const InterfaceDriverInstance = union(AttachedDeviceType) {
     keyboard: keyboard.UsbKeyboardDriver,
     storage: storage.UsbStorageDriver,
     serial: serial.UsbSerialDriver,
-    microphone: audio.Mic,
+    sound: audio.Device,
     hub: void,
     composite: void,
 };
@@ -556,14 +556,15 @@ pub const UsbCoreManager = struct {
             off += len;
         }
 
-        // A microphone (its endpoint is added when it records):
+        // Sound (its endpoints come when it plays or records):
         if (tracker.speed != .super and tracker.interface_count < MaxInterfacesPerSlot) {
-            if (audio.parse(cfg[0..total])) |mic| {
-                tracker.interfaces[tracker.interface_count] = .{ .microphone = mic };
-                tracker.interface_numbers[tracker.interface_count] = mic.iface;
+            const sound = audio.parse(cfg[0..total]);
+            if (sound.in orelse sound.out) |any| {
+                tracker.interfaces[tracker.interface_count] = .{ .sound = sound };
+                tracker.interface_numbers[tracker.interface_count] = any.iface;
                 tracker.endpoint_dci[tracker.interface_count] = 0;
                 tracker.interface_count += 1;
-                tracker.device_type = if (tracker.interface_count > 1) .composite else .microphone;
+                tracker.device_type = if (tracker.interface_count > 1) .composite else .sound;
             }
         }
 

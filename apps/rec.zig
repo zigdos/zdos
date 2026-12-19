@@ -88,7 +88,7 @@ fn record(name: []const u8, input: ?[]const u8, seconds: u32, rate: u32, channel
         f.close();
         return failed(zdos.message(err));
     };
-    const from = in.info() catch sound.InputInfo{};
+    const from = in.info() catch sound.DeviceInfo{};
     zdos.printf("{s}: {s}, {d} Hz, {s}  (Ctrl+C ends)\n", .{ name, from.id[0..from.id_len], rate, if (channels == 1) "mono" else "stereo" });
 
     const most = max_data - max_data % block;

@@ -1,7 +1,8 @@
 # A USB microphone for QEMU (its usb-redir device), in Python: Audio
 # Class 1, full speed, 16-bit stereo at 48000, 44100, or 16000 Hz, a
-# different tone in each channel, a mute, and a volume. Plugged in by
-# connecting to the socket, pulled out by closing it.
+# different tone in each channel, a mute, and a volume. As a headset it
+# plays too: heard has the samples, at the pace its own clock asks for.
+# Plugged in by connecting to the socket, pulled out by closing it.
 #   args(path): for the QEMU command line
 import math
 import socket
@@ -18,39 +19,54 @@ STALL = 4
 RATES = (44100, 48000, 16000)
 PACKET = 200
 VOLUME_MIN, VOLUME_MAX = -20 * 256, 20 * 256  # 1/256 dB
-NAMES = ("ZDOS tests", "Test microphone")
+MIC, OUT, PACE = 0x81, 0x02, 0x83  # endpoints
+PACE_MS = 8
+NAMES = ("ZDOS tests", "Test microphone", "Test headset")
 
 
 def args(path):
     return ["-chardev", f"socket,id=usbmic,path={path},server=on,wait=off", "-device", "usb-redir,chardev=usbmic"]
 
 
-def descriptors():
+def descriptors(headset):
     def d(*b):
         return bytes([len(b) + 1, *b])
 
     units = (d(0x24, 2, 1, 0x01, 0x02, 0, 2, 3, 0, 0, 0)  # 1: a microphone
              + d(0x24, 6, 2, 1, 1, 0x03, 0, 0, 0)  # 2: mute and volume of 1
              + d(0x24, 3, 3, 0x01, 0x01, 0, 2, 0))  # 3: 2 to USB
+    if headset:
+        units += (d(0x24, 2, 4, 0x01, 0x01, 0, 2, 3, 0, 0, 0)  # 4: from USB
+                  + d(0x24, 6, 5, 4, 1, 0x03, 0, 0, 0)  # 5: mute and volume of 4
+                  + d(0x24, 3, 6, 0x02, 0x03, 0, 5, 0))  # 6: 5 to headphones
     total = 9 + len(units)
-    control = d(4, 0, 0, 0, 1, 1, 0, 0) + d(0x24, 1, 0x00, 0x01, total & 0xFF, total >> 8, 1, 1) + units
+    streams = (2, 1, 2) if headset else (1, 1)
+    total += len(streams) - 2
+    control = d(4, 0, 0, 0, 1, 1, 0, 0) + d(0x24, 1, 0x00, 0x01, total & 0xFF, total >> 8, *streams) + units
     rates = b"".join(r.to_bytes(3, "little") for r in RATES)
     stream = (d(4, 1, 0, 0, 1, 2, 0, 0) + d(4, 1, 1, 1, 1, 2, 0, 0) + d(0x24, 1, 3, 1, 0x01, 0x00)
               + d(0x24, 2, 1, 2, 2, 16, len(RATES), *rates)
-              + d(5, 0x81, 0x05, PACKET, 0, 1, 0, 0) + d(0x25, 1, 1, 0, 0, 0))
+              + d(5, MIC, 0x05, PACKET, 0, 1, 0, 0) + d(0x25, 1, 1, 0, 0, 0))
+    if headset:
+        stream += (d(4, 2, 0, 0, 1, 2, 0, 0) + d(4, 2, 1, 2, 1, 2, 0, 0) + d(0x24, 1, 4, 1, 0x01, 0x00)
+                   + d(0x24, 2, 1, 2, 2, 16, 1, *(48000).to_bytes(3, "little"))
+                   + d(5, OUT, 0x05, PACKET, 0, 1, 0, PACE) + d(0x25, 1, 1, 0, 0, 0)
+                   + d(5, PACE, 0x01, 3, 0, 1, 3, 0))
     body = control + stream
-    config = d(2, (9 + len(body)) & 0xFF, (9 + len(body)) >> 8, 2, 1, 0, 0x80, 50) + body
-    device = d(1, 0x10, 0x01, 0, 0, 0, 8, 0x34, 0x12, 0x01, 0x5D, 0, 1, 1, 2, 0, 1)
+    config = d(2, (9 + len(body)) & 0xFF, (9 + len(body)) >> 8, 3 if headset else 2, 1, 0, 0x80, 50) + body
+    device = d(1, 0x10, 0x01, 0, 0, 0, 8, 0x34, 0x12, 0x01, 0x5D, 0, 1, 1, 3 if headset else 2, 0, 1)
     return device, config
 
 
 class UsbMic:
-    def __init__(self, path, tones, level):
+    def __init__(self, path, tones, level, headset=False, pace=1.0):
         self.tones, self.level = tones, level
         self.rate = RATES[0]
         self.volume = None  # as the guest set it
-        self.alt = 0
-        self.streaming = False
+        self.headset, self.pace = headset, pace
+        self.heard = bytearray()  # 48000 Hz
+        self.alts = {1: 0, 2: 0}
+        self.streaming = set()  # endpoints
         self.closed = False
         self.lock = threading.Lock()
         self.sock = socket.socket(socket.AF_UNIX)
@@ -82,12 +98,15 @@ class UsbMic:
         def table(values):
             return bytes(values) + bytes(32 - len(values))
 
-        self.send(INTERFACES, struct.pack("<I", 2) + table([0, 1]) + table([1, 1]) + table([1, 2]) + table([]))
+        n = 3 if self.headset else 2
+        self.send(INTERFACES, struct.pack("<I", n) + table(range(n)) + table([1] * n) + table([1, 2, 2][:n]) + table([]))
         kinds, intervals, owners, sizes = [255] * 32, [0] * 32, [0] * 32, [0] * 32
         kinds[0] = kinds[16] = 0
         sizes[0] = sizes[16] = 8
-        if self.alt:
-            kinds[17], intervals[17], owners[17], sizes[17] = 1, 1, 1, PACKET
+        for endpoint, owner, interval, size in ((MIC, 1, 1, PACKET), (OUT, 2, 1, PACKET), (PACE, 2, PACE_MS, 3)):
+            if self.alts[owner]:
+                k = (endpoint & 15) + (endpoint >> 7) * 16
+                kinds[k], intervals[k], owners[k], sizes[k] = 1, interval, owner, size
         self.send(ENDPOINTS, bytes(kinds + intervals + owners) + struct.pack("<32H", *sizes))
 
     # REQUESTS
@@ -113,19 +132,21 @@ class UsbMic:
 
     def answer(self, kind, body, ident):
         if kind == RESET:
-            self.alt, self.streaming = 0, False
+            self.alts, self.streaming = {1: 0, 2: 0}, set()
         elif kind in (SET_CONFIG, GET_CONFIG):
             self.send(CONFIG_STATUS, bytes([0, 1]), ident)
         elif kind == SET_ALT:
-            if body[0] == 1:
-                self.alt = body[1]
+            if body[0] in self.alts:
+                self.alts[body[0]] = body[1]
                 self.describe()
             self.send(ALT_STATUS, bytes([0, body[0], body[1]]), ident)
         elif kind == GET_ALT:
-            self.send(ALT_STATUS, bytes([0, body[0], self.alt if body[0] == 1 else 0]), ident)
+            self.send(ALT_STATUS, bytes([0, body[0], self.alts.get(body[0], 0)]), ident)
         elif kind in (START_ISO, STOP_ISO):
-            self.streaming = kind == START_ISO
+            (self.streaming.add if kind == START_ISO else self.streaming.discard)(body[0])
             self.send(ISO_STATUS, bytes([0, body[0]]), ident)
+        elif kind == ISO and body[0] == OUT:
+            self.heard += body[4:]
         elif kind == CONTROL:
             endpoint, request, kind_of, _, value, index, length = struct.unpack("<BBBBHHH", body[:10])
             data = self.control(kind_of, request, value, index, body[10:])
@@ -138,7 +159,7 @@ class UsbMic:
     def control(self, kind, request, value, index, data):
         # What it reads (b"" for a write), None: refused
         if kind == 0x80 and request == 6:
-            device, config = descriptors()
+            device, config = descriptors(self.headset)
             if value >> 8 == 1:
                 return device
             if value >> 8 == 2:
@@ -148,37 +169,47 @@ class UsbMic:
                 text = b"\x09\x04" if n == 0 else NAMES[n - 1].encode("utf-16-le")
                 return bytes([len(text) + 2, 3]) + text
             return None
-        if kind == 0x22 and request == 1 and value == 0x0100 and index == 0x81:
+        if kind == 0x22 and request == 1 and value == 0x0100 and index == OUT:
+            return b""
+        if kind == 0x22 and request == 1 and value == 0x0100 and index == MIC:
             self.rate = int.from_bytes(data[:3], "little")
             return b""
-        if index == 0x0200 and value >> 8 == 1 and kind == 0x21:  # mute
+        if index in (0x0200, 0x0500) and value >> 8 == 1 and kind == 0x21:  # mute
             return b""
-        if index == 0x0200 and value == 0x0200:  # volume
+        if index in (0x0200, 0x0500) and value == 0x0200:  # volume
             if kind == 0x21 and request == 1:
-                self.volume = struct.unpack("<h", data[:2])[0]
+                if index == 0x0200:
+                    self.volume = struct.unpack("<h", data[:2])[0]
                 return b""
             if kind == 0xA1 and request in (0x82, 0x83):
                 return struct.pack("<h", VOLUME_MIN if request == 0x82 else VOLUME_MAX)
         return None
 
-    # A packet a millisecond while the guest streams
+    # The packets in, each kind at its interval while the guest streams
 
     def play(self):
-        on = False
+        began, sent = {}, {}
+        frame = 0
         while not self.closed:
-            if not self.streaming or not self.alt:
-                on = False
-                time.sleep(0.005)
-                continue
-            if not on:
-                on, sent, began, rate, frame = True, 0, time.monotonic(), self.rate, 0
-            due = int((time.monotonic() - began) * 1000)
-            while sent < due:
-                count = (sent + 1) * rate // 1000 - sent * rate // 1000
-                data = b"".join(struct.pack("<2h", *(round(math.sin(2 * math.pi * f * (frame + i) / rate)
-                                                           * self.level * 32767) for f in self.tones))
-                                for i in range(count))
-                self.send(ISO, struct.pack("<BBH", 0x81, 0, len(data)) + data, sent)
-                frame += count
-                sent += 1
+            for endpoint, ms in ((MIC, 1), (PACE, PACE_MS)):
+                if endpoint not in self.streaming:
+                    began.pop(endpoint, None)
+                    continue
+                if endpoint not in began:
+                    began[endpoint], sent[endpoint] = time.monotonic(), 0
+                    if endpoint == MIC:
+                        rate, frame = self.rate, 0
+                due = int((time.monotonic() - began[endpoint]) * 1000 / ms)
+                while sent[endpoint] < due:
+                    n = sent[endpoint]
+                    if endpoint == PACE:
+                        data = round(48 * self.pace * (1 << 14)).to_bytes(3, "little")
+                    else:
+                        count = (n + 1) * rate // 1000 - n * rate // 1000
+                        data = b"".join(struct.pack("<2h", *(round(math.sin(2 * math.pi * f * (frame + i) / rate)
+                                                                   * self.level * 32767) for f in self.tones))
+                                        for i in range(count))
+                        frame += count
+                    self.send(ISO, struct.pack("<BBH", endpoint, 0, len(data)) + data, n)
+                    sent[endpoint] += 1
             time.sleep(0.001)

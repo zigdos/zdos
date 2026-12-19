@@ -197,18 +197,18 @@ fn find(id: []const u8) Error!Source {
 }
 
 // The index-th input; false past the last
-pub fn info(index: u32, out: *abi.SoundInputInfo) bool {
+pub fn info(index: u32, out: *abi.SoundDeviceInfo) bool {
     describe(sourceAt(index) orelse return false, out);
     return true;
 }
 
 // The input of a recording
-pub fn recordedInput(program: *const anyopaque, handle: i32, out: *abi.SoundInputInfo) Error!void {
+pub fn recordedInput(program: *const anyopaque, handle: i32, out: *abi.SoundDeviceInfo) Error!void {
     const r = try mine(program, handle);
     describe(.{ .card = r.card, .kind = cards[r.card].kind }, out);
 }
 
-fn describe(s: Source, out: *abi.SoundInputInfo) void {
+fn describe(s: Source, out: *abi.SoundDeviceInfo) void {
     const d = drivers.sound_inputs[s.card];
     tasks.soundLock();
     const plugged = isPlugged(s);

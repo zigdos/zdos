@@ -73,7 +73,7 @@ pub const SoundCard = extern struct {
     pad: [7]u8 = @splat(0),
     name: [32]u8,
     // Output at rate Hz: true if the card plays that rate (else
-    // ZDOS resamples to 48000, or 44100: a card plays one of them)
+    // ZDOS tries 48000, 44100, and others, and resamples)
     start: *const fn (ctx: ?*anyopaque, rate: u32) callconv(cc) bool,
     // Up to len bytes into the card's buffer: the bytes taken (0: full)
     write: *const fn (ctx: ?*anyopaque, data: [*]const u8, len: usize) callconv(cc) usize,

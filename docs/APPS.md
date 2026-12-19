@@ -132,7 +132,7 @@ Saving rewrites only the paragraphs that changed; everything else in the file st
 
 ## PLAY
 
-`PLAY file.wav [volume]`: plays a WAV file on the sound card: PCM of 8 to 32 bits or float, mono or stereo, more channels as their first two (24 and 32 bits are played as 16). `volume` (0-100) is its own volume, under the card volume that VOLUME sets. Metal and BIOS editions, with a sound driver.
+`PLAY file.wav [volume]`: plays a WAV file: PCM of 8 to 32 bits or float, mono or stereo, more channels as their first two (24 and 32 bits are played as 16). `volume` (0-100) is its own volume, under the card volume that VOLUME sets. Metal and BIOS editions, with a sound card or USB audio device.
 
 ## POSIXTEST
 
@@ -180,7 +180,7 @@ With wildcards (`TAR C -gz DOCS\*.MD`) the matching files go into one `ARCHIVE.T
 
 ## VOLUME
 
-`VOLUME [-R] [0-100]`: shows or sets the sound card's output volume, for every program, or with `-R` the recording volume. Both last until the next start; Settings saves them.
+`VOLUME [-R] [0-100]`: shows or sets the output volume, for every program, or with `-R` the recording volume. Both last until the next start; Settings saves them.
 
 ## ZC
 
