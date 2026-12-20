@@ -64,6 +64,8 @@ pub fn loadAll() void {
         var ids: [32]drv.PciId = undefined;
         const n = peekIds(d, file, &ids);
         if (n > 0 and ids[0].vendor == drv.fs_vendor) continue;
+        // A list that fits tells; a longer one once loaded:
+        if (n > 0 and n < ids.len and !hasDevice(ids[0..n])) continue;
         loadOne(d, file, name);
     }
 }
@@ -91,6 +93,16 @@ fn found(p: pci.PciDeviceLocation) void {
     devices[device_count] = dev;
     locations[device_count] = p;
     device_count += 1;
+}
+
+// Whether a driver with these IDs has something to drive here
+fn hasDevice(ids: []const drv.PciId) bool {
+    const room = ids.len * @sizeOf(drv.PciId);
+    if (isa and probes(ids.ptr, room)) return true;
+    for (devices[0..device_count], 0..) |*dev, i| {
+        if (!taken[i] and matches(ids.ptr, room, dev)) return true;
+    }
+    return false;
 }
 
 fn foundOnBoard(name: []const u8, base: u64, len: u64) void {
