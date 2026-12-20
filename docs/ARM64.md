@@ -16,6 +16,7 @@ The metal edition is built with `zig build arm64` into `build/metal-arm64/`: sta
 - [x] QEMU `virt` machine.
 - [ ] Real ARM64 hardware: not tested. Should work on machines with UEFI firmware: Ampere servers, Windows-on-ARM laptops (Secure Boot off), a Raspberry Pi with community UEFI firmware.
 - [x] Raspberry Pi 4: the card is built (below).
+- [x] Raspberry Pi 4, Metal edition: SD card, USB, Ethernet.
 - [ ] Raspberry Pi 4 needs testing on a real Pi. QEMU can't run it: its `raspi4b` machine can't start the Pi's GPU firmware.
 
 ## Raspberry Pi 4 (also Pi 400, CM4)
@@ -24,7 +25,7 @@ The metal edition is built with `zig build arm64` into `build/metal-arm64/`: sta
 ./install.sh uefi-rpi4u /run/media/$USER/ZDOS    # the mounted SD card (or USB drive)
 ```
 
-Build the card folder first (`zig build usb-uefi-rpi4u`: the ARM64 edition and `build/usb-uefi-rpi4u`, the folder of its release zip): `install.sh` copies it. `metal-rpi4u` puts the metal edition on the card instead (`zig build usb-metal-rpi4u`).
+Build the card folder first (`zig build usb-uefi-rpi4u`: the ARM64 edition and `build/usb-uefi-rpi4u`, the folder of its release zip): `install.sh` copies it. `metal-rpi4u` puts the metal edition on the card instead (`zig build usb-metal-rpi4u`): all cores, and ZDOS's own drivers for the SD card, USB, and Ethernet.
 
 The firmware ([pftf/RPi4](https://github.com/pftf/RPi4)) comes from `../RPi4_UEFI_Firmware` next to the ZDOS folder, `$ZDOS_PORTS_SRC/RPi4_UEFI_Firmware`, or `build/rpi4u-arm64/` (also `-Drpi4-firmware=<folder>`). `install.sh` copies it to the root of the card, with the edition's drive C: beside it.
 
@@ -36,6 +37,8 @@ sudo mkfs.fat -F 32 -n ZDOS /dev/sdX1
 ```
 
 Plug the monitor into HDMI 0 (next to the power socket) and connect a USB keyboard. The Pi shows a coloured screen, then its logo (Esc: firmware setup, e.g. the screen resolution), then ZDOS with the card as C:. If it stops in the firmware, start `\EFI\BOOT\BOOTAA64.EFI` from its UEFI shell or put the card first in the boot order.
+
+Without a monitor: set `SSHD=true` in `\CONF\SERVICES.CFG` on the card, connect the Ethernet cable, and log in by [SSH](SSH.md). The address comes by DHCP; the router lists it. The Pi has no clock of its own: the date is when ZDOS last ran, until `NTP=true` in the same file gets it from the network ([NETWORK.md](NETWORK.md#time)).
 
 ## How it differs from x86-64
 
