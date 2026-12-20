@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # TinyGL (C-Chads): libTinyGL.a and its headers in sdk-ports.
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 #   build.sh --demos [ARCH]...   also its SDL_Examples (not onto C:)
 # Sources: TINYGL_SRC=..., unpatched.
 source "$(dirname "$0")/../../common.sh"

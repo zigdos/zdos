@@ -3,7 +3,7 @@
 # (C:\DATA\ABUSE), on ZDOS's partial SDL 1.2. A copy of Abuse's
 # sources (ABUSE_SRC=...) in build/abuse/tree gets abuse-zdos.patch,
 # config.h and sound-zdos.cpp (no SDL_mixer: music by MIDI.ZDL).
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 source "$(dirname "$0")/../../common.sh"
 PORT=$ZIGDOS/ports/games/abuse
 ABUSE_SRC=${ABUSE_SRC:-$SRC_ROOT/abuse}

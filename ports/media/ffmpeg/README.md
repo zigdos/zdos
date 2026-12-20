@@ -3,7 +3,7 @@
 [FFmpeg](https://ffmpeg.org) 9.0.2 (LGPL) as one library, `C:\LIBS\FFMPEG9.ZDL` (a copy per program), with its three tools: `FFPROBE.APP`, `FFMPEG.APP` and `FFPLAY.APP` (on SDL 2, `C:\LIBS\SDL2.ZDL`).
 
 ```sh
-ports/media/ffmpeg/build.sh            # all three CPUs (builds SDL 2 first if missing)
+ports/media/ffmpeg/build.sh            # all CPUs (builds SDL 2 first if missing)
 zig build                              # puts them onto drive C:
 ```
 

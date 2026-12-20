@@ -3,8 +3,8 @@
 SheenBidi 3.0.0 as a library: `C:\LIBS\SHNBIDI.ZDL`, a copy per program. It puts mixed left-to-right and right-to-left text (Hebrew, Arabic) in display order by the Unicode Bidirectional Algorithm, with Unicode 17's data. It offers FriBidi's functions, so programs written for FriBidi use it unchanged.
 
 ```sh
-ports/libs/sheenbidi/build.sh             # all three CPUs
-ports/libs/sheenbidi/build.sh x86_64      # one or more: x86, x86_64, arm64
+ports/libs/sheenbidi/build.sh             # all CPUs
+ports/libs/sheenbidi/build.sh x86_64      # one or more: x86, x86_64, arm64, riscv64
 zig build                                 # puts them onto drive C:
 ```
 

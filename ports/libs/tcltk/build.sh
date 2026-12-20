@@ -2,7 +2,7 @@
 # Tcl and Tk 9.1: TCLSH.APP, WISH.APP, the script libraries for
 # C:\LIBS\TCL9.1 and C:\LIBS\TK9.1, libtcl9.1.a, libtcl9tk9.1.a,
 # tk_base.o and the headers in sdk-ports.
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 # Tcl is its UNIX build (configure, make); Tk its Windows code
 # (win/Makefile.in's objects) with zdos-cc --win32 on Tcl's headers.
 source "$(dirname "$0")/../../common.sh"
@@ -48,6 +48,7 @@ for arch in $(arches "$@"); do
         x86) host=i686-linux-gnu ;;
         x86_64) host=x86_64-linux-gnu ;;
         arm64) host=aarch64-linux-gnu ;;
+        riscv64) host=riscv64-linux-gnu ;;
     esac
     need_port libs/zlib libz.a ZLIB.ZDL
     obj=$BUILD/$arch

@@ -4,7 +4,7 @@
 # written for SDL 3), Lua 5.5 (ports/coding/lua's), PCRE2 and FREETYPE.ZDL.
 # Lite XL's sources (LITE_SRC=...) copied into build/lite/tree and
 # patched there (lite-zdos.patch); a shortcut in Programs\Text editors.
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 source "$(dirname "$0")/../../common.sh"
 PORT=$ZIGDOS/ports/text/lite
 LITE_SRC=${LITE_SRC:-$SRC_ROOT/lite}
@@ -76,6 +76,9 @@ for arch in $(arches "$@"); do
     need_port graphics/SDL libSDL2.a SDL2.ZDL
     obj=$BUILD/$arch
     mkdir -p "$obj/pcre2" "$obj/src/api/dirmonitor"
+    # main.c doesn't know this CPU's name:
+    tuple=()
+    [ "$arch" = riscv64 ] && tuple=('-DLITE_ARCH_TUPLE="riscv64-zdos"')
     echo "=== LITE.APP for $arch ==="
     objs=()
     pids=()
@@ -105,7 +108,7 @@ for arch in $(arches "$@"); do
     for f in $LITE_FILES; do
         o=$obj/src/${f%.c}.o
         objs+=("$o")
-        fresh "$o" "$TREE/src/$f" || run $CC $LITE_FLAGS -c "$TREE/src/$f" -o "$o"
+        fresh "$o" "$TREE/src/$f" || run $CC $LITE_FLAGS ${tuple[@]+"${tuple[@]}"} -c "$TREE/src/$f" -o "$o"
     done
     o=$obj/sdl3-shim.o
     objs+=("$o")

@@ -3,7 +3,7 @@
 [FFmpeg](https://ffmpeg.org) 9.0.2 with x264 video, LAME MP3 and libwebp image encoding, as one library, `C:\LIBS\FFMPEG9.ZDL` (a copy per program), with its three tools: `FFPROBE.APP`, `FFMPEG.APP` and `FFPLAY.APP` (on SDL 2, `C:\LIBS\SDL2.ZDL`). This build is GPL-licensed because it enables FFmpeg's GPL-only `libx264` integration; see `docs/COPYING/FFMPEG.TXT`, x264's `COPYING`, `docs/COPYING/LAME.TXT`, and the WebP license and patent grant in `docs/COPYING/WEBP*.TXT`.
 
 ```sh
-ports/media/ffmpeg264/build.sh         # all three CPUs (or: x86_64 arm64 ...)
+ports/media/ffmpeg264/build.sh         # all CPUs (or: x86_64 arm64 ...)
 zig build                              # puts them onto drive C:
 ```
 
@@ -27,7 +27,7 @@ Sources: FFmpeg's git clone in `$ZDOS_PORTS_SRC/FFmpeg` (`../FFmpeg` when that v
 
 ## Configure options and why
 
-- x86-64: FFmpeg's SIMD assembly (`nasm` needed) with `--enable-pic`, so it addresses its tables relative to the instruction pointer: `build.sh` stops if the library gets a relocation other than a relative one. ZDOS doesn't turn on AVX (no `XSAVE`; tasks keep the SSE state), so FFmpeg's own check picks SSE2 ... SSE4.2 code, never AVX / AVX2. x86: `--disable-asm`, C only (its assembly, inline too, addresses tables absolutely or through a GOT; the BIOS edition has no SSE anyway). ARM64: its NEON assembly, with `--enable-pic`.
+- x86-64: FFmpeg's SIMD assembly (`nasm` needed) with `--enable-pic`, so it addresses its tables relative to the instruction pointer: `build.sh` stops if the library gets a relocation other than a relative one. ZDOS doesn't turn on AVX (no `XSAVE`; tasks keep the SSE state), so FFmpeg's own check picks SSE2 ... SSE4.2 code, never AVX / AVX2. x86: `--disable-asm`, C only (its assembly, inline too, addresses tables absolutely or through a GOT; the BIOS edition has no SSE anyway). ARM64: its NEON assembly, with `--enable-pic`. RISC-V: its vector code, used where ZDOS offers vector registers (`cpu_features`, in `ffmpeg-zdos.patch`), else C.
 - `--disable-everything` and then a subset (`COMPONENTS` in `build.sh`): decoders, demuxers, parser, encoders, muxers, filters, protocols.
 - `--enable-gpl --enable-libx264 --enable-libmp3lame --enable-libwebp`, with their encoders in the enabled encoder list, including still and animated WebP. FFmpeg links their import stubs into `FFMPEG9.ZDL`, which loads `X264.ZDL`, `MP3LAME.ZDL` and `WEBP.ZDL` from the program folder or `C:\LIBS`.
 - `--enable-zlib`: the zlib port, so `FFMPEG9.ZDL` loads `ZLIB.ZDL` (built first if missing); PNG and APNG, compressed MOV headers and Matroska tracks need it.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # zdos-cargo: cargo for Rust programs with the full std, for the CPU's
 # musl target and linked against ZDOS's C library:
-#   zdos-cargo [--arch=arm64|x86] [--small] build --release | new NAME | ...
+#   zdos-cargo [--arch=arm64|riscv64|x86] [--small] build --release | new NAME | ...
 # --small: std rebuilt on nightly without backtraces, panics abort
 # (rustup toolchain install nightly --component rust-src).
 # As cargo's linker (ZDOS_CARGO_LINK set) it links with libzdos.a and
@@ -72,6 +72,7 @@ compiler_rt() {
         x86) target=(-target x86-freestanding -mcpu=i686) ;;
         x86_64) target=(-target x86_64-freestanding) ;;
         arm64) target=(-target aarch64-freestanding) ;;
+        riscv64) target=(-target riscv64-freestanding) ;;
     esac
     local tmp
     tmp=$(mktemp -d "$dir/rt.XXXXXX")
@@ -253,12 +254,6 @@ case $PWD/ in
 esac
 
 cmd=${1:-}
-if [ "$arch" = riscv64 ]; then
-    case $cmd in
-        check | clippy | doc | metadata | tree | fetch) exec cargo "$@" --target "$triple" ;;
-        *) echo "$me: no ZDOS for RISC-V yet: only check, clippy, doc" >&2; exit 1 ;;
-    esac
-fi
 
 # libzdos.a and crt0.o for this CPU, as zdos-cc makes and caches them:
 cache=$cache_root/$arch

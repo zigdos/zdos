@@ -34,7 +34,7 @@ typedef HACMSTREAM *LPHACMSTREAM;
 #define ACM_METRIC_COUNT_DRIVERS 1
 #define ACM_METRIC_COUNT_CODECS 2
 #define ACM_METRIC_MAX_SIZE_FORMAT 50
-#if defined(_WIN64) || defined(__x86_64__) || defined(__aarch64__)
+#if defined(_WIN64) || defined(__x86_64__) || defined(__aarch64__) || defined(__riscv)
 #define _DRVRESERVED 15
 #else
 #define _DRVRESERVED 10

@@ -213,9 +213,9 @@ def run_edition(edition):
         data = nt.mread(img, "NETSPEED.LOG")
         return data is not None and b"# NETSPEED: done" in data
 
-    arm = nt.EDITIONS[edition][2]
-    boot = 60 if arm else 35
-    limit = SECONDS * (12 if arm else 4) + 300
+    virt = nt.EDITIONS[edition][2]
+    boot = 60 if virt else 35
+    limit = SECONDS * (12 if virt else 4) + 300
     tests = os.environ.get("NETSPEED_TESTS", "")
     steps = (common.command(f"NETSPEED 10.0.2.2 {SECONDS} {tests}".rstrip(), 5)
              + [("until", done, limit), ("wait", 2), ("shot", "end", "the screen after the tests")]

@@ -3,8 +3,8 @@
 libffi 3.8.2 as `libffi.a` for other ports (CPython's `ctypes`), in `build/sdk-ports` (`-lffi`). Its headers differ by CPU: `ffi.h` and `ffitarget.h` are in `build/sdk-ports/include/<arch>`, which `zdos-cc` searches first.
 
 ```sh
-ports/libs/libffi/build.sh             # all three CPUs
-ports/libs/libffi/build.sh x86_64      # one or more: x86, x86_64, arm64
+ports/libs/libffi/build.sh             # all CPUs
+ports/libs/libffi/build.sh x86_64      # one or more: x86, x86_64, arm64, riscv64
 ```
 
 Sources: a libffi release (with `configure`), unpacked unchanged into `$ZDOS_PORTS_SRC/libffi` (`../libffi` when that variable is unset; `LIBFFI_SRC=...`). Objects: `build/libffi/<arch>/`.

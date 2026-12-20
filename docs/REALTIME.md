@@ -24,7 +24,7 @@ echo poll > /dev/latmode    # from now on
 
 - `hlt` (x86, default): the CPU may sleep deep, saving power; waking takes about 20 µs, up to about 1 ms.
 - `mwait` (x86): a light sleep (C1), waking in a few µs; `hlt` where the CPU has no MONITOR/MWAIT.
-- `wfi` (ARM64, default): the core may stop its clock until an interrupt.
+- `wfi` (ARM64 and RISC-V, default): the core may stop its clock until an interrupt.
 - `wfe` (ARM64): as `wfi`, also woken by events.
 - `poll`: a busy wait, waking at once; idle cores run at full power.
 
@@ -34,7 +34,7 @@ UEFI: default only.
 
 - **Scheduling:** fixed priorities 0-31, FIFO and RR; earliest deadline first above every priority (a task out of its runtime waits for its next period; admission up to 95% of the cores). Affinity and isolated cores (`ISOLCPUS=`), which get no device interrupts and timer interrupts only for their own tasks. A task becoming ready wakes an idle core, else preempts the lowest priority below it. Nothing is paged to disk.
 - **Preemptible kernel:** the timer or an interrupt switches tasks anywhere, in ZDOS's own code too, outside spinlock and interrupts-off sections. Each task has its own kernel state. Time, waits, mutexes, futexes, semaphores, signal masks, timers and `memory->alloc` don't take the kernel lock. File systems and disks have a lock of their own, so a task waiting for its disk doesn't hold up the console, the network or graphics. Lock holders inherit the priority of their waiters. A picture copied to the screen holds a screen lock, not the kernel lock (metal and BIOS; on UEFI the firmware copies it).
-- **Timers:** tickless one-shot deadlines in nanoseconds (the local APIC, TSC-deadline mode where the CPU has it, on x86; the generic timer on ARM64), armed after every switch for the earliest deadline, a time slice's end, and on core 0 every 1 ms for the network.
+- **Timers:** tickless one-shot deadlines in nanoseconds (the local APIC, TSC-deadline mode where the CPU has it, on x86; the generic timer on ARM64; `stimecmp` or the SBI on RISC-V), armed after every switch for the earliest deadline, a time slice's end, and on core 0 every 1 ms for the network.
 - **Threaded interrupts:** a handler acknowledges its device and leaves the rest to the task IRQ (FIFO, `IRQPRIO=`, default 30). The network runs on a core of its own (the last, or `NETCPU=`'s), or as the task NET with `NETCORE=false` (`NETPRIO=`, default 20; pinned with `NETCPU=`).
 - **Sound:** the task SOUND (priority 20, never on isolated cores) mixes every 5 ms (10 ms while one program plays) under a sound lock, not the kernel lock; programs convert and resample their samples without the kernel lock too.
 - **Memory:** `RTHEAP=16M` takes a pool at startup from which programs' memory comes first, in constant time.

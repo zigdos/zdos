@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # The checkers' -A (CHKEXT2 and CHKMFS; CHKDSK shares it), on
-# metal x86_64, ARM64 or BIOS (default metal x86_64; another:
+# metal x86_64, ARM64, RISC-V, or BIOS (default metal x86_64; another:
 # tests/common.py):
 #   chkauto-tests.py
 # Test disk (GPT): ext2 p1 undamaged (D:), p2 damaged (E:), p3 damaged
@@ -23,7 +23,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import common as h  # noqa: E402
 
-h.only("metal-x86_64", "metal-arm64", "bios-x86")
+h.only("metal-x86_64", "metal-arm64", "metal-riscv64", "bios-x86")
 
 D = h.suite_dir("chkauto-tests")
 DAMAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chkfs-damage.py")

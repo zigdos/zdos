@@ -121,6 +121,8 @@ typedef long mp_off_t;
 #define MICROPY_HW_MCU_NAME "x86"
 #elif defined(__aarch64__)
 #define MICROPY_HW_MCU_NAME "ARM64"
+#elif defined(__riscv)
+#define MICROPY_HW_MCU_NAME "RISC-V"
 #else
 #define MICROPY_HW_MCU_NAME "unknown-cpu"
 #endif

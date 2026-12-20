@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # libwebp: WEBP.ZDL, WEBPTEST.APP, headers and -lwebp, -lwebpmux stubs.
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 source "$(dirname "$0")/../../common.sh"
 PORT=$ZIGDOS/ports/graphics/webp
 WEBP_SRC=${WEBP_SRC:-$SRC_ROOT/libwebp}
@@ -26,6 +26,7 @@ for arch in $(arches "$@"); do
         x86) host=i686-linux-gnu ;;
         x86_64) host=x86_64-linux-gnu ;;
         arm64) host=aarch64-linux-gnu ;;
+        riscv64) host=riscv64-linux-gnu ;;
     esac
 
     obj=$BUILD/$arch

@@ -23,7 +23,7 @@ import common as h  # noqa: E402
 D = h.suite_dir("sys-tests")
 MIB = 2048  # sectors
 ESP_TYPE = "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
-BOOT_FILE = "BOOTAA64.EFI" if h.ARCH == "arm64" else "BOOTX64.EFI"
+BOOT_FILE = {"arm64": "BOOTAA64.EFI", "riscv64": "BOOTRISCV64.EFI"}.get(h.ARCH, "BOOTX64.EFI")
 ENV = dict(os.environ, MTOOLS_SKIP_CHECK="1")
 
 

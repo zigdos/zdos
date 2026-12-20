@@ -7,6 +7,7 @@
 #   key-release-tests.py [EDITION...]   default from ZDOS_EDITION /
 #   ZDOS_ARCH (tests/common.py), metal x86_64:
 #   ZDOS_EDITION=metal ZDOS_ARCH=arm64 python3 tests/input/key-release-tests.py
+#   (or ZDOS_ARCH=riscv64)
 import json
 import os
 import shutil
@@ -47,9 +48,6 @@ class Qmp:
         return self.cmd("input-send-event", events=[{"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": qcode}}}])
 
 
-aavmf = common.aavmf
-
-
 def diff(a, b):
     from PIL import Image, ImageChops
     d = ImageChops.difference(Image.open(a).convert("RGB"), Image.open(b).convert("RGB"))
@@ -62,17 +60,18 @@ def run_edition(ed):
     os.makedirs(d)
     img = os.path.join(d, "system.img")
     shutil.copyfile(os.path.join(common.BUILD, ed, "system.img"), img)
-    arm = ed.endswith("arm64")
-    code, vars_ = aavmf() if arm else common.ovmf()
+    arch = ed.split("-", 1)[1]
+    virt = arch if arch in ("arm64", "riscv64") else None
+    code, vars_ = common.firmware(virt)
     own = os.path.join(d, "VARS.fd")
     shutil.copyfile(vars_, own)
     hmp, qmp = os.path.join(d, "hmp.sock"), os.path.join(d, "qmp.sock")
-    base = ["-drive", f"if=pflash,format=raw,readonly=on,file={code}", "-drive", f"if=pflash,format=raw,file={own}",
+    base = [*common.flash_args(code, own),
             "-drive", f"file={img},if=none,id=nvme0,format=raw", "-device", "nvme,serial=ZDOS0001,drive=nvme0,bootindex=0",
             "-device", "qemu-xhci", "-device", "usb-kbd", "-device", "usb-mouse", "-nic", "none", "-display", "none",
             "-monitor", f"unix:{hmp},server,nowait", "-qmp", f"unix:{qmp},server,nowait"]
-    if arm:
-        args = ["qemu-system-aarch64", *common.arm_machine(), "-smp", "2", "-m", "512M", "-device", "ramfb"] + base
+    if virt:
+        args = [*common.virt_qemu(virt), "-smp", "2", "-m", "512M", "-device", "ramfb"] + base
     else:
         args = ["qemu-system-x86_64", *common.x86_accel(), "-machine", "q35", "-smp", "4", "-m", "256M", "-vga", "std"] + base
     proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -80,7 +79,7 @@ def run_edition(ed):
     try:
         mon = common.Monitor(hmp)
         q = Qmp(qmp)
-        time.sleep(60 if arm else 35)
+        time.sleep(60 if virt else 35)
 
         def typed(text):
             for ch in text:

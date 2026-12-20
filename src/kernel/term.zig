@@ -41,7 +41,7 @@ pub const Term = struct {
     in_len: usize = 0,
     esc_since: u64 = 0, // a lone ESC waits briefly for the rest of a sequence
     // Parsed keys not yet read (keyWaiting, breakRequested)
-    keys: [32]Key = undefined,
+    keys: [256]Key = undefined,
     keys_start: usize = 0,
     keys_len: usize = 0,
 

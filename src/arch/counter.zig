@@ -1,5 +1,5 @@
 // Nanoseconds from a free-running counter
-// (TSC, ARM64's generic timer): ticks times a
+// (TSC, ARM64's generic timer, RISC-V's time CSR): ticks times a
 // 32.32 fixed-point factor, so any rate
 // converts with one multiply.
 

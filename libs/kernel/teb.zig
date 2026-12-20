@@ -5,7 +5,7 @@
 // the stack's bounds, the block's own address, the ids, the TLS array
 // (the loader's __declspec(thread) data), the PEB: image base, process
 // heap, cores, Windows' version.
-// x86_64's first word is ZDOS's (the core); ARM64: no blocks.
+// x86_64's first word is ZDOS's (the core); ARM64, RISC-V: no blocks.
 const std = @import("std");
 const builtin = @import("builtin");
 const kern = @import("../kernel.zig");

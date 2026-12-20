@@ -2,7 +2,7 @@
 # 7-Zip: 7ZZ.APP, the console 7-Zip with all formats (RAR: unpacking).
 # 7-Zip's own makefile.gcc builds a copy of its sources
 # (SEVENZIP_SRC=...) in build/7z/tree, with 7z-zdos.patch.
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 source "$(dirname "$0")/../../common.sh"
 PORT=$ZIGDOS/ports/tools/7z
 SEVENZIP_SRC=${SEVENZIP_SRC:-$SRC_ROOT/7z}

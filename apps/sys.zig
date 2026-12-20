@@ -10,6 +10,8 @@ comptime {
     _ = zdos;
 }
 
+pub const zdos_file_version = [4]u8{ 0, 4, 0, 0 };
+
 // The UEFI builds are freestanding too:
 const is_bios = builtin.os.tag == .freestanding and builtin.cpu.arch == .x86;
 // Passed in by build.zig:
@@ -19,7 +21,11 @@ const vbrmfs: []const u8 = if (is_bios) @embedFile("vbrmfs.bin") else "";
 
 const usage = "Usage: SYS X: [-O]\n  -O  replace the files without asking, in place (no temporary copy)\n";
 // The fallback boot file of removable disks and ESPs:
-const boot_file = if (builtin.cpu.arch == .aarch64) "\\EFI\\BOOT\\BOOTAA64.EFI" else "\\EFI\\BOOT\\BOOTX64.EFI";
+const boot_file = switch (builtin.cpu.arch) {
+    .aarch64 => "\\EFI\\BOOT\\BOOTAA64.EFI",
+    .riscv64 => "\\EFI\\BOOT\\BOOTRISCV64.EFI",
+    else => "\\EFI\\BOOT\\BOOTX64.EFI",
+};
 const own_file = "\\EFI\\ZDOS\\ZIGDOS.EFI";
 
 const max_path = 300; // a drive, and a path the kernel gives (up to 256 bytes)

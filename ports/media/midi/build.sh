@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # MIDI: MIDI.ZDL (General MIDI on FM or a SoundFont), midi.h,
 # libMIDI.a (stubs), and C:\DATA\MIDI\GM.SF2 from FluidR3_GM.sf2.
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 # Sources, only read: TinySoundFont (TSF_SRC=...), Nuked-OPL3
 # (OPL3_SRC=...), GENMIDI out of Freedoom's freedoom2.wad
 # (FREEDOOM=...), FluidR3_GM.sf2 (SF2_SRC=...) made a SoundFont

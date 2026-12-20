@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # libpng: libpng.a and its headers in sdk-ports (-lpng -lz).
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 # Sources: ../libpng (LIBPNG_SRC=...), unchanged, its prebuilt config.
 source "$(dirname "$0")/../../common.sh"
 LIBPNG_SRC=${LIBPNG_SRC:-$SRC_ROOT/libpng}

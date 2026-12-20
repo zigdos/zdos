@@ -1,6 +1,6 @@
 # ZIG-DOS (ZDOS)
 
-A real-time operating system in the spirit of DOS with GUI. For 64-bit PCs and 64-bit ARM machines with UEFI firmware; written in Zig. It implements partial POSIX support and partial Win32 API. It also has an edition for old 32-bit BIOS PCs.
+A real-time operating system in the spirit of DOS with GUI. For 64-bit PCs, and 64-bit ARM and RISC-V machines with UEFI firmware; written in Zig. It implements partial POSIX support and partial Win32 API. It also has an edition for old 32-bit BIOS PCs.
 
 ```
 ZDOS version 0.4 METAL
@@ -42,9 +42,10 @@ ZIG-DOS or ZDOS is an operating system with graphical and command-line interface
 
 The editions share the kernel, the shell and the program API:
 
-- **x86-64 and ARM64 Metal**: started by the UEFI firmware, ZDOS then leaves it and drives the hardware itself: NVMe, SATA, virtio-blk and USB disks, network cards, USB (and on x86-64 PS/2) keyboards and mice, the framebuffer. They add preemptive tasks on all CPU cores (UEFI's switch only inside ZDOS) and ZDOS's own page tables.
-- **x86-64 and ARM64 UEFI**: runs on top of the firmware, which drives devices, the way MS-DOS used the BIOS. The kernel reaches the machine through a small platform layer.
+- **x86-64, ARM64, and RISC-V Metal**: started by the UEFI firmware, ZDOS then leaves it and drives the hardware itself: NVMe, SATA, virtio-blk, and USB disks, SD cards, network cards, USB (and on x86-64 PS/2) keyboards and mice, the framebuffer. They add preemptive tasks on all CPU cores (UEFI's switch only inside ZDOS) and ZDOS's own page tables.
+- **x86-64, ARM64, and RISC-V UEFI**: runs on top of the firmware, which drives devices, the way MS-DOS used the BIOS. The kernel reaches the machine through a small platform layer.
 - **x86 BIOS**: for old 32-bit PCs, with its own boot loader and drivers ([docs/BIOS.md](docs/BIOS.md)).
+- **RISC-V boards** (Banana Pi F3, Milk-V Jupiter and Mars, VisionFive 2, and others): written, not tested yet ([docs/RISCV64.md](docs/RISCV64.md#boards)).
 - **Raspberry Pi 4** (also Pi 400, CM4): the ARM64 edition with the Pi's UEFI firmware on an SD card ([docs/ARM64.md](docs/ARM64.md#raspberry-pi-4-also-pi-400-cm4)).
 
 
@@ -53,7 +54,7 @@ The editions share the kernel, the shell and the program API:
 ## Installation
 
 ### System requirements
-- **CPU:** BIOS edition: Pentium Pro or later (i686). Metal and UEFI: an x86-64 or 64-bit ARM (ARMv8-A) CPU; machine with UEFI firmware.
+- **CPU:** BIOS edition: Pentium Pro or later (i686). Metal and UEFI: an x86-64, 64-bit ARM (ARMv8-A), or 64-bit RISC-V (RV64GC) CPU; machine with UEFI firmware.
 - **Cores:** up to 64 (BIOS edition: up to 16); tasks and threads as many as memory allows (up to 65,536).
 - **RAM:** 32 MB or more for the BIOS edition; 64 MB or more for the others.
 - **Disk:** 256 MB or more (hard disk, SSD, USB stick, CompactFlash or SD card); the BIOS edition also boots from a 1.44 MB floppy.
@@ -78,7 +79,7 @@ brew install zig@0.14 dosfstools mtools e2fsprogs x86_64-elf-binutils # macOS
 
 `zig build` writes the partition tables and boot sectors itself (`tools/build/`), so it needs no `sfdisk`, `dd` or `truncate` and works on macOS.
 
-To run ZDOS in an emulator you need QEMU and the UEFI firmware for it (OVMF for x86-64, edk2 for ARM64); the BIOS/x86 edition needs only QEMU:
+To run ZDOS in an emulator you need QEMU and the UEFI firmware for it (OVMF for x86-64, edk2 for ARM64 and RISC-V); the BIOS/x86 edition needs only QEMU:
 
 ```sh
 sudo dnf install qemu-system-x86 edk2-ovmf qemu-system-aarch64 edk2-aarch64 # Fedora / Centos
@@ -87,15 +88,17 @@ sudo pacman -S qemu-full edk2-ovmf edk2-aarch64                             # Ar
 brew install qemu                                                           # macOS
 ```
 
+The RISC-V editions need `qemu-system-riscv edk2-riscv64` (Fedora) or `qemu-system-misc qemu-efi-riscv64` (Debian / Ubuntu).
+
 ### Building
 
 ```sh
 zig build               # all editions
-zig build uefi-x86_64   # one edition: uefi-x86_64, uefi-arm64, x86 (BIOS); x86_64, arm64: metal
+zig build uefi-x86_64   # one edition: uefi-x86_64, uefi-arm64, uefi-riscv64, x86 (BIOS); x86_64, arm64, riscv64: metal
 zig build test-disks    # only the extra disks for testing in QEMU, all editions
 zig build test          # the Win32 libraries' tests on the host (no QEMU)
 zig build x86 -Dtest-disks    # an edition with its test disks
-zig build usb-metal-x86_64    # build/usb-metal-x86_64, for install.sh (also metal-rpi4u, uefi-x86_64, uefi-rpi4u)
+zig build usb-metal-x86_64    # build/usb-metal-x86_64, for install.sh (also metal-rpi4u, metal-riscv64, uefi-x86_64, uefi-rpi4u, uefi-riscv64)
 ```
 The OS building does not include ports.
 To build all ports, download their code and set up [the environment](ports/README.md).
@@ -106,7 +109,7 @@ for b in ports/*/*/build.sh; do $b || { echo "FAILED: $b"; break; }; done # all 
 
 `build.zig` only compiles; `tools/build/disks.zig` then makes the images, step by step. Its `fillSystem()` says what goes onto drive C:.
 
-Each edition has its folder in `build/`: `uefi-x86_64`, `bios-x86`, `uefi-arm64`, `metal-x86_64`, `metal-arm64` (the Raspberry Pi 4 uses the ARM64 one: [ARM64.md](docs/ARM64.md#raspberry-pi-4-also-pi-400-cm4)). In `build/uefi-x86_64/`:
+Each edition has its folder in `build/`: `uefi-x86_64`, `bios-x86`, `uefi-arm64`, `uefi-riscv64`, `metal-x86_64`, `metal-arm64`, `metal-riscv64` (the Raspberry Pi 4 uses the ARM64 one: [ARM64.md](docs/ARM64.md#raspberry-pi-4-also-pi-400-cm4)). In `build/uefi-x86_64/`:
 
 - `BOOTX64.EFI`: ZDOS itself, a UEFI application.
 - `system.img`: the system disk: the EFI System Partition (FAT32) with ZDOS (no letter) and the ZDOS partition, C:, a Minix V3 file system (UEFI and metal editions) or FAT32 (the BIOS edition). `disks.zig` formats it with `tools/disk/mkmfs3-host.zig` and fills it through ZDOS's own Minix driver (`tools/build/minix.zig`), so it needs no `mkfs.minix` or root; everything on it is root's, folders and programs mode 0755, other files 0644, `\TEMP` 1777 (see [Users](docs/USERS.md)).
@@ -129,6 +132,7 @@ Each edition has its own run script, one plain QEMU command:
 - `./run-metal-x86_64.sh`, `./run-metal-arm64.sh`: q35 PC or QEMU's "virt" ARM machine (see [docs/ARM64.md](docs/ARM64.md)) with the system disk as an NVMe SSD.
 - `./run-uefi-x86_64.sh`: same q35 PC.
 - `./run-uefi-arm64.sh`: the same "virt" ARM machine.
+- `./run-metal-riscv64.sh`, `./run-uefi-riscv64.sh`: QEMU's "virt" RISC-V machine (see [docs/RISCV64.md](docs/RISCV64.md)), always emulated, with the system disk as an NVMe SSD.
 - `./run-bios-x86.sh`: an old PC (see [docs/BIOS.md](docs/BIOS.md)); `./run-bios-x86.sh floppy` starts from the boot floppy.
 
 They attach the test disks, if made. Extra arguments go to QEMU: `./run-uefi-x86_64.sh -m 512M`. Where this machine's CPU runs the edition's natively (x86-64 for the x86 and x86-64 editions, ARM64 for the ARM64 ones), they use KVM on Linux and HVF on macOS, else QEMU emulates the CPU; `ZDOS_ACCEL=tcg` (or `kvm`, `hvf`) chooses, as does an `-accel` of your own.
@@ -147,13 +151,13 @@ ZDOS's test suites are in `tests/`; each script's header gives its usage. They t
 zig build dist -Dversion=0.1     # dist/: the zips and SHA256SUMS-0.1-ZDOS
 ```
 
-- `zdos-<version>-<platform>-<arch>.zip`: the metal or uefi platform images (`zdos-metal-*.img`, `zdos-uefi-*.img`) for x86_64, arm64 arch, run scripts for QEMU and QEMU's firmware.
+- `zdos-<version>-<platform>-<arch>.zip`: the metal or uefi platform images (`zdos-metal-*.img`, `zdos-uefi-*.img`) for x86_64, arm64, and riscv64 arch, run scripts for QEMU and QEMU's firmware.
 - `zdos-<version>-bios-x86.zip`: `zdos-bios-x86.img` and `run-bios-x86.sh`, for QEMU or for writing to a disk.
 - `zdos-<version>-usb-<platform>-<arch>.zip`: the metal or uefi editions for a USB stick or the Pi's SD card. when `rpi4u` is used as arch, it is the arm64 arch that comes with the RPi4's firmware.
 
 The Raspberry Pi 4 firmware (https://github.com/pftf/RPi4) is taken from `../RPi4_UEFI_Firmware`, `$ZDOS_PORTS_SRC/RPi4_UEFI_Firmware` or `build/rpi4u-arm64` (or `zig build dist -Drpi4-firmware=<folder>`). Each stick folder has an `edition.txt` that tells `install.sh` what it holds.
 
-In a release folder the run script runs the image beside it, and `install.sh` installs the files beside it without the edition named. The Metal and UEFI run scripts use the firmware installed with QEMU when there is one, else the copy in `firmware/`, which is copied from the machine that builds the release (`edk2-ovmf`, `edk2-aarch64`). The folders the zips are made from are removed once zipped.
+In a release folder the run script runs the image beside it, and `install.sh` installs the files beside it without the edition named. The Metal and UEFI run scripts use the firmware installed with QEMU when there is one, else the copy in `firmware/`, which is copied from the machine that builds the release (`edk2-ovmf`, `edk2-aarch64`, `edk2-riscv64`). The folders the zips are made from are removed once zipped.
 
 ### Running on bare metal
 
@@ -292,7 +296,7 @@ As in DOS, **Ctrl+C** stops what is running; `^C` is shown at once:
 
 ## Feature matrix
 
-ZDOS has three editions: BIOS (x86-32), UEFI (x86-64, ARM64) and Metal (x86-64, ARM64). File systems: FAT12/16/32, Minix V3, ext2/ext3, and ZFS. Core features: C, C++ and Rust SDKs, networking, multitasking, multiprocessor support, real time, multiple users with permissions, graphics and sound. [•] indicates implemented features.
+ZDOS has three editions: BIOS (x86-32), UEFI (x86-64, ARM64, RISC-V), and Metal (x86-64, ARM64, RISC-V). File systems: FAT12/16/32, Minix V3, ext2/ext3, and ZFS. Core features: C, C++ and Rust SDKs, networking, multitasking, multiprocessor support, real time, multiple users with permissions, graphics and sound. [•] indicates implemented features.
 
 | Feature                 | BIOS | UEFI | Metal |
 | ----------------------- | :-:  | :-:  |  :-:  |
@@ -326,6 +330,7 @@ BIOS and UEFI reach some devices through the firmware rather than their own driv
 - [docs/API.md](docs/API.md): the program API reference.
 - [docs/BIOS.md](docs/BIOS.md): the 32-bit edition for old BIOS PCs, and how it boots and drives the hardware.
 - [docs/ARM64.md](docs/ARM64.md): the ARM64 edition and the Raspberry Pi 4.
+- [docs/RISCV64.md](docs/RISCV64.md): the RISC-V editions.
 - [docs/ASH.md](docs/ASH.md): the optional Unix-style shell.
 - [docs/CONFIG.md](docs/CONFIG.md): the settings in `SYSTEM.CFG`.
 - [docs/DRIVERS.md](docs/DRIVERS.md): the hardware ZDOS drives: disks, USB, PS/2, network cards, sound.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # XZ Utils' liblzma: liblzma.a, lzma.h and lzma/ in sdk-ports.
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 source "$(dirname "$0")/../../common.sh"
 XZ_SRC=${XZ_SRC:-$SRC_ROOT/xz}
 BUILD=$ZIGDOS/build/xz
@@ -13,6 +13,7 @@ for arch in $(arches "$@"); do
         x86) host=i686-linux-gnu ;;
         x86_64) host=x86_64-linux-gnu ;;
         arm64) host=aarch64-linux-gnu ;;
+        riscv64) host=riscv64-linux-gnu ;;
     esac
     obj=$BUILD/$arch
     rm -rf "$obj"

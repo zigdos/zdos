@@ -1,7 +1,8 @@
 // The serial port, from ACPI's SPCR: a PL011 or a 16550 at I/O
 // ports or in memory (Raspberry Pi mini UART: registers 4 bytes
 // apart), left as the firmware set it up. Without SPCR: COM1 on
-// x86_64 if it answers. The I/O-port 16550 works by its
+// x86_64 if it answers; on RISC-V the device tree's 16550, or
+// the SBI's console. The I/O-port 16550 works by its
 // interrupt once tasks run (drivers/serial/buffered.zig), the
 // others are polled.
 const std = @import("std");
@@ -15,10 +16,14 @@ const x86_port = if (builtin.cpu.arch == .x86_64) @import("../../arch/x86_port.z
 
 // I/O ports exist on x86_64 only
 const has_ports = builtin.cpu.arch == .x86_64;
+const riscv = builtin.cpu.arch == .riscv64;
+const switching = @import("switching.zig");
+const machine = if (riscv) @import("machine_riscv64.zig") else struct {};
+const firmware = if (riscv) @import("../../arch/sbi.zig") else struct {};
 const Com = @import("../../drivers/serial/buffered.zig").Buffered(uart.Uart);
 var com: if (has_ports) Com else void = undefined;
 
-const Kind = enum { none, io16550, mmio16550, pl011 };
+const Kind = enum { none, io16550, mmio16550, pl011, sbi };
 
 var kind: Kind = .none;
 var base: usize = 0; // memory address
@@ -53,8 +58,17 @@ pub fn init() void {
     if (fromSpcr()) return;
     switch (builtin.cpu.arch) {
         .x86_64 => probeCom1(),
+        .riscv64 => fromMachine(),
         else => {},
     }
+}
+
+fn fromMachine() void {
+    if (machine.serial) |s| {
+        kind = .mmio16550;
+        base = s.base;
+        stride = s.stride;
+    } else if (firmware.has(.console)) kind = .sbi;
 }
 
 fn probeCom1() void {
@@ -93,7 +107,8 @@ fn fromSpcr() bool {
         return true;
     }
     base = @intCast(address);
-    stride = if (access_size == 3 or bit_width == 32) 4 else 1;
+    // QEMU's RISC-V table: 32 bits wide, but byte access (size 1)
+    stride = if (access_size == 3 or (access_size == 0 and bit_width == 32)) 4 else 1;
     return true;
 }
 
@@ -145,15 +160,50 @@ pub fn put(c: u8) void {
             while (mmio.read32(base + 0x18) & 0x20 != 0) {} // FR.TXFF: the FIFO is full
             mmio.write32(base, c);
         },
+        .sbi => if (riscv) firmware.consolePut(c),
     }
 }
 
 // A received byte, if one is waiting
 pub fn get() ?u8 {
     if (mode != .on) return null;
+    if (kind == .io16550) return if (has_ports) com.get() else null;
+    const was = switching.disable();
+    defer switching.restore(was);
+    while (held.cmpxchgWeak(false, true, .acquire, .monotonic) != null) std.atomic.spinLoopHint();
+    defer held.store(false, .release);
+    fetch();
+    if (kept_count == 0) return null;
+    const c = kept[kept_first];
+    kept_first = (kept_first + 1) % kept.len;
+    kept_count -= 1;
+    return c;
+}
+
+// WITHOUT ITS INTERRUPT
+// The chip keeps 16 bytes, 1.4 ms at 115200: the timer's tick
+// empties it, whatever runs.
+
+var kept: [1024]u8 = undefined;
+var kept_first: usize = 0;
+var kept_count: usize = 0;
+var held = std.atomic.Value(bool).init(false);
+
+// Core 0's tick, interrupts off
+pub fn tick() void {
+    if (mode != .on or (kind != .mmio16550 and kind != .pl011)) return;
+    if (held.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return;
+    fetch();
+    held.store(false, .release);
+}
+
+fn fetch() void {
+    while (kept_count < kept.len) : (kept_count += 1) kept[(kept_first + kept_count) % kept.len] = next() orelse return;
+}
+
+fn next() ?u8 {
     switch (kind) {
-        .none => return null,
-        .io16550 => return if (has_ports) com.get() else null,
+        .none, .io16550 => return null,
         .mmio16550 => {
             if (memIn(lsr) & 0x01 == 0) return null;
             return memIn(thr);
@@ -162,6 +212,7 @@ pub fn get() ?u8 {
             if (mmio.read32(base + 0x18) & 0x10 != 0) return null; // FR.RXFE: nothing received
             return @truncate(mmio.read32(base));
         },
+        .sbi => return if (riscv) firmware.consoleGet() else null,
     }
 }
 

@@ -3,7 +3,8 @@
 //   zig build test-disks | dist [-Dversion=...]
 //   zig build usb-<stick>: build/usb-<stick> for install.sh
 //   zig build test: the libraries' host tests (libs/host_tests.zig)
-// Editions: x86_64, arm64 (metal), uefi-x86_64, uefi-arm64, x86 (BIOS).
+// Editions: x86_64, arm64, riscv64 (metal), uefi-x86_64, uefi-arm64,
+// uefi-riscv64, x86 (BIOS).
 // Needs Zig 0.14, dosfstools and mtools; zip for dist, binutils for x86.
 const std = @import("std");
 const builtin = @import("builtin");
@@ -27,12 +28,20 @@ const Edition = struct {
     linker_script: []const u8, // the programs'
 };
 
+// Chips' Ethernet drivers: only where such chips are
+fn hasDriver(e: Edition, stem: []const u8) bool {
+    const arch: std.Target.Cpu.Arch = if (std.mem.eql(u8, stem, "genet")) .aarch64 else if (std.mem.eql(u8, stem, "dwmac") or std.mem.eql(u8, stem, "k1emac")) .riscv64 else return true;
+    return e.platform == .metal and e.arch == arch;
+}
+
 const editions = [_]Edition{
     .{ .name = "x86", .folder = "bios-x86", .arch = .x86, .platform = .bios, .linker_script = "sdk/linkers/app-x86.ld" },
     .{ .name = "uefi-x86_64", .folder = "uefi-x86_64", .arch = .x86_64, .platform = .uefi, .linker_script = "sdk/linkers/app-x86_64.ld" },
     .{ .name = "uefi-arm64", .folder = "uefi-arm64", .arch = .aarch64, .platform = .uefi, .linker_script = "sdk/linkers/app-arm64.ld" },
     .{ .name = "x86_64", .folder = "metal-x86_64", .arch = .x86_64, .platform = .metal, .linker_script = "sdk/linkers/app-x86_64.ld" },
     .{ .name = "arm64", .folder = "metal-arm64", .arch = .aarch64, .platform = .metal, .linker_script = "sdk/linkers/app-arm64.ld" },
+    .{ .name = "uefi-riscv64", .folder = "uefi-riscv64", .arch = .riscv64, .platform = .uefi, .linker_script = "sdk/linkers/app-riscv64.ld" },
+    .{ .name = "riscv64", .folder = "metal-riscv64", .arch = .riscv64, .platform = .metal, .linker_script = "sdk/linkers/app-riscv64.ld" },
 };
 
 // BUILD STEPS
@@ -97,6 +106,8 @@ pub fn build(b: *std.Build) void {
         .{ "metal-rpi4u", "metal-arm64" },
         .{ "uefi-x86_64", "uefi-x86_64" },
         .{ "uefi-rpi4u", "uefi-arm64" },
+        .{ "metal-riscv64", "metal-riscv64" },
+        .{ "uefi-riscv64", "uefi-riscv64" },
     }) |stick| {
         const usb = runInSources(b, disks, &.{ "usb", stick[0] });
         if (rpi4_firmware) |fw| usb.addArg(fw);
@@ -128,6 +139,7 @@ fn compile(b: *std.Build, e: Edition, binutils: []const u8) *std.Build.Step {
     if (e.arch == .x86) query.cpu_model = .{ .explicit = &std.Target.x86.cpu.i686 };
     const target = b.resolveTargetQuery(query);
     const kernel_options = b.addOptions();
+    kernel_options.addOption(i64, "build_day", @divFloor(std.time.timestamp(), 86400)); // from 1970
 
     var boot_code: ?std.Build.LazyPath = null;
     if (e.arch == .x86) {
@@ -146,20 +158,36 @@ fn compile(b: *std.Build, e: Edition, binutils: []const u8) *std.Build.Step {
         for ([_][]const u8{ "ZIGDOS.SYS", "mbr.bin", "vbr16.bin", "vbr32.bin", "vbrmfs.bin" }) |f| out.addCopyFileToSource(files.path(b, f), b.fmt("{s}/{s}", .{ dir, f }));
         boot_code = files;
     } else {
-        const name = if (e.arch == .x86_64) "BOOTX64" else "BOOTAA64";
+        const name = switch (e.arch) {
+            .x86_64 => "BOOTX64",
+            .riscv64 => "BOOTRISCV64",
+            else => "BOOTAA64",
+        };
+        // No PE files for RISC-V in Zig 0.14: an ELF kernel, converted
+        const convert = e.arch == .riscv64;
         const kernel = b.addExecutable(.{
             .name = name,
             .root_module = b.createModule(.{
                 .root_source_file = b.path(if (e.platform == .metal) "src/main.zig" else "src/main_uefi.zig"),
-                .target = b.resolveTargetQuery(.{ .cpu_arch = e.arch, .os_tag = .uefi }),
+                .target = if (convert) target else b.resolveTargetQuery(.{ .cpu_arch = e.arch, .os_tag = .uefi }),
                 .optimize = .ReleaseSmall,
                 // Metal takes interrupts on the kernel's stack: no red zone.
                 .red_zone = if (e.platform == .metal and e.arch == .x86_64) false else null,
+                .unwind_tables = if (convert) .none else null,
             }),
         });
         kernel.root_module.addOptions("build_options", kernel_options);
         if (e.platform == .metal) kernel.root_module.addAnonymousImport("default_font.zfn", .{ .root_source_file = b.path("fonts/terminal/spleen-12x24.zfn") });
-        out.addCopyFileToSource(kernel.getEmittedBin(), b.fmt("{s}/{s}.EFI", .{ dir, name }));
+        var image = kernel.getEmittedBin();
+        if (convert) {
+            kernel.entry = .{ .symbol_name = "zdos_efi_start" };
+            kernel.pie = true;
+            kernel.setLinkerScript(b.path("src/boot/riscv64/kernel.ld"));
+            const run = b.addRunArtifact(hostTool(b, "elf2efi"));
+            run.addFileArg(kernel.getEmittedBin());
+            image = run.addOutputFileArg(b.fmt("{s}.EFI", .{name}));
+        }
+        out.addCopyFileToSource(image, b.fmt("{s}/{s}.EFI", .{ dir, name }));
     }
 
     // ZIG APPS AND GAMES
@@ -223,6 +251,7 @@ fn compile(b: *std.Build, e: Edition, binutils: []const u8) *std.Build.Step {
         for (sourceFiles(b, kind[0])) |source| {
             const stem = std.fs.path.stem(source);
             const is_lib = std.mem.eql(u8, kind[0], "libs");
+            if (!is_lib and !hasDriver(e, stem)) continue;
             const mod = b.createModule(.{
                 .root_source_file = b.path(source),
                 .target = target,

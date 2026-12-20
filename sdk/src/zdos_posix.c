@@ -2185,6 +2185,8 @@ ZDOS_WEAK int pthread_spin_lock(pthread_spinlock_t *l) {
             __builtin_ia32_pause();
 #elif defined(__aarch64__)
             __asm__ volatile("yield");
+#elif defined(__riscv)
+            __asm__ volatile(".4byte 0x0100000f"); /* pause (Zihintpause) */
 #endif
         }
     }

@@ -39,5 +39,5 @@ long double tanhl(long double x)
 	}
 	return sign ? -t : t;
 }
-/* ZDOS: 128-bit long double (ARM64) is FreeBSD's, s_tanhl.c */
+/* ZDOS: 128-bit long double (ARM64, RISC-V) is FreeBSD's, s_tanhl.c */
 #endif

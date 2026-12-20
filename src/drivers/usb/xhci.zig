@@ -52,6 +52,12 @@ pub fn delayMs(ms: u32) void {
     while (i < ms) : (i += 1) delayUsFn(1000);
 }
 
+// The controller doesn't see the CPU's cache: this state is in
+// uncached memory then, and small transfers go through `small`
+// (a disk's are the caller's to prepare). Set by the OS.
+pub var apart = false;
+const apart_possible = builtin.cpu.arch == .riscv64 or builtin.cpu.arch == .aarch64;
+
 inline fn cpuRelax() void {
     if (comptime builtin.cpu.arch.isX86()) {
         asm volatile ("pause");
@@ -65,6 +71,8 @@ pub inline fn memoryBarrier() void {
         asm volatile ("mfence" ::: "memory");
     } else if (comptime builtin.cpu.arch.isAARCH64()) {
         asm volatile ("dmb sy" ::: "memory");
+    } else if (comptime builtin.cpu.arch == .riscv64) {
+        asm volatile ("fence" ::: "memory");
     } else {
         asm volatile ("" ::: "memory");
     }
@@ -576,6 +584,7 @@ pub const XhciDriver = struct {
     // The OS's wait for the interrupt (pause), if set: it returns
     // about how many microseconds passed. Null after init.
     wait_hook: ?*const fn (ctx: *anyopaque) u32,
+    small: if (apart_possible) [4096]u8 else void align(64), // for apart
     wait_ctx: ?*anyopaque,
 
     /// Prepare the driver for the controller at `pci_bar0_address`
@@ -1201,6 +1210,27 @@ pub const XhciDriver = struct {
         data_ptr: ?*anyopaque,
         wLength: u16,
     ) !void {
+        if (apart_possible and apart) if (data_ptr) |p| {
+            const out: [*]u8 = @ptrCast(p);
+            if (wLength > self.small.len) return error.TransferTooLarge;
+            if (bmRequestType & 0x80 == 0) @memcpy(self.small[0..wLength], out[0..wLength]);
+            try self.controlTransfer(slot_id, bmRequestType, bRequest, wValue, wIndex, &self.small, wLength);
+            if (bmRequestType & 0x80 != 0) @memcpy(out[0..wLength], self.small[0..wLength]);
+            return;
+        };
+        return self.controlTransfer(slot_id, bmRequestType, bRequest, wValue, wIndex, data_ptr, wLength);
+    }
+
+    fn controlTransfer(
+        self: *XhciDriver,
+        slot_id: u8,
+        bmRequestType: u8,
+        bRequest: u8,
+        wValue: u16,
+        wIndex: u16,
+        data_ptr: ?*anyopaque,
+        wLength: u16,
+    ) !void {
         if (slot_id == 0 or slot_id > self.max_slots) return error.InvalidSlot;
         const ring = &self.ep0_rings[slot_id];
         const has_data = wLength > 0 and data_ptr != null;
@@ -1233,12 +1263,22 @@ pub const XhciDriver = struct {
         if (length == 0 or buffer_ptr == null) return;
         if (slot_id == 0 or slot_id > self.max_slots) return error.InvalidSlot;
         if (length > 60 * 0x10000) return error.TransferTooLarge; // must fit in the 63-TRB ring
+        var at = @intFromPtr(buffer_ptr.?);
+        const in = ep_id & 1 != 0;
+        // A disk's blocks are in whole pages:
+        const copied = apart_possible and apart and length <= self.small.len and (length < 512 or at % 4096 != 0);
+        if (copied) {
+            const out = @as([*]const u8, @ptrCast(buffer_ptr.?))[0..length];
+            if (!in) @memcpy(self.small[0..length], out);
+            at = @intFromPtr(&self.small);
+        }
         const entry = self.getDataEntry(slot_id, ep_id) orelse return error.NoRing;
-        const last = pushBuffer(&entry.ring, @intFromPtr(buffer_ptr.?), length, entry.mps, TRB_NORMAL, 0, TRB_IOC | TRB_ISP);
+        const last = pushBuffer(&entry.ring, at, length, entry.mps, TRB_NORMAL, 0, TRB_IOC | TRB_ISP);
         self.beginSync(slot_id, ep_id, last);
         memoryBarrier();
         self.doorbells[slot_id] = ep_id;
         try self.waitSync();
+        if (copied and in) @memcpy(@as([*]u8, @ptrCast(@constCast(buffer_ptr.?)))[0..length], self.small[0..length]);
     }
 
     /// Queue an asynchronous transfer (HID reports).

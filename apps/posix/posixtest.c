@@ -111,7 +111,8 @@ static void spin_turn(void) {
 }
 
 // null (read address 0), write (to address 16), ill (an invalid
-// instruction), fpe (integer division by zero; ARM64 gives 0).
+// instruction), fpe (integer division by zero: no fault on ARM64,
+// which gives 0, and RISC-V, -1).
 static volatile int zero_divisor;
 
 static void fault(const char *kind) {
@@ -1535,6 +1536,73 @@ static void *sig_locker(void *arg) {
     return NULL;
 }
 
+/* VECTOR REGISTERS (RISC-V): each task keeps its own while the others
+ * write theirs and signals arrive */
+
+#if defined(__riscv)
+static volatile int vector_stop, vector_signals;
+static int vector_yields; /* UEFI: tasks switch only in calls */
+
+static void vector_signal(int sig) {
+    (void)sig;
+    vector_signals++;
+    __asm__ volatile(".option push\n.option arch, +v\n"
+                     "vsetvli t0, x0, e8, m8, ta, ma\n"
+                     "vmv.v.i v0, 7\nvmv.v.i v8, 7\nvmv.v.i v16, 7\nvmv.v.i v24, 7\n"
+                     ".option pop" ::: "t0", "memory");
+}
+
+/* All 32 filled with a number of its own and vl set to one of its own,
+ * a busy wait, then both checked: how often they were wrong */
+static void *vector_user(void *arg) {
+    uint64_t mine = (uintptr_t)arg * 0x0101010101010101ull, wrong = 0;
+    while (!vector_stop) {
+        uint64_t sum, vl, want;
+        __asm__ volatile(".option push\n.option arch, +v\n"
+                         "vsetvli t0, x0, e64, m8, ta, ma\n"
+                         "vmv.v.x v0, %3\nvmv.v.x v8, %3\nvmv.v.x v16, %3\nvmv.v.x v24, %3\n"
+                         "vsetivli %2, 3, e64, m1, ta, ma\n"
+                         "li t1, 20000\n1: addi t1, t1, -1\nbnez t1, 1b\n"
+                         "csrr %1, vl\n"
+                         "vsetvli t0, x0, e64, m8, ta, ma\n"
+                         "vxor.vx v0, v0, %3\nvxor.vx v8, v8, %3\nvxor.vx v16, v16, %3\nvxor.vx v24, v24, %3\n"
+                         "vor.vv v0, v0, v8\nvor.vv v16, v16, v24\nvor.vv v0, v0, v16\n"
+                         "vmv.v.i v8, 0\nvredor.vs v8, v0, v8\nvmv.x.s %0, v8\n"
+                         ".option pop"
+                         : "=&r"(sum), "=&r"(vl), "=&r"(want)
+                         : "r"(mine)
+                         : "t0", "t1", "memory");
+        wrong += sum != 0 || vl != want;
+        if (vector_yields) sched_yield();
+    }
+    return (void *)(uintptr_t)wrong;
+}
+
+static void test_vector(void) {
+    if ((zdos->system->cpu_features() & ZDOS_CPU_RISCV_V) == 0) return;
+    pthread_t t[12];
+    uintptr_t wrong = 0;
+    void *r;
+    const char *platform = getenv("PLATFORM");
+    vector_yields = platform != NULL && strcmp(platform, "UEFI") == 0;
+    signal(SIGUSR2, vector_signal);
+    for (int i = 0; i < 12; i++) pthread_create(&t[i], NULL, vector_user, (void *)(uintptr_t)(i + 1));
+    for (int i = 0; i < 200; i++) {
+        pthread_kill(t[i % 12], SIGUSR2);
+        usleep(5000);
+    }
+    vector_stop = 1;
+    for (int i = 0; i < 12; i++) {
+        pthread_join(t[i], &r);
+        wrong += (uintptr_t)r;
+    }
+    signal(SIGUSR2, SIG_DFL);
+    char note[64];
+    snprintf(note, sizeof(note), "%lu wrong, %d signals", (unsigned long)wrong, vector_signals);
+    check(wrong == 0 && vector_signals > 0, "vector registers: each task its own", note);
+}
+#endif
+
 static void test_futex_locks(void) {
     pthread_t t, ts[CROWD];
     void *r = NULL;
@@ -2223,6 +2291,9 @@ int main(int argc, char **argv) {
         test_signals_tasks();
         test_threads();
         test_futex_locks();
+#if defined(__riscv)
+        test_vector();
+#endif
         test_faults();
     } else {
         skip("posix_spawn, waitpid");

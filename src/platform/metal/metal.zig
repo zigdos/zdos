@@ -1,5 +1,5 @@
 // Platform backend for bare metal (see platform.zig),
-// x86_64 and ARM64. It starts as a UEFI application
+// x86_64, ARM64, and RISC-V. It starts as a UEFI application
 // (src/main.zig) and calls ExitBootServices in init;
 // afterwards only runtime services (time, power off) are used.
 const std = @import("std");
@@ -35,10 +35,19 @@ pub const own_drivers = struct {
     pub const attachInterrupt = driver_irq.attach;
     pub const attachMessage = driver_irq.attachMessage;
     pub const attachTo = driver_irq.attachTo;
+    pub const attachBoard = driver_irq.attachBoard;
+    pub const has_board = has_soc;
+    pub const boardDevices = soc.ethernet;
+    pub const boardProperty = soc.property;
 };
 const driver_irq = @import("driver_irq.zig");
 const framebuffer = @import("framebuffer.zig");
 const acpi = @import("acpi.zig");
+const machine = if (riscv) @import("machine_riscv64.zig") else struct {};
+const soc = @import("soc/soc.zig");
+const cache = @import("../../arch/cache.zig");
+const riscv = builtin.cpu.arch == .riscv64;
+const has_soc = builtin.cpu.arch != .x86_64;
 const usb = @import("usb.zig");
 const ps2 = @import("ps2.zig");
 const cpu = @import("cpu.zig");
@@ -53,11 +62,17 @@ pub const usb_audio = @import("usbaudio.zig");
 
 pub const name = "METAL";
 pub const config = @import("config.zig");
+const efi_random = @import("../efi_random.zig");
+pub const firmwareRandom = efi_random.get;
+pub const cpu_features = if (riscv) @import("../vector_riscv64.zig") else struct {};
 
 pub fn init() void {
     // What only the firmware can tell: the ACPI tables (the serial
     // port is in them), the screen
     acpi.capture();
+    efi_random.capture();
+    if (has_soc) soc.capture();
+    if (riscv) machine.capture();
     var serial_buf: [8]u8 = undefined;
     serial.setMode(early_config.get("SERIAL", &serial_buf));
     console.init();
@@ -78,12 +93,21 @@ pub fn init() void {
         ps2.setMode(early_config.get("PS2INPUT", &ps2_buf));
     }
     var paging_buf: [16]u8 = undefined;
-    memory.setGranule(paging.sizeFor(early_config.get("PAGING", &paging_buf)));
+    const page_size = early_config.get("PAGING", &paging_buf);
+    memory.setGranule(paging.sizeFor(page_size));
+    var nx_buf: [8]u8 = undefined;
+    const nx = if (cache.apart()) early_config.get("RW_NX", &nx_buf) else null;
     if (!memory.leaveFirmware()) {
         console.write("\nZDOS could not leave the firmware. System halted.\n");
         halt();
     }
     disableInterrupts();
+    // Uncached memory for devices needs ZDOS's own page tables
+    if (cache.apart()) {
+        paging.setRwNx(nx);
+        paging.configure(page_size);
+        if (!paging.own()) paging.configure(null);
+    }
     cpu.init(); // x86_64: own interrupt table, exceptions, the idle timer
     cores.reserve();
     _ = framebuffer.start();
@@ -91,6 +115,7 @@ pub fn init() void {
         .x86_64 => ps2.init(),
         else => {},
     }
+    if (has_soc) soc.start(&console.write); // PCIe hosts first
     usb.init(&console.write);
     disks.init(&console.write); // after USB: its mass storage devices are disks too
     net.probe(); // after USB has registered PCI's ECAM
@@ -235,7 +260,8 @@ fn disableInterrupts() void {
     switch (builtin.cpu.arch) {
         .x86_64 => asm volatile ("cli"),
         .aarch64 => asm volatile ("msr daifset, #0x3"), // IRQ and FIQ
-        else => @compileError("metal: x86_64 and aarch64 only"),
+        .riscv64 => asm volatile ("csrci sstatus, 2"), // SIE
+        else => @compileError("metal: no support for this CPU"),
     }
 }
 
@@ -244,7 +270,7 @@ fn halt() noreturn {
     while (true) {
         switch (builtin.cpu.arch) {
             .x86_64 => asm volatile ("hlt"),
-            .aarch64 => asm volatile ("wfi"),
+            .aarch64, .riscv64 => asm volatile ("wfi"),
             else => unreachable,
         }
     }

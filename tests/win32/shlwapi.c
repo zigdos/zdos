@@ -76,7 +76,7 @@ static const char *file_streams(void) {
 #else
 #define WIN_CONV
 #endif
-/* an argument's slot: pointer-sized (8 bytes on x64 and ARM64) */
+/* an argument's slot: pointer-sized (8 bytes but on x86) */
 typedef uintptr_t slot_t;
 typedef int(WIN_CONV *wnsp_a)(char *, int, const char *, ...);
 typedef int(WIN_CONV *wnsp_w)(WCHAR *, int, const WCHAR *, ...);

@@ -3,8 +3,8 @@
 [SDL](https://libsdl.org) 2.33 as a library, `C:\LIBS\SDL2.ZDL` (a copy per program), which programs load through its import stubs (`zdos-cc game.c -lSDL2`); or linked into the program (`-lSDL2-static`). Video, events, audio, threads, timers and SDL's software renderer (`SDL_Renderer`); no OpenGL.
 
 ```sh
-ports/graphics/SDL/build.sh                  # all three CPUs
-ports/graphics/SDL/build.sh x86_64           # one or more: x86, x86_64, arm64
+ports/graphics/SDL/build.sh                  # all CPUs
+ports/graphics/SDL/build.sh x86_64           # one or more: x86, x86_64, arm64, riscv64
 ports/graphics/SDL/build.sh --tests x86_64   # also SDL's test programs
 ```
 

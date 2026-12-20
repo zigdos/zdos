@@ -2,7 +2,7 @@
 # FREETYPE.ZDL (libs/freetype) on the host, no QEMU:
 # - layout: its types and those of apps/zdos/freetype.zig against the
 #   headers in sdk/include/freetype2 (sizes, offsets, constants),
-#   for x86, x86_64, and arm64;
+#   for x86, x86_64, arm64, and riscv64;
 # - compare: against FreeType built from its sources (FREETYPE_SRC,
 #   else $ZDOS_PORTS_SRC/freetype, else ../freetype) on the fonts in
 #   FREETYPE_FONTS (else $ZDOS_PORTS_SRC/TTF): metrics, outlines,
@@ -21,7 +21,7 @@ OUT = os.path.join(ROOT, "build", "freetype-tests")
 SRC_ROOT = os.environ.get("ZDOS_PORTS_SRC", os.path.dirname(ROOT))
 FT = os.environ.get("FREETYPE_SRC", os.path.join(SRC_ROOT, "freetype"))
 TARGETS = {"x86": ["-target", "x86-freestanding", "-mcpu=i686"], "x86_64": ["-target", "x86_64-freestanding"],
-           "arm64": ["-target", "aarch64-freestanding"]}
+           "arm64": ["-target", "aarch64-freestanding"], "riscv64": ["-target", "riscv64-freestanding"]}
 os.makedirs(OUT, exist_ok=True)
 log = []
 failed = 0

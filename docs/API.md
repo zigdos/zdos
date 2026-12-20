@@ -170,7 +170,8 @@ The commands of a pipe run one after another, so the input is complete when the 
 - `runCommand(line)` -> `Error!u8` (C: `programs->run_command(line, len)` -> ERRORLEVEL or -1): run a line as typed at the prompt, with built-in commands, batch files, pipes, `IF`, `FOR`, `%NAME%`. ZDOS starts `COMSPEC` (normally `C:\APPS\COMMAND.APP`; `SHELL` is the same in POSIX form) as `COMMAND -c line`; its output goes where the program's does.
 - `exit(code)` (C: `programs->exit(code)`): end the program at once, from anywhere, as when `main` returns.
 - `getIds()`, `setIds(ids)` (C: `programs->get_ids`, `set_ids`): `real`, `uid`, `saved`, `gid` and up to 16 `groups`, inherited from the starter. Root may set anything, others only switch among their real, effective and saved user; `keep_id` / `keep_groups` leave a value.
-- `randomBytes(buf)` (Zig only): random bytes for salts and keys, from the CPU's random number instruction where it has one and the cycle counter, mixed through SHA-256.
+- `randomBytes(buf)` (C: `system->random(buf, len)`, `getentropy`): random bytes for salts and keys. ZDOS mixes the random generators of firmware and CPU, the moments of interrupts, and a seed kept in `\SYSTEM\RANDOM.BIN` from one start to the next.
+- `cpuFeatures()` (C: `system->cpu_features()`): what a program may use beyond the CPU it is built for: `CpuFeature.riscv_v` (`ZDOS_CPU_RISCV_V`), vector registers.
 
 `runCommand` returns ERRORLEVEL: a program's exit code, a batch file's `EXIT n`, 0 after most built-in commands (they print their errors). What the line changes stays: `CD` and `D:` change the program's directory and drive, `SET` sets variables as `setVar` does, `SHUTDOWN` turns the computer off.
 
@@ -215,7 +216,7 @@ Programs running at the same time, as tasks (group `tasks`), on every edition; a
 - `cpuTimes()`, `taskList()`, `taskInfo(index)` (C: `times`, `list_all`, `info`): the CPU load and the task list, for TOP and PS. `list_all` fills a buffer with every task in one pass and returns how many there are; a buffer too small gets the first ones, and the caller retries with room for that many.
 - `Mutex.create()`, `lock()`, `tryLock()`, `unlock()`, `destroy()` (C: `tasks->mutex_create()` …): with priority inheritance; a program's mutexes go when it ends.
 
-**Threads** (group `threads`): `threadCreate(entry, arg, stack_size, priority)` runs a function of the program as a task of its own; `threadJoin`, `threadDetach`, `threadExit`; `set_local` / `local` keep a value per thread. `Cond` and `Semaphore`, both with an optional timeout. Futexes (C: `threads->futex_wait`, `futex_wake`, `futex_requeue`; Zig `sys.futexWait`, `sys.futexWake`) as Linux's `FUTEX_WAIT_BITSET`, `WAKE_BITSET`, `CMP_REQUEUE`; `futex_wait` returns its error code (and sets the thread's `last_error`). The C library's pthreads and `syscall(SYS_futex)` are built on them. `exit` in a thread ends the program. `threads->set_windows_block(teb)`: the calling thread's Windows thread block for `KERNEL.ZDL` (x86's FS base, x86-64's GS base; 0 none; false on ARM64 and UEFI); new threads and programs start without one.
+**Threads** (group `threads`): `threadCreate(entry, arg, stack_size, priority)` runs a function of the program as a task of its own; `threadJoin`, `threadDetach`, `threadExit`; `set_local` / `local` keep a value per thread. `Cond` and `Semaphore`, both with an optional timeout. Futexes (C: `threads->futex_wait`, `futex_wake`, `futex_requeue`; Zig `sys.futexWait`, `sys.futexWake`) as Linux's `FUTEX_WAIT_BITSET`, `WAKE_BITSET`, `CMP_REQUEUE`; `futex_wait` returns its error code (and sets the thread's `last_error`). The C library's pthreads and `syscall(SYS_futex)` are built on them. `exit` in a thread ends the program. `threads->set_windows_block(teb)`: the calling thread's Windows thread block for `KERNEL.ZDL` (x86's FS base, x86-64's GS base; 0 none; false on ARM64, RISC-V, and UEFI); new threads and programs start without one.
 
 **POSIX paths**: exactly `/dev/null`, `/dev/tty`, `/dev/stdin`, `/dev/stdout`, `/dev/stderr` are devices; `/tmp` is the `TEMP` folder. `/dev/latmode`, a ZDOS device, reads and sets how idle cores wait ([REALTIME.md](REALTIME.md#idle-modes)); `ls /dev` lists nothing, as `/dev` is no folder. Other paths starting with `/` are on the current drive, and `/C:/DOCS` is `C:\DOCS`.
 
@@ -255,7 +256,7 @@ Jobs on the other cores (group `cores`), sharing the program's memory. A job mus
 
 ## Drivers (.SYS)
 
-`\SYSTEM\DRIVERS\*.SYS`, loaded at startup on metal and BIOS for the PCI devices their `zdos_driver_ids` name. `zdos_driver_init(api, device)` gets the driver interface (`src/kernel/drv.zig`): logging, time, DMA pages, register mapping, PCI configuration, firmware files, registering a network card, a sound card (to play, record, or both), or a file system, and interrupts: `attach_interrupt` (MSI-X or MSI on metal, the wired line on BIOS, shared) and, for network cards, `net_interrupts`, which lets ZDOS connect the card's interrupts where the network runs. Writing one: [SYS.md](SYS.md).
+`\SYSTEM\DRIVERS\*.SYS`, loaded at startup on metal and BIOS for the devices their `zdos_driver_ids` name. `zdos_driver_init(api, device)` gets the driver interface (`src/kernel/drv.zig`): logging, time, DMA pages, register mapping, PCI configuration, device tree properties, firmware files, registering a network card, a sound card (to play, record, or both), or a file system, and interrupts: `attach_interrupt` (MSI-X or MSI on metal, the wired line on BIOS, shared) and, for network cards, `net_interrupts`, which lets ZDOS connect the card's interrupts where the network runs. Writing one: [SYS.md](SYS.md).
 
 ## Graphics, game keys and mouse (gfx.zig)
 
@@ -290,7 +291,7 @@ gfx.palette(0, &colors); // colors: [256][3]u8
 gfx.draw(&picture);      // picture: [320 * 200]u8
 ```
 
-|                        | BIOS               | UEFI (x86-64, ARM64)    |
+|                        | BIOS               | UEFI                    |
 | ---------------------- | ------------------ | ----------------------- |
 | Screen                 | VESA, VGA 13h (12h without VESA) | firmware's (GOP, `Blt`) |
 | Picture too large      | `NotSupported`     | `NotSupported`          |

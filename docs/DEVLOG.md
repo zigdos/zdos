@@ -80,3 +80,25 @@
 - [ ] Saving command history to disk.
 - [ ] GPT support in FDISK.
 - [ ] Memory protection between programs.
+
+## v0.4
+- [x] RISC-V 64 bit: Metal and UEFI editions, SDK, and ports.
+- [x] Board support on Metal: Raspberry Pi 4; RISC-V K1, K3; JH7110; and others.
+- [ ] RISC-V boards tested on real hardware.
+- [x] SD cards and eMMC.
+- [x] Scheduler reengineered: unlimited tasks and threads.
+- [x] Real-time performance gains; idle modes in `/dev/latmode`.
+- [x] ZFS simple driver, read and write.
+- [x] File systems as `.SYS` drivers: ext2, ZFS.
+- [x] BIOS booting from Minix V3 filesystem.
+- [x] Sound: mixing, selection of output and headphone jacks, recording.
+- [x] USB audio.
+- [x] FreeType rewritten in Zig.
+- [x] `.ZDL` libraries export names.
+- [x] Groups: `GROUPADD`, `GROUPDEL`, main groups; sticky bit and setgid.
+- [x] Networking: NTP, address check in DHCPD, default router follows the plugged card.
+- [x] Random bytes for keys from the kernel.
+- [x] SDK: C++ `std::filesystem` with ZDOS paths, `recvmsg` / `sendmsg` with IP_PKTINFO.
+- [x] FFplay: playback controls.
+- [x] Notepad++ as the default text editor.
+- [x] Build scripts replaced by `zig build`.

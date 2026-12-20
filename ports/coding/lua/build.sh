@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Lua 5.5: lua.app from onelua.c and version.c (the version for
 # ZDOS, from lua.h).
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 source "$(dirname "$0")/../../common.sh"
 PORT=$ZIGDOS/ports/coding/lua
 LUA_SRC=${LUA_SRC:-$SRC_ROOT/lua/src}

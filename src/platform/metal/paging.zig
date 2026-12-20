@@ -5,10 +5,10 @@
 // Switched in configure, before the first program.
 // RAM becomes cached and executable everywhere, devices uncached,
 // and the firmware's boot-time memory free (memory.ownTables).
-// Uses the largest block entries possible. RW_NX=true (x86_64):
-// RAM is never executed, except ZDOS's code, the firmware's
-// runtime code, the cores' startup page and the code
-// of loaded images (protectCode: read and execute only).
+// Uses the largest block entries possible. RW_NX=true (x86_64,
+// RISC-V): RAM is never executed, except ZDOS's code, the
+// firmware's runtime code, the cores' startup page, and the
+// code of loaded images (protectCode: read and execute only).
 const std = @import("std");
 const builtin = @import("builtin");
 const memory = @import("memory.zig");
@@ -19,14 +19,15 @@ const switching = @import("switching.zig");
 const impl = switch (builtin.cpu.arch) {
     .x86_64 => @import("paging_x86_64.zig"),
     .aarch64 => @import("paging_arm64.zig"),
-    else => @compileError("metal: x86_64 and aarch64 only"),
+    .riscv64 => @import("paging_riscv64.zig"),
+    else => @compileError("metal: no support for this CPU"),
 };
 
 // code: read and execute; ram_exec: read, write and execute
 // (RAM without RW_NX); ram never executes with RW_NX
 pub const Kind = enum { ram, device, screen, code, ram_exec, guard }; // guard: not mapped
 
-// RW_NX= from SYSTEM.CFG, before configure (x86_64 for now)
+// RW_NX= from SYSTEM.CFG, before configure (x86_64, RISC-V)
 const has_nx = @hasField(impl.Layout, "nx");
 var nx_wanted = false;
 var nx = false; // in use
@@ -38,7 +39,8 @@ pub fn setRwNx(value: ?[]const u8) void {
 
 // PAGING= from SYSTEM.CFG (null: not set)
 pub fn configure(value: ?[]const u8) void {
-    defer if (nx_wanted and !nx) report("RW_NX=true needs own page tables on x86_64 with NX: off\n", .{});
+    if (active) return; // since startup (metal.init)
+    defer if (nx_wanted and !nx) report("RW_NX=true needs own page tables, and a CPU with NX: off\n", .{});
     const text = std.mem.trim(u8, value orelse return build(defaultSize()) catch |err| {
         report("Own page tables failed ({s}); the firmware's stay\n", .{@errorName(err)});
         return;
@@ -217,11 +219,28 @@ pub fn releaseCode(start: usize, end: usize) void {
 }
 
 // x86_64: page faults run on a stack of their own (a TSS's
-// IST); ARM64: the exception entry checks
-// its stack first (switch_arm64.zig).
+// IST); ARM64 and RISC-V: the exception entry checks
+// its stack first (switch_arm64.zig, switch_riscv64.zig).
 
 // STACK GUARDS (memory.allocStack)
-pub const guards_supported = builtin.cpu.arch == .x86_64 or builtin.cpu.arch == .aarch64;
+pub const guards_supported = builtin.cpu.arch == .x86_64 or builtin.cpu.arch == .aarch64 or builtin.cpu.arch == .riscv64;
+
+// RAM for devices that don't see the CPU's cache: as the
+// screen's, or plain again
+pub fn setUncached(start: usize, len: usize, on: bool) bool {
+    if (!active) return false;
+    const was = take();
+    defer give(was);
+    map(start, start + len, if (on) .screen else .ram) catch return false;
+    impl.flush(layout);
+    _ = tlb_generation.fetchAdd(1, .release);
+    return true;
+}
+
+// Whether the page tables are ZDOS's
+pub fn own() bool {
+    return active;
+}
 
 pub fn guardsAvailable() bool {
     return guards_supported and active and fault_stacks;
@@ -233,9 +252,9 @@ pub fn setFaultStacks(on: bool) void {
     fault_stacks = on;
 }
 
-// [start, start + len) unmapped (on) or RAM again.
-// Other cores drop their cached translations at their next
-// task switch (syncTlb): x86_64 has no broadcast flush.
+// [start, start + len) unmapped (on) or RAM again. x86_64 and
+// RISC-V have no broadcast flush: other cores drop their cached
+// translations at their next task switch (syncTlb).
 pub fn setGuard(start: usize, len: usize, on: bool) bool {
     const was = take();
     defer give(was);
@@ -277,7 +296,8 @@ fn give(was: usize) void {
 // (code made executable, freed code writable) and this core's
 // TLB still has the old one
 pub fn allows(addr: usize, write: bool, exec: bool) bool {
-    if (!active) return false;
+    // Above it the tables have no entry (the index would wrap):
+    if (!active or addr >= layout.address_space) return false;
     var t = root;
     var level: u3 = 0;
     while (true) : (level += 1) {

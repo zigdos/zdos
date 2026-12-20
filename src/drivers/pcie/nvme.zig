@@ -42,6 +42,8 @@ inline fn memoryBarrier() void {
         asm volatile ("mfence" ::: "memory");
     } else if (comptime builtin.cpu.arch.isAARCH64()) {
         asm volatile ("dmb sy" ::: "memory");
+    } else if (comptime builtin.cpu.arch == .riscv64) {
+        asm volatile ("fence" ::: "memory");
     } else {
         asm volatile ("" ::: "memory");
     }
@@ -550,6 +552,12 @@ pub const NvmeDriver = struct {
         self.doorbells[sq_db_idx] = self.io_sq_tails[q_idx];
 
         try self.waitForIoCompletion(qid, cmd.command_id);
+    }
+
+    // The wired interrupt off (its handler) or on again (a waiter);
+    // not with MSI-X
+    pub fn lineMasked(self: *NvmeDriver, masked: bool) void {
+        if (masked) self.regs.intms = 1 else self.regs.intmc = 1;
     }
 
     fn waitForIoCompletion(self: *NvmeDriver, qid: u16, target_id: u16) !void {

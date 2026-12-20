@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # HarfBuzz: HARFBUZZ.ZDL (with FreeType: hb-ft), its headers and the
 # import stubs, libharfbuzz.a.
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 # Sources: ../harfbuzz (HARFBUZZ_SRC=...), only read; built in build/harfbuzz.
 source "$(dirname "$0")/../../common.sh"
 PORT=$ZIGDOS/ports/libs/harfbuzz

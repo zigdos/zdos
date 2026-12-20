@@ -5,8 +5,8 @@
 License: its Musashi (68000) and CZ80 (Z80) cores may be used for non-commercial purposes only, so `DGEN.APP` as a whole is for non-commercial use (`docs/COPYING/DGEN.TXT`).
 
 ```sh
-ports/games/dgen/build.sh             # all three CPUs (builds sdl12 first if missing)
-ports/games/dgen/build.sh x86_64      # one or more: x86, x86_64, arm64
+ports/games/dgen/build.sh             # all CPUs (builds sdl12 first if missing)
+ports/games/dgen/build.sh x86_64      # one or more: x86, x86_64, arm64, riscv64
 ```
 
 Sources: `$ZDOS_PORTS_SRC/dgen` (`../dgen` when that variable is unset; `DGEN_SRC=...`), left unchanged: `build.sh` copies them into `build/dgen/tree` (`DGEN_BUILD=...`), applies `dgen-zdos.patch`, generates what `make` would (Musashi's opcode handlers with `m68kmake`, the message bar's fonts with `pbm2df`; both built with the host's `cc`, `HOSTCC=...`), and compiles with `zdos-cc` / `zdos-c++` (objects in `build/dgen/<arch>/`). No `configure`: `config.h` is given to every source (`-include`). The version for ZDOS is taken from `configure.ac`.

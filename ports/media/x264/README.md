@@ -5,7 +5,7 @@ installed as `build/sdk-ports/lib/<arch>/libx264.a`. Its public headers are
 installed under `build/sdk-ports/include`.
 
 ```sh
-ports/media/x264/build.sh                 # x86, x86_64 and arm64
+ports/media/x264/build.sh                 # all CPUs
 ports/media/x264/build.sh x86_64          # one or more architectures
 ```
 

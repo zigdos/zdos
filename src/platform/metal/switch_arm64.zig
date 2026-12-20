@@ -27,6 +27,7 @@ const fault = @import("fault.zig");
 const smp = @import("smp.zig");
 const memory = @import("memory.zig");
 const paging = @import("paging.zig");
+const serial = @import("serial.zig");
 const Why = @import("switching.zig").Why;
 
 const frame_size = 800;
@@ -273,6 +274,7 @@ export fn zdos_arm64_task_switch(frame: u64, kind: u64) callconv(.c) u64 {
     var why: Why = .tick;
     if (id == timer_id) {
         cpu.nextTick();
+        if (coreIndex() == 0) serial.tick();
     } else {
         irq.dispatch(id); // a kick (gic.kick_sgi) has nothing to do: the switch below looks
         why = .irq;

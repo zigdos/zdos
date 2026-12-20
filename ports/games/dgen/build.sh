@@ -2,7 +2,7 @@
 # DGen/SDL (Sega Genesis emulator): DGEN.APP. A copy of DGen's sources
 # (DGEN_SRC=...) in build/dgen/tree gets dgen-zdos.patch and config.h,
 # on ZDOS's partial SDL 1.2. Host cc generates Musashi's tables.
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 source "$(dirname "$0")/../../common.sh"
 PORT=$ZIGDOS/ports/games/dgen
 DGEN_SRC=${DGEN_SRC:-$SRC_ROOT/dgen}

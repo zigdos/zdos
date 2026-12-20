@@ -10,15 +10,15 @@ die() {
     exit 1
 }
 
-# The arguments, or all three:
+# The arguments, or all four:
 arches() {
     if [ $# -eq 0 ]; then
-        echo x86 x86_64 arm64
+        echo x86 x86_64 arm64 riscv64
     else
         for a in "$@"; do
             case $a in
-                x86 | x86_64 | arm64) echo "$a" ;;
-                *) die "unknown architecture $a (x86, x86_64, arm64)" ;;
+                x86 | x86_64 | arm64 | riscv64) echo "$a" ;;
+                *) die "unknown architecture $a (x86, x86_64, arm64, riscv64)" ;;
             esac
         done
     fi
@@ -34,6 +34,7 @@ select_arch() {
         x86) EDITIONS="bios-x86" ;;
         x86_64) EDITIONS="uefi-x86_64 metal-x86_64" ;;
         arm64) EDITIONS="uefi-arm64 metal-arm64" ;;
+        riscv64) EDITIONS="uefi-riscv64 metal-riscv64" ;;
     esac
     CC="$ZDOS_CC --arch=$1"
     STUBS="$ZDOS_STUBS --arch=$1"

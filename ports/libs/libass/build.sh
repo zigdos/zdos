@@ -3,7 +3,7 @@
 # It uses FREETYPE.ZDL, HARFBUZZ.ZDL and SHNBIDI.ZDL (the last two
 # are ports, built first if missing); linebreak.zig breaks lines,
 # ass_zdosfonts.c gives the fonts.
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 # Sources: ../libass (LIBASS_SRC=...), only read; built in build/libass.
 source "$(dirname "$0")/../../common.sh"
 PORT=$ZIGDOS/ports/libs/libass
@@ -54,6 +54,7 @@ for arch in $(arches "$@"); do
         x86) zt="-target x86-freestanding -mcpu=i686" ;;
         x86_64) zt="-target x86_64-freestanding -mno-red-zone" ;;
         arm64) zt="-target aarch64-freestanding" ;;
+        riscv64) zt="-target riscv64-freestanding" ;;
     esac
     zig build-obj $zt -O ReleaseSmall -fPIC -fno-stack-protector -fno-stack-check \
         --cache-dir "$BUILD/zig-cache" -femit-bin="$obj/linebreak.o" "$PORT/linebreak.zig"

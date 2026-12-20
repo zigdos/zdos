@@ -89,6 +89,8 @@ static inline void cpu_relax(void) {
     __asm__ volatile("pause");
 #elif defined(__aarch64__)
     __asm__ volatile("yield");
+#elif defined(__riscv)
+    __asm__ volatile(".4byte 0x0100000f"); /* pause (Zihintpause) */
 #endif
 }
 
@@ -4383,6 +4385,8 @@ int uname(struct utsname *u) {
     copy_field(u->machine, "x86_64", sizeof(u->machine));
 #elif defined(__aarch64__)
     copy_field(u->machine, "aarch64", sizeof(u->machine));
+#elif defined(__riscv)
+    copy_field(u->machine, "riscv64", sizeof(u->machine));
 #else
     copy_field(u->machine, "i686", sizeof(u->machine));
 #endif

@@ -230,7 +230,7 @@ pub fn format(comptime T: type, out: [*]T, max: usize, fmt: [*:0]const T, ap: ?*
 // Windows' variadic convention: x86 all on the stack (cdecl, the
 // caller pops; the v form is stdcall), x64 the first four in rcx
 // rdx r8 r9 with room for them above the return address, ARM64 the
-// first eight in x0-x7. An entry for a function with `fixed`
+// first eight in x0-x7, RISC-V in a0-a7. An entry for a function with `fixed`
 // arguments before the "...": the arguments after them made one
 // list in memory, its address the v form's last argument.
 pub fn entry(comptime target: []const u8, comptime fixed: u8) []const u8 {
@@ -249,6 +249,11 @@ pub fn entry(comptime target: []const u8, comptime fixed: u8) []const u8 {
         .aarch64 => switch (fixed) {
             2 => " stp x29, x30, [sp, #-64]!\n mov x29, sp\n stp x2, x3, [sp, #16]\n stp x4, x5, [sp, #32]\n stp x6, x7, [sp, #48]\n add x2, sp, #16\n bl" ++ call ++ " ldp x29, x30, [sp], #64\n ret\n",
             3 => " stp x29, x30, [sp, #-64]!\n mov x29, sp\n str x3, [sp, #24]\n stp x4, x5, [sp, #32]\n stp x6, x7, [sp, #48]\n add x3, sp, #24\n bl" ++ call ++ " ldp x29, x30, [sp], #64\n ret\n",
+            else => @compileError("wsp.entry: 2 or 3 fixed arguments"),
+        },
+        .riscv64 => switch (fixed) {
+            2 => " addi sp, sp, -64\n sd ra, 0(sp)\n sd a2, 16(sp)\n sd a3, 24(sp)\n sd a4, 32(sp)\n sd a5, 40(sp)\n sd a6, 48(sp)\n sd a7, 56(sp)\n addi a2, sp, 16\n call" ++ call ++ " ld ra, 0(sp)\n addi sp, sp, 64\n ret\n",
+            3 => " addi sp, sp, -64\n sd ra, 0(sp)\n sd a3, 24(sp)\n sd a4, 32(sp)\n sd a5, 40(sp)\n sd a6, 48(sp)\n sd a7, 56(sp)\n addi a3, sp, 24\n call" ++ call ++ " ld ra, 0(sp)\n addi sp, sp, 64\n ret\n",
             else => @compileError("wsp.entry: 2 or 3 fixed arguments"),
         },
         else => @compileError("wsp.entry: no entry for this CPU"),

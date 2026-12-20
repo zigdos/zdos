@@ -172,7 +172,8 @@ pub fn showCursor(visible: bool) void {
 
 // Set per program by api.zig: on unless it asked for Ctrl+C as a key
 
-var queue: [32]Key = undefined;
+// Room for what is typed or pasted while a program is busy
+var queue: [1024]Key = undefined;
 var queue_start: usize = 0;
 var queue_len: usize = 0;
 
@@ -474,9 +475,10 @@ pub fn breakRequested() bool {
 }
 
 // A remote console's typed keys to its
-// queue (Ctrl+C taken); whether any wait
+// queue (Ctrl+C taken), as many as fit; whether any wait
 fn termKeys(t: *Term) bool {
-    while (t.parseKey()) |k| {
+    while (t.keys_len < t.keys.len) {
+        const k = t.parseKey() orelse break;
         if (!take(k)) t.push(k);
     }
     return t.keys_len > 0;

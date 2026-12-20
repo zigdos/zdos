@@ -6,6 +6,8 @@
  *                    6 rsp, 7 return address
  *   ARM64 (AAPCS64): 0-9 x19-x28, 10 x29, 11 x30 (return address),
  *                    12 sp, 13-20 d8-d15 (the lower 64 bits)
+ *   RISC-V (LP64D):  0 ra (return address), 1 sp, 2-13 s0-s11,
+ *                    14-25 fs0-fs11
  *
  * Words are unsigned long, as big as a pointer on each CPU.
  */
@@ -139,6 +141,80 @@ __asm__(
     "    ldp d14, d15, [x0, #152]\n"
     "    mov w0, w1\n"              /* the value, returned by setjmp */
     "    ret\n"                     /* to x30, the caller of setjmp */
+    ".size longjmp, .-longjmp\n"
+);
+
+#elif defined(__riscv)
+
+__asm__(
+    ".text\n"
+    ".globl setjmp\n"
+    ".type setjmp, @function\n"
+    ".p2align 4\n"
+    "setjmp:\n"                     /* a0 = env */
+    "    sd ra, 0(a0)\n"
+    "    sd sp, 8(a0)\n"
+    "    sd s0, 16(a0)\n"
+    "    sd s1, 24(a0)\n"
+    "    sd s2, 32(a0)\n"
+    "    sd s3, 40(a0)\n"
+    "    sd s4, 48(a0)\n"
+    "    sd s5, 56(a0)\n"
+    "    sd s6, 64(a0)\n"
+    "    sd s7, 72(a0)\n"
+    "    sd s8, 80(a0)\n"
+    "    sd s9, 88(a0)\n"
+    "    sd s10, 96(a0)\n"
+    "    sd s11, 104(a0)\n"
+    "    fsd fs0, 112(a0)\n"
+    "    fsd fs1, 120(a0)\n"
+    "    fsd fs2, 128(a0)\n"
+    "    fsd fs3, 136(a0)\n"
+    "    fsd fs4, 144(a0)\n"
+    "    fsd fs5, 152(a0)\n"
+    "    fsd fs6, 160(a0)\n"
+    "    fsd fs7, 168(a0)\n"
+    "    fsd fs8, 176(a0)\n"
+    "    fsd fs9, 184(a0)\n"
+    "    fsd fs10, 192(a0)\n"
+    "    fsd fs11, 200(a0)\n"
+    "    li a0, 0\n"
+    "    ret\n"
+    ".size setjmp, .-setjmp\n"
+
+    ".globl longjmp\n"
+    ".type longjmp, @function\n"
+    ".p2align 4\n"
+    "longjmp:\n"                    /* a0 = env, a1 = val */
+    "    ld ra, 0(a0)\n"
+    "    ld sp, 8(a0)\n"
+    "    ld s0, 16(a0)\n"
+    "    ld s1, 24(a0)\n"
+    "    ld s2, 32(a0)\n"
+    "    ld s3, 40(a0)\n"
+    "    ld s4, 48(a0)\n"
+    "    ld s5, 56(a0)\n"
+    "    ld s6, 64(a0)\n"
+    "    ld s7, 72(a0)\n"
+    "    ld s8, 80(a0)\n"
+    "    ld s9, 88(a0)\n"
+    "    ld s10, 96(a0)\n"
+    "    ld s11, 104(a0)\n"
+    "    fld fs0, 112(a0)\n"
+    "    fld fs1, 120(a0)\n"
+    "    fld fs2, 128(a0)\n"
+    "    fld fs3, 136(a0)\n"
+    "    fld fs4, 144(a0)\n"
+    "    fld fs5, 152(a0)\n"
+    "    fld fs6, 160(a0)\n"
+    "    fld fs7, 168(a0)\n"
+    "    fld fs8, 176(a0)\n"
+    "    fld fs9, 184(a0)\n"
+    "    fld fs10, 192(a0)\n"
+    "    fld fs11, 200(a0)\n"
+    "    seqz a0, a1\n"             /* longjmp(env, 0) returns 1 */
+    "    addw a0, a0, a1\n"
+    "    ret\n"                     /* to ra, the caller of setjmp */
     ".size longjmp, .-longjmp\n"
 );
 

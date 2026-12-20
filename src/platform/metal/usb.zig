@@ -17,6 +17,13 @@ const acpi = @import("acpi.zig");
 const clock = @import("clock.zig");
 const memory = @import("memory.zig");
 const keyboard = @import("keyboard.zig");
+const irq = @import("irq.zig");
+const soc = @import("soc/soc.zig");
+const arch = @import("builtin").cpu.arch;
+const riscv = arch == .riscv64;
+const has_soc = arch != .x86_64;
+const plic = if (riscv) @import("plic.zig") else struct {};
+const cache = @import("../../arch/cache.zig");
 
 const max_controllers = 4;
 // What own page tables map of a controller's registers (BAR 0):
@@ -29,10 +36,13 @@ pub const bar_span = 1 << 20;
 const Controller = struct {
     drv: *xhci.XhciDriver,
     mgr: *usb.UsbCoreManager,
-    dev: pci.PciDeviceLocation,
+    at: Place,
     ev: platform.IoEvent = .{},
     work: platform.Work = .{ .func = &takeEvents },
 };
+
+// On PCI, or on the chip with its wired interrupt (null: none)
+const Place = union(enum) { pci: pci.PciDeviceLocation, chip: ?u32 };
 
 var controllers: [max_controllers]Controller = undefined;
 var controller_count: usize = 0;
@@ -47,20 +57,31 @@ var found_count: usize = 0;
 pub fn init(write: *const fn ([]const u8) void) void {
     acpi.ecamRegions(&addEcam);
     xhci.delayUsFn = &clock.delayUs;
+    xhci.apart = cache.apart();
     usb.UsbCoreManager.on_key_event = &onKey;
     usb.UsbCoreManager.lock_state = &keyboard.lockState;
     usb.UsbCoreManager.on_mouse = &onMouse;
 
     found_count = 0;
     pci.PciScanner.scanBus(&onPciDevice);
-    if (found_count == 0) return write("USB: no xHCI controller\n");
-    for (found[0..found_count], 1..) |dev, number| {
+    init_write = write;
+    for (found[0..found_count]) |dev| startNext(dev.bar0, .{ .pci = dev });
+    if (has_soc) soc.usbControllers(&onChip);
+    if (tried == 0) write("USB: no xHCI controller\n");
+}
+
+var init_write: *const fn ([]const u8) void = undefined;
+var tried: usize = 0; // controllers so far
+
+fn onChip(u: soc.Usb) void {
+    startNext(u.base, .{ .chip = u.line });
+}
+
+fn startNext(base: u64, at: Place) void {
+    tried += 1;
+    if (start(base, at)) list(init_write, controller_count - 1, tried) else |err| {
         var buf: [96]u8 = undefined;
-        start(dev) catch |err| {
-            write(std.fmt.bufPrint(&buf, "USB controller {d}: not started ({s})\n", .{ number, @errorName(err) }) catch continue);
-            continue;
-        };
-        list(write, controller_count - 1, number);
+        init_write(std.fmt.bufPrint(&buf, "USB controller {d}: not started ({s})\n", .{ tried, @errorName(err) }) catch return);
     }
 }
 
@@ -72,14 +93,15 @@ fn onPciDevice(d: pci.PciDeviceLocation) void {
     }
 }
 
-fn start(dev: pci.PciDeviceLocation) !void {
-    if (dev.bar0 == 0) return error.BarNotAssigned;
+fn start(base: u64, at: Place) !void {
+    if (base == 0) return error.BarNotAssigned;
+    if (controller_count == max_controllers) return error.TooMany;
     const drv_pages = (@sizeOf(xhci.XhciDriver) + 4095) / 4096;
     const mgr_pages = (@sizeOf(usb.UsbCoreManager) + 4095) / 4096;
-    const drv_mem = memory.allocPages(drv_pages, false) orelse return error.OutOfMemory;
-    errdefer memory.freePages(drv_mem, drv_pages);
-    const mgr_mem = memory.allocPages(mgr_pages, false) orelse return error.OutOfMemory;
-    errdefer memory.freePages(mgr_mem, mgr_pages);
+    const drv_mem = memory.allocDma(drv_pages) orelse return error.OutOfMemory;
+    errdefer memory.freeDma(drv_mem, drv_pages);
+    const mgr_mem = memory.allocDma(mgr_pages) orelse return error.OutOfMemory;
+    errdefer memory.freeDma(mgr_mem, mgr_pages);
     const drv: *xhci.XhciDriver = @ptrCast(drv_mem);
     const mgr: *usb.UsbCoreManager = @ptrCast(mgr_mem);
     // Field by field: the whole default
@@ -88,22 +110,38 @@ fn start(dev: pci.PciDeviceLocation) !void {
     @memset(&mgr.port_slot, 0);
     @memset(&mgr.serial_used, false);
 
-    pci.enableMemorySpaceInSegment(dev.segment, dev.bus, dev.slot, dev.func);
-    pci.enableBusMasterInSegment(dev.segment, dev.bus, dev.slot, dev.func); // xHCI is a DMA master
-    memory.addDevice(dev.bar0, bar_span);
-    drv.init(@intCast(dev.bar0)); // the firmware's identity mapping covers the BAR
+    if (at == .pci) {
+        const dev = at.pci;
+        pci.enableMemorySpaceInSegment(dev.segment, dev.bus, dev.slot, dev.func);
+        pci.enableBusMasterInSegment(dev.segment, dev.bus, dev.slot, dev.func); // xHCI is a DMA master
+        memory.addDevice(base, bar_span);
+    }
+    drv.init(@intCast(base)); // the firmware's identity mapping covers the BAR
     try drv.setupAndStart();
     mgr.scanPorts(drv);
-    controllers[controller_count] = .{ .drv = drv, .mgr = mgr, .dev = dev };
+    controllers[controller_count] = .{ .drv = drv, .mgr = mgr, .at = at };
     controllers[controller_count].work.ctx = &controllers[controller_count];
     controller_count += 1;
+}
+
+fn attach(c: *Controller) bool {
+    switch (c.at) {
+        .pci => |dev| return msi.attach(dev, &onInterrupt, c),
+        .chip => |line| {
+            if (!riscv) return false;
+            const l = line orelse return false;
+            if (!irq.addLine(l, &onInterrupt, c)) return false;
+            plic.enable(l);
+            return true;
+        },
+    }
 }
 
 // Each controller's interrupt (MSI-X / MSI):
 // events wake the waiting task
 pub fn startInterrupts() void {
     for (controllers[0..controller_count]) |*c| {
-        if (!msi.attach(c.dev, &onInterrupt, c)) continue;
+        if (!attach(c)) continue;
         c.drv.wait_ctx = c;
         c.drv.wait_hook = &waitHook;
         c.drv.enableInterrupts();

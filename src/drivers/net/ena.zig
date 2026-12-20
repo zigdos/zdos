@@ -102,6 +102,7 @@ inline fn barrier() void {
     switch (builtin.cpu.arch) {
         .x86_64, .x86 => asm volatile ("mfence" ::: "memory"),
         .aarch64 => asm volatile ("dmb sy" ::: "memory"),
+        .riscv64 => asm volatile ("fence" ::: "memory"),
         else => asm volatile ("" ::: "memory"),
     }
 }
@@ -198,7 +199,7 @@ pub const Ena = struct {
                 : [p] "r" (p),
                 : "memory"
             ),
-            else => p.*,
+            else => @import("../../arch/mmio.zig").load32(p),
         };
     }
 

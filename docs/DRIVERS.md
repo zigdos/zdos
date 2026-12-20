@@ -1,12 +1,13 @@
 # Drivers
 
-The hardware ZDOS drives itself, on the metal editions (x86-64, ARM64) and the BIOS edition. The UEFI editions use the firmware's drivers instead. A driver is either built into the kernel or a `.SYS` file in `\SYSTEM\DRIVERS`, loaded at startup for the PCI devices it names ([SYS.md](SYS.md), [API](API.md#drivers-sys)). Interrupts means MSI-X or MSI on metal, the device's PCI line on BIOS. Polled drivers are asked by ZDOS at short intervals.
+The hardware ZDOS drives itself, on the metal editions (x86-64, ARM64, RISC-V) and the BIOS edition. The UEFI editions use the firmware's drivers instead. A driver is either built into the kernel or a `.SYS` file in `\SYSTEM\DRIVERS`, loaded at startup for the PCI devices it names ([SYS.md](SYS.md), [API](API.md#drivers-sys)). Interrupts means MSI-X or MSI on metal (RISC-V: also the device's PCI line), the device's PCI line on BIOS. Polled drivers are asked by ZDOS at short intervals.
 
 **Disks**  
 [ATA](#ata)  
 [AHCI](#ahci)  
 [NVMe](#nvme)  
 [virtio-blk](#virtio-blk)  
+[SD and eMMC](#sd-and-emmc)  
 
 **USB**  
 [xHCI](#xhci)  
@@ -26,6 +27,9 @@ The hardware ZDOS drives itself, on the metal editions (x86-64, ARM64) and the B
 [RTL8168.SYS](#rtl8168sys)  
 [virtio-net](#virtio-net)  
 [Amazon ENA](#amazon-ena)  
+[GENET.SYS](#genetsys)  
+[DWMAC.SYS](#dwmacsys)  
+[K1EMAC.SYS](#k1emacsys)  
 
 **Audio**  
 [HDA.SYS](#hdasys)  
@@ -54,13 +58,17 @@ NVMe SSDs, built into the kernel, metal editions only. Several namespaces and I/
 
 The disks of virtual machines (QEMU, KVM, cloud VMs), built into the kernel, metal editions only. virtio 1.x ("modern"); devices with only the legacy interface aren't driven. Interrupts once tasks run.
 
+### SD and eMMC
+
+SD cards and eMMC chips, built into the kernel, metal editions only. Controllers: the SD Host Controller standard (PCI card readers, Raspberry Pi 4, SpacemiT, T-Head, Sophgo), DesignWare (StarFive JH7110), and Allwinner. Up to 50 MHz, the CPU copying, without interrupts. A card has to be in its slot at startup.
+
 ## USB
 
 USB works on the metal editions only, through xHCI controllers; the BIOS edition has the BIOS's emulation of USB keyboards and disks. Devices may be plugged in and pulled out while ZDOS runs.
 
 ### xHCI
 
-USB 3 host controllers (they also drive USB 1 and 2 devices), and hubs on them, built into the kernel. Polled during startup, until tasks run; interrupt-driven from then on. Older controllers (UHCI, OHCI, EHCI) aren't driven.
+USB 3 host controllers (they also drive USB 1 and 2 devices), and hubs on them, built into the kernel. On PCI, and on the chip of RISC-V boards. Polled during startup, until tasks run; interrupt-driven from then on. Older controllers (UHCI, OHCI, EHCI) aren't driven.
 
 ### USB keyboard
 
@@ -102,7 +110,7 @@ Intel's 8254x gigabit cards (82540, 82541, 82543, 82544, 82545, 82546, 82547) an
 
 ### RTL8139.SYS
 
-Realtek RTL8139 and RTL8129, 10/100 Mbit/s, and their clones (D-Link, SMC, Accton, Allied Telesyn, Planex, Edimax and others), a `.SYS` driver for metal and BIOS. Metal: polled at 2 ms (the card has no MSI, and metal has no wired interrupts yet); BIOS: interrupts.
+Realtek RTL8139 and RTL8129, 10/100 Mbit/s, and their clones (D-Link, SMC, Accton, Allied Telesyn, Planex, Edimax and others), a `.SYS` driver for metal and BIOS. Metal: polled at 2 ms (the card has no MSI), on RISC-V interrupts; BIOS: interrupts.
 
 ### RTL8168.SYS
 
@@ -115,6 +123,18 @@ The network card of virtual machines (QEMU, KVM, cloud VMs), built into the kern
 ### Amazon ENA
 
 The Elastic Network Adapter of AWS's Nitro instances (x86-64 and Graviton), built into the kernel, metal editions only. One receive and one transmit queue, polled at 2 ms. Not yet run on AWS.
+
+### GENET.SYS
+
+The gigabit Ethernet of the Raspberry Pi 4, a `.SYS` driver for metal on ARM64. Interrupts.
+
+### DWMAC.SYS
+
+Synopsys DesignWare gigabit Ethernet in StarFive JH7110 and SpacemiT K3, a `.SYS` driver for metal on RISC-V. Interrupts through the PLIC, else polled at 2 ms.
+
+### K1EMAC.SYS
+
+The gigabit Ethernet of SpacemiT K1, a `.SYS` driver for metal on RISC-V. Interrupts through the PLIC, else polled at 2 ms.
 
 ## Audio
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # libjpeg (IJG's): libjpeg.a and its headers in sdk-ports (-ljpeg).
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 # Sources: ../libjpeg (LIBJPEG_SRC=...), unchanged; jconfig.h is ours.
 source "$(dirname "$0")/../../common.sh"
 PORT=$ZIGDOS/ports/graphics/libjpeg

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # LAME: MP3LAME.ZDL, LAMETEST.APP, lame.h and libmp3lame.a stubs.
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 source "$(dirname "$0")/../../common.sh"
 PORT=$ZIGDOS/ports/media/mp3lame
 MP3LAME_SRC=${MP3LAME_SRC:-$SRC_ROOT/mp3lame}
@@ -17,6 +17,7 @@ for arch in $(arches "$@"); do
         x86) host=i686-linux-gnu ;;
         x86_64) host=x86_64-linux-gnu ;;
         arm64) host=aarch64-linux-gnu ;;
+        riscv64) host=riscv64-linux-gnu ;;
     esac
 
     obj=$BUILD/$arch

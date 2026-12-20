@@ -13,11 +13,13 @@ const lapic = @import("lapic.zig");
 const clock = @import("clock.zig");
 
 var core: ?usize = null;
+var claimed = std.atomic.Value(bool).init(false); // `core` is set
 var entry = std.atomic.Value(?*const fn () noreturn).init(null);
 
 pub fn claim(news: *const fn () void, want: ?usize) bool {
     _ = news;
     core = smp.dedicate(&waitForEntry, null, want) orelse return false;
+    claimed.store(true, .release);
     return true;
 }
 
@@ -34,6 +36,8 @@ pub fn run(f: *const fn () noreturn) void {
 }
 
 fn waitForEntry(_: ?*anyopaque) callconv(arch.cc) void {
+    // It runs before claim knows its number:
+    while (!claimed.load(.acquire)) std.atomic.spinLoopHint();
     // A core index of its own for the scheduler's lock:
     // it may wake tasks itself
     @import("switching.zig").setCoreIndex(core.?);

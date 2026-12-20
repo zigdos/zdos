@@ -12,6 +12,7 @@ pub const Card = struct {
     name: []const u8,
     event: ?*platform.IoEvent = null,
     interrupts: bool = false,
+    unproven: bool = false, // none came yet: still polled (chips' cards)
     driver: ?*const drv.NetCard = null, // else the platform's card `builtin`
     builtin: usize = 0,
     control: ?drv.NetControl = null, // a driver's, once its interrupts are connected
@@ -98,9 +99,13 @@ pub fn rearm() void {
 }
 
 // INTERRUPTS OF DRIVERS' CARDS
-fn connect(c: *Card, ctl: drv.NetControl, loc: anytype, how: platform.NetInterrupt) void {
+fn connect(c: *Card, ctl: drv.NetControl, at: drivers.NetDevice, how: platform.NetInterrupt) void {
     const od = platform.own_drivers;
     if (!@hasDecl(od, "attachInterrupt")) return;
+    const loc = switch (at) {
+        .pci => |p| p,
+        .board => |base| return connectBoard(c, ctl, base, how),
+    };
     c.control = ctl;
     const ok = switch (how) {
         .core0 => od.attachInterrupt(loc, &onCore0, c),
@@ -129,10 +134,33 @@ fn connect(c: *Card, ctl: drv.NetControl, loc: anytype, how: platform.NetInterru
     if (how == .core0) c.event = &driver_event;
 }
 
+// A chip's card has a wired line, always to core 0
+fn connectBoard(c: *Card, ctl: drv.NetControl, base: u64, how: platform.NetInterrupt) void {
+    const od = platform.own_drivers;
+    if (!@hasDecl(od, "attachBoard") or how == .none) return;
+    c.control = ctl;
+    const ok = od.attachBoard(base, if (how == .core0) &onCore0 else &onRelay, c);
+    if (!ok or !ctl(c.driver.?.ctx, drv.NetIrq.enable)) {
+        c.control = null;
+        return;
+    }
+    c.interrupts = true;
+    c.unproven = true;
+    if (how == .core0) c.event = &driver_event;
+}
+
+// Whether some card must be looked at although it has one
+pub fn unproven() bool {
+    for (cards[0..count]) |*c| if (@atomicLoad(bool, &c.unproven, .monotonic)) return true;
+    return false;
+}
+
 fn ack(ctx: ?*anyopaque) bool {
     const c: *Card = @ptrCast(@alignCast(ctx.?));
     const ctl = c.control orelse return false;
-    return ctl(c.driver.?.ctx, drv.NetIrq.ack);
+    if (!ctl(c.driver.?.ctx, drv.NetIrq.ack)) return false;
+    @atomicStore(bool, &c.unproven, false, .monotonic);
+    return true;
 }
 
 fn onCore0(ctx: ?*anyopaque) bool {

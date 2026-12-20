@@ -23,6 +23,10 @@ const screen_mode = @import("screen_mode.zig");
 
 pub const name = "UEFI";
 pub const config = @import("config.zig");
+const efi_random = @import("../efi_random.zig");
+pub const firmwareRandom = efi_random.get;
+const riscv = builtin.cpu.arch == .riscv64;
+pub const cpu_features = if (riscv) @import("../vector_riscv64.zig") else struct {};
 
 pub const power = struct {
     pub fn shutdown() noreturn {
@@ -38,6 +42,8 @@ pub fn init() void {
     // AVX for programs; tasks switch only inside calls, which
     // keep no AVX registers, so nothing more is saved:
     if (builtin.cpu.arch == .x86_64) _ = x86_cpu.enableAvx();
+    if (riscv) cpu_features.useHere();
+    efi_random.capture();
     console.init();
     // The firmware resets the machine after 5
     // minutes unless the watchdog is disabled

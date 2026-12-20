@@ -16,7 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 import common as h  # noqa: E402
 
-h.only("metal-x86_64", "metal-arm64", "bios-x86")
+h.only("metal-x86_64", "metal-arm64", "metal-riscv64", "bios-x86")
 
 OUT = h.suite_dir("zfs-tests")
 SOURCE = os.path.join(h.BUILD, "zfs.img")
@@ -31,7 +31,7 @@ def second_disk(img):
     # The ZFS disk, beside the test disk (the log)
     if h.EDITION == "bios":
         return ["-drive", f"file={img},format=raw,if=ide,index=3"]
-    device = "virtio-blk-pci,drive=zfs0" if h.ARCH == "arm64" else "ide-hd,drive=zfs0,bus=ide.1"
+    device = "virtio-blk-pci,drive=zfs0" if h.ARCH in ("arm64", "riscv64") else "ide-hd,drive=zfs0,bus=ide.1"
     return ["-drive", f"file={img},if=none,id=zfs0,format=raw", "-device", device]
 
 

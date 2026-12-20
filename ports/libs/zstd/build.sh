@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Zstandard's library: libzstd.a, zstd.h, zstd_errors.h and zdict.h
 # in sdk-ports.
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 source "$(dirname "$0")/../../common.sh"
 ZSTD_SRC=${ZSTD_SRC:-$SRC_ROOT/zstd}
 BUILD=$ZIGDOS/build/zstd

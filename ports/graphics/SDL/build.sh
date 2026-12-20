@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SDL2: SDL2.ZDL; libSDL2.a (stubs), libSDL2-static.a, libSDL2_test.a,
 # an empty libSDL2main.a, the headers and sdl2-config in sdk-ports.
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 #   build.sh --tests [ARCH]...   also SDL's test programs (not onto C:)
 # Sources: SDL 2 (SDL_SRC=...), unchanged: a copy with the ZDOS
 # backends and sdl-zdos.patch is built in build/SDL (SDL_BUILD=...).

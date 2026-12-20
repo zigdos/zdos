@@ -7,6 +7,7 @@
 // core 0 only.
 const std = @import("std");
 const uefi = std.os.uefi;
+const clock = @import("clock.zig");
 const platform = @import("../../platform.zig");
 const builtin = @import("builtin");
 const x86_cpu = @import("../../arch/x86_cpu.zig");
@@ -120,7 +121,7 @@ pub fn start(core: u32, job: platform.Job, arg: ?*anyopaque) bool {
                 slot.unreported = true;
                 return true;
             },
-            .not_ready => _ = bs.stall(1000),
+            .not_ready => clock.stall(1000),
             else => break,
         }
     }

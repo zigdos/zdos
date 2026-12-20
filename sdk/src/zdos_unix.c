@@ -1940,6 +1940,10 @@ static uint64_t cpu_counter(void) {
     uint64_t v;
     __asm__ volatile("mrs %0, cntvct_el0" : "=r"(v));
     return v;
+#elif defined(__riscv)
+    uint64_t v;
+    __asm__ volatile("rdtime %0" : "=r"(v));
+    return v;
 #else
     return 0;
 #endif
@@ -1995,6 +1999,7 @@ static bool hw_random_word(uint64_t *out) {
 static uint64_t random_word(void) {
     static uint64_t state;
     uint64_t v;
+    if (zdos != NULL && zdos->system->random(&v, sizeof(v))) return v;
     if (hw_random_word(&v)) return v;
     uint64_t ms = zdos != NULL ? zdos->time->millis() : 0;
     state += 0x9e3779b97f4a7c15ull ^ cpu_counter() ^ (ms << 32) ^ (uint64_t)(uintptr_t)&v;
@@ -2007,6 +2012,7 @@ int getentropy(void *buf, size_t len) {
         return -1;
     }
     unsigned char *p = buf;
+    if (zdos != NULL && zdos->system->random(buf, len)) return 0;
     while (len > 0) {
         uint64_t v = random_word();
         size_t n = len < sizeof(v) ? len : sizeof(v);

@@ -9,7 +9,7 @@ extern "C" {
 
 /* The floating-point environment (zdos_fenv.c): x86-64 sets SSE (float and
    double) and the x87 (long double) together; x86 has the x87 only; ARM64
-   FPCR and FPSR. The values are glibc's. */
+   FPCR and FPSR; RISC-V fcsr. The values are glibc's. */
 #if defined(__aarch64__)
 typedef unsigned int fexcept_t;
 typedef struct {
@@ -27,6 +27,20 @@ typedef struct {
 #define FE_UPWARD 0x400000
 #define FE_DOWNWARD 0x800000
 #define FE_TOWARDZERO 0xc00000
+#elif defined(__riscv)
+typedef unsigned int fexcept_t;
+typedef unsigned int fenv_t; /* fcsr */
+
+#define FE_INVALID 16
+#define FE_DIVBYZERO 8
+#define FE_OVERFLOW 4
+#define FE_UNDERFLOW 2
+#define FE_INEXACT 1
+#define FE_ALL_EXCEPT 31
+#define FE_TONEAREST 0
+#define FE_TOWARDZERO 1
+#define FE_DOWNWARD 2
+#define FE_UPWARD 3
 #else
 typedef unsigned short fexcept_t;
 typedef struct {

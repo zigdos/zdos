@@ -73,8 +73,8 @@
 	__x + __y; \
 })
 
-/* Nearest integer for |x| < 2^52, in round-to-nearest (only ARM64 uses
-   these files: no extra precision) */
+/* Nearest integer for |x| < 2^52, in round-to-nearest (only ARM64 and
+   RISC-V use these files: no extra precision) */
 static inline double rnint(double x)
 {
 	return (double)(x + 0x1.8p52) - 0x1.8p52;

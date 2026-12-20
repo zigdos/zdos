@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs the metal edition for ARM64 in QEMU, the serial console
-# on this terminal. NVMe and ramfb: ZDOS has no virtio drivers.
+# on this terminal. ramfb, as ZDOS draws on a framebuffer.
 #   ./run-metal-arm64.sh [QEMU options]
 # Quit: close the window, or Ctrl+A then X.
 set -e

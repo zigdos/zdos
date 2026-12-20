@@ -4,7 +4,7 @@
 # sources (MUPDF_SRC=...) in build/mupdf/tree, built by its own
 # Makefile with the SDK (no OCR, barcodes, curl; fonts: Base 14 and
 # Droid Sans Fallback for CJK).
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 source "$(dirname "$0")/../../common.sh"
 PORT=$ZIGDOS/ports/text/mupdf
 MUPDF_SRC=${MUPDF_SRC:-$SRC_ROOT/mupdf}

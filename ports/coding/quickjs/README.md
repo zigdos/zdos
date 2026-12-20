@@ -3,8 +3,8 @@
 `qjs.app` is QuickJS-NG's JavaScript interpreter: modern JavaScript, its REPL, and the `qjs:std` and `qjs:os` modules, with ZDOS's own modules `zdos:web`, `zdos:sqlite` and `zdos:net`.
 
 ```sh
-ports/coding/quickjs/build.sh             # all three CPUs
-ports/coding/quickjs/build.sh x86_64      # one or more: x86, x86_64, arm64
+ports/coding/quickjs/build.sh             # all CPUs
+ports/coding/quickjs/build.sh x86_64      # one or more: x86, x86_64, arm64, riscv64
 zig build                                 # puts it onto drive C:
 ```
 

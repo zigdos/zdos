@@ -149,29 +149,28 @@ def start_servers(d):
 # THE EDITIONS
 
 
-aavmf = common.aavmf  # also for the suites that load this one
-
-
 EDITIONS = {
-    # name: (build folder, card, arm64)
+    # name: (build folder, card, "arm64" or "riscv64": QEMU's virt machine)
     "metal-x86_64": ("metal-x86_64", "e1000e", False),
     "metal-e1000": ("metal-x86_64", "e1000", False),
     "uefi-x86_64": ("uefi-x86_64", "virtio-net-pci", False),
-    "metal-arm64": ("metal-arm64", "e1000e", True),
-    "uefi-arm64": ("uefi-arm64", "virtio-net-pci", True),
+    "metal-arm64": ("metal-arm64", "e1000e", "arm64"),
+    "uefi-arm64": ("uefi-arm64", "virtio-net-pci", "arm64"),
+    "metal-riscv64": ("metal-riscv64", "e1000e", "riscv64"),
+    "uefi-riscv64": ("uefi-riscv64", "virtio-net-pci", "riscv64"),
     "bios-x86": ("bios-x86", "e1000", False),
 }
 
 
 def qemu(edition, d, sock, forwards=""):
     # forwards: more of QEMU's hostfwd= for ssh-tests.py.
-    folder, card, arm = EDITIONS[edition]
+    folder, card, virt = EDITIONS[edition]
     system = os.path.join(d, "system.img")
     shutil.copyfile(os.path.join(common.BUILD, folder, "system.img"), system)
     if edition == "bios-x86":
         code = settings = None
     else:
-        code, settings = aavmf() if arm else common.ovmf()
+        code, settings = common.firmware(virt)
     own = os.path.join(d, "VARS.fd")
     if settings:
         shutil.copyfile(settings, own)
@@ -187,8 +186,7 @@ def qemu(edition, d, sock, forwards=""):
                 "-serial", f"file:{os.path.join(d, 'serial.txt')}",
                 "-monitor", f"unix:{sock},server,nowait"] + net
     common_args = [
-        "-drive", f"if=pflash,format=raw,readonly=on,file={code}",
-        "-drive", f"if=pflash,format=raw,file={own}",
+        *common.flash_args(code, own),
         "-drive", f"file={system},if=none,id=nvme0,format=raw",
         "-device", "nvme,serial=ZDOS0001,drive=nvme0,bootindex=0",
         "-device", "qemu-xhci", "-device", "usb-kbd",
@@ -196,9 +194,9 @@ def qemu(edition, d, sock, forwards=""):
         "-serial", f"file:{os.path.join(d, 'serial.txt')}",
         "-monitor", f"unix:{sock},server,nowait",
     ] + net + log
-    if arm:
+    if virt:
         gfx = ["-device", "ramfb"] if edition.startswith("metal") else ["-device", "virtio-gpu-pci"]
-        return (["qemu-system-aarch64", *common.arm_machine(), "-smp", "2", "-m", "512M"]
+        return ([*common.virt_qemu(virt), "-smp", "2", "-m", "512M"]
                 + gfx + common_args + ["-device", "usb-storage,drive=log"])  # after the USB controller
     return ["qemu-system-x86_64", *common.x86_accel(), "-machine", "q35", "-smp", "2", "-m", "512M", "-vga", "std",
             "-device", "ide-hd,drive=log,bus=ide.1"] + common_args
@@ -291,7 +289,7 @@ def check(edition, d, img, came_in, seconds):
 
     # Metal: the network's own core (QEMU has 2), which e1000e's
     # MSI-X reaches; BIOS: its e1000's interrupt (net_polled off):
-    folder, card, arm = EDITIONS[edition]
+    folder, card, virt = EDITIONS[edition]
     metal = edition.startswith("metal") or edition == "bios-x86"
     interrupts = "yes" if card == "e1000e" or edition == "bios-x86" else "no (polled)"
     tool("TOOL-IPC.TXT", "IPv4 address . . . . : 10.0.2.15", "Default gateway  . . : 10.0.2.2", "DNS servers  . . . . : 10.0.2.3",

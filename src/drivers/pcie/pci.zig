@@ -23,6 +23,20 @@ pub const EcamRegion = struct {
     /// base for start_bus. Must cover all buses in this region
     /// and use appropriate device-memory attributes.
     virtual_base: usize,
+    /// A host with its own way to configuration space
+    /// (virtual_base is then only nonzero).
+    access: if (own_hosts) ?Access else void = if (own_hosts) null else {},
+    /// What the CPU adds to a device's memory addresses.
+    memory_offset: u64 = 0,
+};
+
+/// Hosts of chips, found in a device tree: not on PCs.
+const own_hosts = builtin.cpu.arch == .riscv64 or builtin.cpu.arch == .aarch64;
+
+pub const Access = struct {
+    ctx: *anyopaque,
+    read: *const fn (ctx: *anyopaque, bus: u8, slot: u8, func: u8, offset: u16) u32,
+    write: *const fn (ctx: *anyopaque, bus: u8, slot: u8, func: u8, offset: u16, value: u32) void,
 };
 
 const MaxEcamRegions = 64;
@@ -32,7 +46,7 @@ pub fn registerEcamRegion(region: EcamRegion) bool {
     if (region.start_bus > region.end_bus or region.virtual_base == 0) return false;
     for (&ecam_regions) |*entry| {
         if (entry.*) |existing| {
-            if (existing.segment == region.segment and existing.start_bus == region.start_bus and existing.end_bus == region.end_bus) {
+            if (existing.segment == region.segment and existing.start_bus == region.start_bus) {
                 entry.* = region;
                 return true;
             }
@@ -103,6 +117,7 @@ fn legacyWriteConfigDword(bus: u8, slot: u8, func: u8, offset: u16, value: u32) 
 pub fn pciReadConfigDwordInSegment(segment: u16, bus: u8, slot: u8, func: u8, offset: u16) u32 {
     if (slot >= 32 or func >= 8 or offset >= ConfigSpaceSize) return 0xFFFF_FFFF;
     if (findEcamRegion(segment, bus)) |region| {
+        if (own_hosts) if (region.access) |a| return a.read(a.ctx, bus, slot, func, offset & 0xFFC);
         const ptr: *volatile u32 = @ptrFromInt(ecamAddress(region, bus, slot, func, offset));
         return ptr.*;
     }
@@ -113,6 +128,7 @@ pub fn pciReadConfigDwordInSegment(segment: u16, bus: u8, slot: u8, func: u8, of
 pub fn pciWriteConfigDwordInSegment(segment: u16, bus: u8, slot: u8, func: u8, offset: u16, value: u32) void {
     if (slot >= 32 or func >= 8 or offset >= ConfigSpaceSize) return;
     if (findEcamRegion(segment, bus)) |region| {
+        if (own_hosts) if (region.access) |a| return a.write(a.ctx, bus, slot, func, offset & 0xFFC, value);
         const ptr: *volatile u32 = @ptrFromInt(ecamAddress(region, bus, slot, func, offset));
         ptr.* = value;
         return;
@@ -182,13 +198,16 @@ pub fn readBarAddressInSegment(segment: u16, bus: u8, slot: u8, func: u8, bar_id
     const low = pciReadConfigDwordInSegment(segment, bus, slot, func, offset);
     if (low == 0xFFFF_FFFF) return 0;
     if ((low & 1) != 0) return low & 0xFFFF_FFFC;
+    const offset_to_cpu = if (own_hosts) (if (findEcamRegion(segment, bus)) |r| r.memory_offset else 0) else 0;
     const bar_type = (low >> 1) & 3;
+    if (low & 0xFFFF_FFF0 == 0 and bar_type != 2) return 0;
     if (bar_type == 2 and bar_idx < 5) {
         const high = pciReadConfigDwordInSegment(segment, bus, slot, func, offset + 4);
         if (high == 0xFFFF_FFFF) return 0;
-        return (@as(u64, high) << 32) | (low & 0xFFFF_FFF0);
+        const address = (@as(u64, high) << 32) | (low & 0xFFFF_FFF0);
+        return if (address == 0) 0 else address + offset_to_cpu;
     }
-    return low & 0xFFFF_FFF0;
+    return (low & 0xFFFF_FFF0) + offset_to_cpu;
 }
 pub fn readBarAddress(bus: u8, slot: u8, func: u8, bar_idx: u3) u64 {
     return readBarAddressInSegment(0, bus, slot, func, bar_idx);
@@ -401,6 +420,8 @@ pub fn configureMsixTableEntry(mapped_bar: usize, bar_mapping_len: usize, info: 
         asm volatile ("mfence" ::: "memory");
     } else if (comptime builtin.cpu.arch == .aarch64) {
         asm volatile ("dmb oshst" ::: "memory");
+    } else if (comptime builtin.cpu.arch == .riscv64) {
+        asm volatile ("fence ow, ow" ::: "memory");
     }
     vector_control.* = if (masked) 1 else 0;
     return true;

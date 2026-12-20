@@ -5,7 +5,7 @@
 # chkdsk-checks.py and fdisk-tests.py too.
 #
 # THE EDITION: ZDOS_EDITION (bios, metal, uefi) and ZDOS_ARCH
-# (x86, x86_64, arm64), default metal x86_64 (under KVM):
+# (x86, x86_64, arm64, riscv64), default metal x86_64 (under KVM):
 #   python3 tests/disk/fat-tests.py run
 #   ZDOS_EDITION=uefi ZDOS_ARCH=x86_64 python3 tests/disk/fat-tests.py run
 #   ZDOS_EDITION=bios ZDOS_ARCH=x86 python3 tests/disk/fdisk-tests.py run
@@ -40,11 +40,11 @@ TEST_LETTER = "E"
 # (cd_label). Suites for one edition say so (only).
 
 if "ZDOS_PLATFORM" in os.environ:
-    raise SystemExit("ZDOS_PLATFORM is gone: ZDOS_EDITION=bios|metal|uefi ZDOS_ARCH=x86|x86_64|arm64")
+    raise SystemExit("ZDOS_PLATFORM is gone: ZDOS_EDITION=bios|metal|uefi ZDOS_ARCH=x86|x86_64|arm64|riscv64")
 EDITION = os.environ.get("ZDOS_EDITION", "metal")
 ARCH = os.environ.get("ZDOS_ARCH", "x86_64")
 NAME = f"{EDITION}-{ARCH}"
-EDITIONS = ("bios-x86", "metal-x86_64", "metal-arm64", "uefi-x86_64", "uefi-arm64")
+EDITIONS = ("bios-x86", "metal-x86_64", "metal-arm64", "metal-riscv64", "uefi-x86_64", "uefi-arm64", "uefi-riscv64")
 if NAME not in EDITIONS:
     raise SystemExit(f"ZDOS_EDITION={EDITION} ZDOS_ARCH={ARCH}: no such edition (have {', '.join(EDITIONS)})")
 
@@ -65,7 +65,7 @@ UEFI_SYSTEM_IMG = os.path.join(BUILD, "uefi-x86_64", "system.img")
 METAL_SYSTEM_IMG = os.path.join(BUILD, "metal-x86_64", "system.img")
 if EDITION in ("metal", "uefi"):
     # Disks: 0 the system disk (NVMe), 1 the test disk (x86: AHCI,
-    # ARM64: virtio); no floppy, no data disk. C: Minix, the ESP no
+    # others: virtio); no floppy, no data disk. C: Minix, the ESP no
     # letter: the test disk's volumes from D:
     FLOPPY_DISK, SYSTEM_DISK, DATA_DISK, TEST_DISK = None, 0, None, 1
     TEST_LETTER = "D"
@@ -122,7 +122,12 @@ def arm_machine():
     return ["-accel", a, "-machine", machine, "-cpu", "host"]
 
 
-ACCEL = "tcg" if EDITION == "bios" else accel("arm64" if ARCH == "arm64" else "x86")
+def riscv_machine():
+    # RISC-V's, always emulated, as run-metal-riscv64.sh:
+    return ["-accel", "tcg", "-machine", "virt,aia=aplic-imsic", "-cpu", "rv64,v=on"]
+
+
+ACCEL = "tcg" if EDITION == "bios" else accel({"arm64": "arm64", "riscv64": "riscv64"}.get(ARCH, "x86"))
 # Emulated, the UEFI and metal editions are slower: waits and limits
 # scale by SLOW (BIOS's are for emulation already).
 SLOW = 1 if EDITION == "bios" or ACCEL in ("kvm", "hvf") else int(os.environ.get("ZDOS_SLOW", "3"))
@@ -177,9 +182,38 @@ def aavmf():
                      "ARM64 UEFI firmware (edk2-aarch64 / qemu-efi-aarch64; macOS: brew install qemu)")
 
 
+def riscv_firmware():
+    # RISC-V's, as run-metal-riscv64.sh finds it (pflash code and settings):
+    dirs = ("/usr/share/edk2/riscv", "/usr/share/qemu-efi-riscv64", os.path.join(ROOT, "firmware"))
+    q = os.path.join(brew(), "share", "qemu")
+    return _firmware([(os.path.join(dirs[0], "RISCV_VIRT_CODE.qcow2"), os.path.join(dirs[0], "RISCV_VIRT_VARS.qcow2"))] +
+                     [(os.path.join(d, f"RISCV_VIRT_CODE.{x}"), os.path.join(d, f"RISCV_VIRT_VARS.{x}")) for d in dirs[1:]
+                      for x in ("fd", "qcow2")] +
+                     [(os.path.join(q, "edk2-riscv-code.fd"), os.path.join(q, "edk2-riscv-vars.fd"))],
+                     "RISC-V UEFI firmware (edk2-riscv64 / qemu-efi-riscv64; macOS: brew install qemu)")
+
+
+def virt_qemu(arch):
+    # QEMU with the "virt" machine of arm64 or riscv64:
+    if arch == "riscv64":
+        return ["qemu-system-riscv64", *riscv_machine()]
+    return ["qemu-system-aarch64", *arm_machine()]
+
+
+def firmware(arch):
+    # (code, settings) of arm64's, riscv64's, else x86_64's:
+    return {"arm64": aavmf, "riscv64": riscv_firmware}.get(arch, ovmf)()
+
+
+def flash_args(code, own):
+    # The firmware and its settings (own: a copy) as pflash drives:
+    kind = "qcow2" if code.endswith(".qcow2") else "raw"
+    return ["-drive", f"if=pflash,format={kind},readonly=on,file={code}", "-drive", f"if=pflash,format={kind},file={own}"]
+
+
 def build_step(name=NAME):
     # zig build <step> for an edition:
-    return {"bios-x86": "x86", "metal-x86_64": "x86_64", "metal-arm64": "arm64"}.get(name, name)
+    return {"bios-x86": "x86", "metal-x86_64": "x86_64", "metal-arm64": "arm64", "metal-riscv64": "riscv64"}.get(name, name)
 
 
 def next_letter(letter, n=1):
@@ -219,7 +253,7 @@ def require_system():
         require(SYSTEM_IMG, DATA_IMG, FLOPPY_IMG)
         return
     require(EDITION_SYSTEM_IMG, hint=f"build it first: zig build {build_step()}")
-    aavmf() if ARCH == "arm64" else ovmf()
+    firmware(ARCH)
     system_copy()
 
 
@@ -247,19 +281,17 @@ def card_args(card, wav=None):
 
 
 def edition_args(sock, test=None, test_snapshot=False, audio=SILENT):
-    # Metal and UEFI, x86_64 or ARM64, as their run-*.sh: the system
-    # disk (a snapshot of the copy) on NVMe, the test disk (x86: AHCI,
-    # ARM64: virtio), a USB keyboard for sendkey and a mouse (metal x86:
-    # no 8042; UEFI x86: the firmware's PS/2 ones).
+    # Metal and UEFI, as their run-*.sh: the system disk (a snapshot
+    # of the copy) on NVMe, the test disk (x86: AHCI, others: virtio),
+    # a USB keyboard for sendkey and a mouse (metal x86: no 8042;
+    # UEFI x86: the firmware's PS/2 ones).
     own = os.path.join(os.path.dirname(sock), f"VARS-{NAME}.fd")
     os.makedirs(os.path.dirname(own), exist_ok=True)
-    if ARCH == "arm64":
-        code, settings = aavmf()
-        args = ["qemu-system-aarch64", *arm_machine(), "-device", "ramfb", "-device", "qemu-xhci", "-device", "usb-kbd",
-                "-device", "usb-mouse"]
+    code, settings = firmware(ARCH)
+    if ARCH in ("arm64", "riscv64"):
+        args = [*virt_qemu(ARCH), "-device", "ramfb", "-device", "qemu-xhci", "-device", "usb-kbd", "-device", "usb-mouse"]
         test_device = ["-device", "virtio-blk-pci,drive=test0"]
     else:
-        code, settings = ovmf()
         args = ["qemu-system-x86_64", *x86_accel(), "-vga", "std"]
         if EDITION == "metal":
             args += ["-machine", "q35,i8042=off", "-device", "qemu-xhci", "-device", "usb-kbd", "-device", "usb-mouse"]
@@ -269,8 +301,7 @@ def edition_args(sock, test=None, test_snapshot=False, audio=SILENT):
     shutil.copyfile(settings, own)
     args += [
         "-smp", "2", "-m", "512M",
-        "-drive", f"if=pflash,format=raw,readonly=on,file={code}",
-        "-drive", f"if=pflash,format=raw,file={own}",
+        *flash_args(code, own),
         "-drive", f"file={system_copy()},if=none,id=nvme0,format=raw,snapshot=on",
         "-device", "nvme,serial=ZDOS0001,drive=nvme0,bootindex=0",
         "-display", "none", "-rtc", "base=localtime", "-net", "none",

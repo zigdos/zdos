@@ -13,7 +13,8 @@ case $arch in
     x86 | i386 | i686) arch=x86 ;;
     x86_64 | amd64) arch=x86_64 ;;
     arm64 | aarch64) arch=arm64 ;;
-    *) echo "zdos-stubs: unknown CPU $arch (x86, x86_64, arm64)" >&2; exit 1 ;;
+    riscv64 | riscv) arch=riscv64 ;;
+    *) echo "zdos-stubs: unknown CPU $arch (x86, x86_64, arm64, riscv64)" >&2; exit 1 ;;
 esac
 [ $# -eq 3 ] || { echo "usage: zdos-stubs [--arch=CPU] NAME LIST libNAME.a" >&2; exit 1; }
 name=$1 list=$2 out=$3

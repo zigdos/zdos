@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SheenBidi: SHNBIDI.ZDL, FriBidi's functions on it (fribidi_sheen.c),
 # their header (fribidi.h) and libsheenbidi.a, the stubs.
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 # Sources: ../SheenBidi (SHEENBIDI_SRC=...), only read.
 # Built in build/sheenbidi.
 source "$(dirname "$0")/../../common.sh"

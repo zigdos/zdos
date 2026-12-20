@@ -24,5 +24,5 @@ long double acoshl(long double x)
 	/* 0x1p32 <= x or nan */
 	return logl(x) + 0.693147180559945309417232121458176568L;
 }
-/* ZDOS: 128-bit long double (ARM64) is FreeBSD's, e_acoshl.c */
+/* ZDOS: 128-bit long double (ARM64, RISC-V) is FreeBSD's, e_acoshl.c */
 #endif

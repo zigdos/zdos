@@ -40,6 +40,7 @@ pub fn sizeText(buf: []u8, n: u64) []const u8 {
 
 pub const cpu_kind = switch (builtin.cpu.arch) {
     .aarch64 => "ARM64",
+    .riscv64 => "RISC-V",
     .x86_64 => "x86-64",
     else => "x86",
 };

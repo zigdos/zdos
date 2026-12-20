@@ -6,7 +6,8 @@
 - [ ] `fork` for forking servers (after memory protection).
 - [ ] Per-task variables.
 - [ ] Smaller stacks, for mcrocontroller editions.
-- [ ] Random bytes from ZDOS where the CPU has no RDRAND.
+- [x] Random bytes from ZDOS where the CPU has no RDRAND.
+- [x] Time from the network (NTP).
 - [ ] Timezones support.
 - [ ] ACPI power off and restart on Metal and BIOS without APM.
 - [x] Shared library code (partial).
@@ -16,7 +17,7 @@
 - [ ] BIOS: Run DOS programs and games on the real CPU - under question.
 - [ ] Run programs compiled for some other OS.
 - [x] `GROUPADD`, `GROUPDEL`.
-- [ ] Real and retro hardware tests: Pentium II / III / IV; ARM64; network cards, HDA codecs, USB hubs.
+- [ ] Real and retro hardware tests: Pentium II / III / IV; ARM64; RISC-V; network cards, HDA codecs, USB hubs.
 - [ ] `/dev` as a folder (`ls /dev`).
 - [ ] Power saving: CPU, screen, battery indicator, chips.
 
@@ -30,7 +31,7 @@
 ## Audio
 - [x] Several programs mixing (music in a background tab).
 - [x] Sound for Doom.
-- [ ] virtio-sound (ARM64 on QEMU); ES1370 / ES1371, Trident.
+- [ ] virtio-sound (ARM64, RISC-V on QEMU); ES1370 / ES1371, Trident.
 - [x] HDA on real machines: Realtek ALC, headphone jacks.
 - [ ] HDA quirks: GPIO amplifiers, pin fixups.
 - [x] Sound recording.
@@ -43,11 +44,13 @@
 - [ ] ISO 9660 with Joliet and Rock Ridge, read only, with ATAPI for real drives.
 - [x] ZFS filesystem simplified support.
 - [ ] GPT disk (partition) editor in FDISK (or GDISK).
-- [ ] SD cards (Raspberry Pi).
+- [x] SD cards and eMMC.
+- [ ] SD cards: plugging in while ZDOS runs, faster modes.
 
 ## Network
 - [ ] IPv6.
-- [ ] RPi 4's GENET.
+- [x] Ethernet of Raspberry Pi 4, JH7110, K1, and K3.
+- [ ] Ethernet of TH1520 and Allwinner D1.
 - [x] RTL8168 interrupts on real cards tests.
 - [ ] Sockets as standard streams.
 - [ ] Virtio and Amazon ENA driver tests on Cloud VMs and EC2 instance.
@@ -88,7 +91,7 @@
 - [ ] Antivirus.
 
 ## Platforms
-- [ ] RISC-V UEFI edition.
-- [ ] RISC-V Metal edition.
+- [x] RISC-V UEFI edition.
+- [x] RISC-V Metal edition.
 - [ ] ESP32 mini edition.
 - [ ] STM32 mini edition.

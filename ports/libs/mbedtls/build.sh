@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Mbed TLS 4 (curl's TLS): libmbedtls.a, libmbedx509.a,
 # libmbedcrypto.a and the headers in sdk-ports.
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 # Sources: MBEDTLS_SRC=..., unchanged. ZDOS's settings are appended to
 # the two config headers in build/mbedtls/include, which go before the
 # tree's, so programs see the library's configuration.

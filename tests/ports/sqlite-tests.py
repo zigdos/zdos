@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SQLite on ZDOS: SQLTEST and the sqlite3 shell on SQLDISK (FAT16) and
 # SQLEXT (ext2), then SQLTEST CRASH with the power pulled mid-commit;
-# after it CHKEXT2 -F on SQLEXT, a restart and SQLTEST CHECK. The
-# host's SQLite checks the databases too.
+# after it CHKEXT2 -F on SQLEXT, a restart, SQLTEST CHECK, and CHKDSK
+# -F on SQLDISK. The host's SQLite checks the databases too.
 #   sqlite-tests.py [EDITION...]   default from ZDOS_EDITION /
 #   ZDOS_ARCH (tests/common.py), metal x86_64:
 #   ZDOS_EDITION=uefi ZDOS_ARCH=x86_64 python3 tests/ports/sqlite-tests.py
@@ -24,11 +24,13 @@ EXT_OFFSET = MB  # the ext2 partition starts at 1 MiB
 CRASH_SECONDS = 30
 
 EDITIONS = {
-    # name: (build folder, arm64)
+    # name: (build folder, "arm64" or "riscv64": QEMU's virt machine)
     "metal-x86_64": ("metal-x86_64", False),
     "uefi-x86_64": ("uefi-x86_64", False),
-    "metal-arm64": ("metal-arm64", True),
-    "uefi-arm64": ("uefi-arm64", True),
+    "metal-arm64": ("metal-arm64", "arm64"),
+    "uefi-arm64": ("uefi-arm64", "arm64"),
+    "metal-riscv64": ("metal-riscv64", "riscv64"),
+    "uefi-riscv64": ("uefi-riscv64", "riscv64"),
     "bios-x86": ("bios-x86", False),
 }
 
@@ -40,9 +42,6 @@ SELECT name, n * 2 FROM fruit ORDER BY n DESC;
 SELECT 'total', sum(n) FROM fruit;
 """
 SHELL_WANT = ["fruit", "plum|14", "pear|10", "apple|6", "total|15"]
-
-
-aavmf = common.aavmf
 
 
 def make_disks(d):
@@ -62,7 +61,7 @@ def make_disks(d):
 
 
 def qemu(edition, d, sock, system, fat, ext):
-    folder, arm = EDITIONS[edition]
+    folder, virt = EDITIONS[edition]
     serial = ["-serial", f"file:{os.path.join(d, 'serial.txt')}", "-monitor", f"unix:{sock},server,nowait"]
     if edition == "bios-x86":
         return ["qemu-system-i386", "-machine", "pc", "-cpu", "pentium3", "-smp", "2", "-m", "256M",
@@ -70,13 +69,12 @@ def qemu(edition, d, sock, system, fat, ext):
                 "-drive", f"file={fat},format=raw,if=ide,index=1",
                 "-drive", f"file={ext},format=raw,if=ide,index=2",
                 "-boot", "c", "-display", "none", "-rtc", "base=localtime", "-nic", "none"] + serial
-    code, settings = aavmf() if arm else common.ovmf()
+    code, settings = common.firmware(virt)
     own = os.path.join(d, "VARS.fd")
     if not os.path.exists(own):
         shutil.copyfile(settings, own)
     base = [
-        "-drive", f"if=pflash,format=raw,readonly=on,file={code}",
-        "-drive", f"if=pflash,format=raw,file={own}",
+        *common.flash_args(code, own),
         "-drive", f"file={system},if=none,id=nvme0,format=raw",
         "-device", "nvme,serial=ZDOS0001,drive=nvme0,bootindex=0",
         "-device", "qemu-xhci", "-device", "usb-kbd",
@@ -84,9 +82,9 @@ def qemu(edition, d, sock, system, fat, ext):
         "-drive", f"file={ext},if=none,id=sqlext,format=raw",
         "-display", "none", "-rtc", "base=localtime", "-nic", "none",
     ] + serial
-    if arm:
+    if virt:
         gfx = ["-device", "ramfb"] if edition.startswith("metal") else ["-device", "virtio-gpu-pci"]
-        return (["qemu-system-aarch64", *common.arm_machine(), "-smp", "2", "-m", "512M"]
+        return ([*common.virt_qemu(virt), "-smp", "2", "-m", "512M"]
                 + gfx + base + ["-device", "usb-storage,drive=sqldisk", "-device", "usb-storage,drive=sqlext"])
     return (["qemu-system-x86_64", *common.x86_accel(), "-machine", "q35", "-smp", "2", "-m", "512M", "-vga", "std",
              "-device", "ide-hd,drive=sqldisk,bus=ide.1", "-device", "ide-hd,drive=sqlext,bus=ide.2"] + base)
@@ -115,12 +113,12 @@ def run_edition(edition):
     d = os.path.join(OUT, edition)
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
-    folder, arm = EDITIONS[edition]
+    folder, virt = EDITIONS[edition]
     system = os.path.join(d, "system.img")
     shutil.copyfile(os.path.join(common.BUILD, folder, "system.img"), system)
     fat, ext = make_disks(d)
     sock = os.path.join(d, "monitor.sock")
-    boot = 60 if arm else 20 if edition == "bios-x86" else 35
+    boot = 60 if virt else 20 if edition == "bios-x86" else 35
 
     def has(name, marker):
         return lambda: marker in (mread(fat, name) or b"")
@@ -160,6 +158,11 @@ def run_edition(edition):
     steps = (common.command("SQLTEST CHECK", 5)
              + [("until", has("CHECK.LOG", b"# SQLTEST:"), 300), ("wait", 2),
                 ("shot", "check", "SQLTEST CHECK after the power failure")]
+             # FAT has no journal: the power can go between taking
+             # clusters and the folder entry that names them. The
+             # questions as above:
+             + common.command(f"CHKDSK {fat_at}: -F", 15) + common.answer("Y", 15) + common.answer("N", 3)
+             + [("shot", "chkdsk", "CHKDSK -F: no errors, or lost clusters freed")]
              + common.command("SHUTDOWN", 15))
     try:
         common.run_qemu(qemu(edition, d, sock, system, fat, ext), steps, d, sock, boot_wait=boot)
@@ -239,10 +242,8 @@ def check(edition, d, fat, ext, seconds, cut_mid_change):
                        f"counter {counter}, rows {rows}, last {last}")
             db.close()
 
-    # For the report: a FAT volume cut mid-write may need CHKDSK, which is
-    # no SQLite failure:
     r = subprocess.run(["fsck.fat", "-n", fat], capture_output=True, text=True)
-    result("SQLDISK's FAT after the power failure (fsck.fat -n)", r.returncode == 0,
+    result("SQLDISK's FAT after the power failure and CHKDSK -F (fsck.fat -n)", r.returncode == 0,
            (r.stdout + r.stderr).strip().splitlines()[-1] if r.returncode else "")
 
     passed = sum(1 for r in results if r[1])

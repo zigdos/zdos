@@ -166,7 +166,7 @@ fn biosImages() void {
 //   p1 EFI System Partition (FAT32), only \EFI\BOOT -> no letter
 //   p2 Minix V3 -> C:
 fn uefiImage(e: []const u8) void {
-    const boot = if (std.mem.endsWith(u8, e, "x86_64")) "BOOTX64.EFI" else "BOOTAA64.EFI";
+    const boot = if (std.mem.endsWith(u8, e, "x86_64")) "BOOTX64.EFI" else if (std.mem.endsWith(u8, e, "riscv64")) "BOOTRISCV64.EFI" else "BOOTAA64.EFI";
     const p1 = fmt("build/{s}/p1.img", .{e});
     const p2 = fmt("build/{s}/p2.mfs", .{e});
     const system_size_mib = system_partition_size_mib;
@@ -226,7 +226,7 @@ fn testDisks(e: []const u8) void {
             .{ .start = 2048, .size = 32768, .image = p3, .mbr_type = 0x06 },
         });
     }
-    if (eql(e, "uefi-arm64") or eql(e, "metal-arm64")) {
+    if (std.mem.endsWith(u8, e, "arm64") or std.mem.endsWith(u8, e, "riscv64")) {
         // data.img (GPT):
         mkext2(p1, "DATA", 64 * 1024);
         partitions.gpt(fmt("build/{s}/data.img", .{e}), 66, &.{
@@ -250,13 +250,14 @@ fn mkext2(img: []const u8, label: []const u8, kib: u32) void {
 fn release(version: []const u8, rpi4_firmware: []const u8) void {
     var sums = std.ArrayList(u8).init(files.gpa);
 
-    for ([_][]const u8{ "metal-x86_64", "metal-arm64", "bios-x86", "uefi-x86_64", "uefi-arm64" }) |e| {
+    for ([_][]const u8{ "metal-x86_64", "metal-arm64", "metal-riscv64", "bios-x86", "uefi-x86_64", "uefi-arm64", "uefi-riscv64" }) |e| {
         const dir = fmt("dist/zdos-{s}-{s}", .{ version, e });
         files.remove(dir);
         files.copy(fmt("run-{s}.sh", .{e}), fmt("{s}/run-{s}.sh", .{ dir, e }));
         files.copy(fmt("build/{s}/system.img", .{e}), fmt("{s}/zdos-{s}.img", .{ dir, e }));
         if (std.mem.endsWith(u8, e, "x86_64")) firmware.qemu("x86_64", fmt("{s}/firmware", .{dir}));
         if (std.mem.endsWith(u8, e, "arm64")) firmware.qemu("arm64", fmt("{s}/firmware", .{dir}));
+        if (std.mem.endsWith(u8, e, "riscv64")) firmware.qemu("riscv64", fmt("{s}/firmware", .{dir}));
         zip(dir, &sums);
     }
 
@@ -275,8 +276,10 @@ const Stick = struct { name: []const u8, edition: []const u8, boot: []const u8, 
 const sticks = [_]Stick{
     .{ .name = "metal-x86_64", .edition = "metal-x86_64", .boot = "BOOTX64.EFI", .pi = false },
     .{ .name = "metal-rpi4u", .edition = "metal-arm64", .boot = "BOOTAA64.EFI", .pi = true },
+    .{ .name = "metal-riscv64", .edition = "metal-riscv64", .boot = "BOOTRISCV64.EFI", .pi = false },
     .{ .name = "uefi-x86_64", .edition = "uefi-x86_64", .boot = "BOOTX64.EFI", .pi = false },
     .{ .name = "uefi-rpi4u", .edition = "uefi-arm64", .boot = "BOOTAA64.EFI", .pi = true },
+    .{ .name = "uefi-riscv64", .edition = "uefi-riscv64", .boot = "BOOTRISCV64.EFI", .pi = false },
 };
 
 fn stickFolder(dir: []const u8, st: Stick, rpi4_firmware: ?[]const u8) void {

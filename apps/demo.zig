@@ -1264,7 +1264,7 @@ fn testScreen() void {
     expectError(gfx.beginDosAspect(0, 200), error.InvalidArgument, "4:3 graphics of width 0");
 }
 
-// On qemu: -machine pcspk-audiodev=; ARM64 has no speaker.
+// On qemu: -machine pcspk-audiodev=; only PCs have a speaker.
 fn testSound() void {
     section("Sound");
     const start = zdos.millis();

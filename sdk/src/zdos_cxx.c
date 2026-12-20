@@ -99,7 +99,7 @@ void zdos_cxx_delete_array_sized_al(void *p, size_t size, size_t align) { (void)
 void zdos_cxx_delete_al_nothrow(void *p, size_t align, const void *tag) { (void)align; (void)tag; free(p); }
 void zdos_cxx_delete_array_al_nothrow(void *p, size_t align, const void *tag) { (void)align; (void)tag; free(p); }
 
-/* Static locals: guard byte 0 is "done" (bit 0 as ARM64 tests it),
+/* Static locals: guard byte 0 is "done" (bit 0 as ARM64 and RISC-V test it),
    byte 1 "being made". One recursive lock, held while a constructor
    runs, so one that makes other static locals works. */
 

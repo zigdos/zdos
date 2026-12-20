@@ -4,7 +4,7 @@
 # C:\PROGRAMS\7-Zip, a shortcut in the menu's Programs.
 # 7-Zip's nmake makefile gives the sources and flags (sources.py);
 # its .rc goes through zdos-rc.
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 source "$(dirname "$0")/../../common.sh"
 PORT=$ZIGDOS/ports/tools/7-Zip
 SEVENZIP_SRC=${SEVENZIP_SRC:-$SRC_ROOT/7z}

@@ -3,17 +3,17 @@
 `MICROPYTHON.APP` is MicroPython 1.29 with its own ZDOS port, `ports/zdos`, built with the SDK. The port started as a copy of MicroPython's `minimal` port (its unused STM32 files are still there). No MicroPython file outside `ports/zdos` is changed.
 
 ```sh
-ports/coding/micropython/build.sh             # all three editions
-ports/coding/micropython/build.sh x86         # one: x86 (BIOS), x86_64, arm64
+ports/coding/micropython/build.sh             # all editions
+ports/coding/micropython/build.sh x86         # one: x86 (BIOS), x86_64, arm64, riscv64
 ```
 
-The sources are `../micropython` next to the ZDOS folder (`MICROPYTHON=` moves it). The build script copies `zdos/` into the checkout as `ports/zdos` (only changed files), builds there with `make` (objects in `ports/zdos/build-<arch>/`), and puts `micropython.app` into `build/<edition>/APPS_3RD/` (for x86-64 and ARM64 both the UEFI and the metal edition's); the next `zig build` puts it into `C:\APPS`. The version for ZDOS is taken from `py/mpconfig.h`.
+The sources are `../micropython` next to the ZDOS folder (`MICROPYTHON=` moves it). The build script copies `zdos/` into the checkout as `ports/zdos` (only changed files), builds there with `make` (objects in `ports/zdos/build-<arch>/`), and puts `micropython.app` into `build/<edition>/APPS_3RD/` (for x86-64, ARM64, and RISC-V both the UEFI and the metal edition's); the next `zig build` puts it into `C:\APPS`. The version for ZDOS is taken from `py/mpconfig.h`.
 
 On ZDOS, `MICROPYTHON` starts the REPL and `MICROPYTHON SCRIPT.PY a b` runs a script; its exit status is the ERRORLEVEL.
 
 ## Status
 
-- [x] Builds for all three editions.
+- [x] Builds for all editions.
 - [x] Runs on ZDOS: the REPL, scripts, files and folders, Ctrl+C; the garbage-collector stress test `scripts/gcstress.py` (`C:\SCRIPTS\GCSTRESS.PY`) passes on all editions.
 - [ ] MicroPython's own test suite (`tests/`) not run yet.
 

@@ -547,7 +547,7 @@ typedef union _RTL_RUN_ONCE { PVOID Ptr; } INIT_ONCE, *PINIT_ONCE, *LPINIT_ONCE,
 #define RTL_SRWLOCK_INIT SRWLOCK_INIT
 typedef BOOL(WINAPI *PINIT_ONCE_FN)(PINIT_ONCE, PVOID, PVOID *);
 typedef struct _SLIST_ENTRY { struct _SLIST_ENTRY *Next; } SLIST_ENTRY, *PSLIST_ENTRY;
-#if defined(__x86_64__) || defined(__aarch64__)
+#if defined(__x86_64__) || defined(__aarch64__) || defined(__riscv)
 typedef struct __attribute__((aligned(16))) _SLIST_HEADER { ULONGLONG Alignment, Region; } SLIST_HEADER, *PSLIST_HEADER;
 #else
 typedef union _SLIST_HEADER { ULONGLONG Alignment; struct { SLIST_ENTRY Next; WORD Depth, Sequence; }; } SLIST_HEADER, *PSLIST_HEADER;

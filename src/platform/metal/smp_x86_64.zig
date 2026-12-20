@@ -214,7 +214,7 @@ pub fn startAll(add: *const fn (hw_id: u64) ?smp.Started) void {
         const apic = id orelse continue;
         if (apic == main_apic) continue;
         const s = add(apic) orelse break;
-        startOne(apic, s);
+        if (!startOne(apic, s)) break;
     }
 }
 
@@ -223,9 +223,11 @@ fn offsetOf(sym: *const u8) u32 {
 }
 
 // INIT, 10 ms, startup IPI twice (vector:
-// the stub's page number); then up to 100 ms for
-// the core to report (smp.coreOnline)
-fn startOne(apic: u32, s: smp.Started) void {
+// the stub's page number); then up to a second for
+// the core to report (smp.coreOnline). False: it may still
+// come, so its number and stack stay its own, and no more
+// cores are started.
+fn startOne(apic: u32, s: smp.Started) bool {
     field(u64, &zdos_ap_stack).* = s.stack_top;
     field(u64, &zdos_ap_index).* = s.index;
     asm volatile ("mfence" ::: "memory");
@@ -235,11 +237,12 @@ fn startOne(apic: u32, s: smp.Started) void {
     cpu.sendIpi(apic, 0x4600 | vector); // startup
     clock.delayUs(200);
     cpu.sendIpi(apic, 0x4600 | vector);
-    const until = clock.millis() + 100;
+    const until = clock.millis() + 1000;
     while (clock.millis() < until) {
-        if (smp.onlineCount() > s.index) return;
+        if (smp.onlineCount() > s.index) return true;
         std.atomic.spinLoopHint();
     }
+    return false;
 }
 
 // A new core, on its stack with core 0's tables, GDT and IDT:

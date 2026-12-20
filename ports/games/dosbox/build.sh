@@ -2,7 +2,7 @@
 # DOSBox 0.74-3: DOSBOX.APP. A copy of DOSBox's sources (DOSBOX_SRC=...)
 # in build/dosbox/tree gets dosbox-zdos.patch and config.h, on ZDOS's
 # partial SDL 1.2.
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 source "$(dirname "$0")/../../common.sh"
 PORT=$ZIGDOS/ports/games/dosbox
 DOSBOX_SRC=${DOSBOX_SRC:-$SRC_ROOT/dosbox}

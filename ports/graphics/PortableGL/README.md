@@ -4,8 +4,8 @@
 
 ```sh
 ports/graphics/PortableGL/build.sh                  # the header
-ports/graphics/PortableGL/build.sh --demos          # also the demos, all three CPUs
-ports/graphics/PortableGL/build.sh --demos x86_64   # one or more: x86, x86_64, arm64
+ports/graphics/PortableGL/build.sh --demos          # also the demos, all CPUs
+ports/graphics/PortableGL/build.sh --demos x86_64   # one or more: x86, x86_64, arm64, riscv64
 ```
 
 Sources: `$ZDOS_PORTS_SRC/PortableGL` (`../PortableGL` when that variable is unset; `PORTABLEGL_SRC=...`), used as they are; demos are built into `build/PortableGL/<arch>/` (`PORTABLEGL_BUILD=...`).

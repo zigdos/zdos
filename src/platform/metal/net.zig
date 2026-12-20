@@ -5,9 +5,10 @@
 // Amazon ENA (drivers/net/ena.zig, polled).
 // Interrupts by MSI-X / MSI where the card
 // has them (QEMU's e1000 doesn't: then the
-// network task looks every 2 ms); on ARM64
-// core 0 takes them for the network core.
+// network task looks every 2 ms); on ARM64 and RISC-V
+// core 0 may take them for the network core.
 const std = @import("std");
+const builtin = @import("builtin");
 const platform = @import("../../platform.zig");
 const pci = @import("../../drivers/pcie/pci.zig");
 const e1000 = @import("../../drivers/net/e1000.zig");
@@ -87,11 +88,11 @@ pub fn start(i: usize, how: platform.NetInterrupt) ?platform.NetCard {
     pci.enableBusMasterInSegment(d.segment, d.bus, d.slot, d.func);
     switch (f.kind) {
         .e1000 => {
-            const mem = memory.allocPages(e1000.pages, false) orelse return null;
+            const mem = memory.allocDma(e1000.pages) orelse return null;
             nics[i] = .{ .e1000 = .{ .base = @intCast(d.bar0), .is_82574 = d.device_id == 0x10D3 } };
             const nic = &nics[i].e1000;
             nic.init(mem, &clock.delayUs) catch {
-                memory.freePages(mem, e1000.pages);
+                memory.freeDma(mem, e1000.pages);
                 return null;
             };
             started[i] = true;
@@ -105,14 +106,16 @@ pub fn start(i: usize, how: platform.NetInterrupt) ?platform.NetCard {
             };
         },
         .virtio => {
-            const mem = memory.allocPages(vnet.pages, false) orelse return null;
+            const mem = memory.allocDma(vnet.pages) orelse return null;
             nics[i] = .{ .virtio = .{ .dev = .{ .regs = f.regs } } };
             const nic = &nics[i].virtio;
-            // Its message before the queues are
-            // made with it (virtio has only MSI-X)
-            const msix = pci.getMsixInfo(d.segment, d.bus, d.slot, d.func) != null and attach(d, how, &nics[i]);
-            nic.init(mem, &clock.delayUs, if (msix) 0 else virtio.no_vector) catch {
-                memory.freePages(mem, vnet.pages);
+            // Its message before the queues are made with it
+            // (virtio has only MSI-X, or the wired one)
+            const wired = msi.wired(d) and f.regs.isr != 0;
+            const msix = pci.getMsixInfo(d.segment, d.bus, d.slot, d.func) != null and !msi.wired(d);
+            const on = (wired or msix) and attach(d, how, &nics[i]);
+            nic.init(mem, &clock.delayUs, if (!on) virtio.no_vector else if (wired) virtio.wired_line else 0) catch {
+                memory.freeDma(mem, vnet.pages);
                 return null;
             };
             started[i] = true;
@@ -125,13 +128,13 @@ pub fn start(i: usize, how: platform.NetInterrupt) ?platform.NetCard {
             };
         },
         .ena => {
-            const mem = memory.allocPages(ena.pages, false) orelse return null;
+            const mem = memory.allocDma(ena.pages) orelse return null;
             // The revision's bit 0: registers read directly, not through DMA
             const revision: u8 = @truncate(pci.pciReadConfigDwordInSegment(d.segment, d.bus, d.slot, d.func, 0x08));
             nics[i] = .{ .ena = .{ .base = @intCast(d.bar0), .mem_bar = @intCast(d.readBar(ena.mem_bar_index)), .revision = revision } };
             const nic = &nics[i].ena;
             nic.init(mem, &clock.delayUs) catch |err| {
-                memory.freePages(mem, ena.pages);
+                memory.freeDma(mem, ena.pages);
                 var buf: [64]u8 = undefined;
                 console.write(std.fmt.bufPrint(&buf, "Amazon ENA: not started ({s})\n", .{@errorName(err)}) catch return null);
                 return null;
@@ -163,15 +166,23 @@ pub fn acknowledge() void {
 
 fn onInterrupt(ctx: ?*anyopaque) void {
     const nic: *Nic = @ptrCast(@alignCast(ctx.?));
-    if (nic.* == .e1000) nic.e1000.acknowledge();
+    quiet(nic);
     platform.io.signal(&event);
 }
 
-// On core 0, for the network core (ARM64):
+// On core 0, for the network core (ARM64, RISC-V):
 fn onRelay(ctx: ?*anyopaque) void {
     const nic: *Nic = @ptrCast(@alignCast(ctx.?));
-    if (nic.* == .e1000) nic.e1000.acknowledge();
+    quiet(nic);
     platform.net_core.wake();
+}
+
+fn quiet(nic: *const Nic) void {
+    switch (nic.*) {
+        .e1000 => |*n| n.acknowledge(),
+        .virtio => |*n| if (builtin.cpu.arch == .riscv64) n.dev.acknowledge(),
+        .ena => {},
+    }
 }
 
 pub fn send(i: usize, frame: []const u8) bool {

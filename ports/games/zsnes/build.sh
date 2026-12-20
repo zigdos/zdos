@@ -4,7 +4,7 @@
 # SDL3/SDL.h here; parsegen.py (python3) makes the .psr tables. x86
 # (BIOS) builds unix/sw_draw_vga.c instead of unix/sw_draw.c: the latter
 # with zsnes-zdos-vga.patch (VGA mode 13h, without VESA).
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 source "$(dirname "$0")/../../common.sh"
 PORT=$ZIGDOS/ports/games/zsnes
 ZSNES_SRC=${ZSNES_SRC:-$SRC_ROOT/zsnes}

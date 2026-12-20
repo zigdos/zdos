@@ -3,8 +3,8 @@
 7-Zip 26.06's console program `7zz` with all its formats: `C:\APPS\7ZZ.APP`. It packs and unpacks 7z, zip, gzip, bzip2, xz, tar and wim, and unpacks many more (RAR, zstd, cab, iso, arj, lzh, rpm, deb, dmg ...).
 
 ```sh
-ports/tools/7z/build.sh             # all three CPUs
-ports/tools/7z/build.sh x86_64      # one or more: x86, x86_64, arm64
+ports/tools/7z/build.sh             # all CPUs
+ports/tools/7z/build.sh x86_64      # one or more: x86, x86_64, arm64, riscv64
 zig build                           # puts it onto drive C:
 ```
 

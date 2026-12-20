@@ -372,3 +372,27 @@
  #ifdef _WIN32
  #include <windows.h>
  #include "compat/w32dlfcn.h"
+--- a/libavutil/riscv/cpu.c
++++ b/libavutil/riscv/cpu.c
+@@ -27,6 +27,9 @@
+ #include "libavutil/macros.h"
+ #include "libavutil/log.h"
+ #include "config.h"
++#ifdef __zdos__
++#include "zdos.h"
++#endif
+ 
+ #if HAVE_GETAUXVAL || HAVE_ELF_AUX_INFO
+ #include <sys/auxv.h>
+@@ -52,6 +55,11 @@
+ int ff_get_cpu_flags_riscv(void)
+ {
+     int ret = 0;
++#ifdef __zdos__
++    if (zdos != NULL && (zdos->system->cpu_features() & ZDOS_CPU_RISCV_V))
++        ret |= AV_CPU_FLAG_RVV_I32 | AV_CPU_FLAG_RVV_I64
++             | AV_CPU_FLAG_RVV_F32 | AV_CPU_FLAG_RVV_F64;
++#endif
+ #if HAVE_SYS_HWPROBE_H || HAVE_ASM_HWPROBE_H
+     struct riscv_hwprobe pairs[] = {
+         { RISCV_HWPROBE_KEY_BASE_BEHAVIOR, 0 },

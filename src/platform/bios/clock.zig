@@ -92,6 +92,7 @@ pub fn now() ?platform.DateTime {
 }
 
 pub fn set(dt: platform.DateTime) bool {
-    defer wallclock.forget();
-    return cmos.set(dt);
+    if (!cmos.set(dt)) return false;
+    wallclock.forget();
+    return true;
 }

@@ -20,6 +20,8 @@ pub const f_version_1: u64 = 1 << 32;
 pub const f_access_platform: u64 = 1 << 33; // fine: no IOMMU, addresses are physical
 
 pub const no_vector = 0xFFFF;
+// For setupQueue: the wired interrupt (Device.acknowledge)
+pub const wired_line = 0xFFFE;
 
 // The common configuration's registers
 const c_dfselect = 0x00;
@@ -51,6 +53,8 @@ pub inline fn barrier() void {
         asm volatile ("mfence" ::: "memory");
     } else if (comptime builtin.cpu.arch.isAARCH64()) {
         asm volatile ("dmb sy" ::: "memory");
+    } else if (comptime builtin.cpu.arch == .riscv64) {
+        asm volatile ("fence" ::: "memory");
     } else {
         asm volatile ("" ::: "memory");
     }
@@ -184,6 +188,11 @@ pub const Device = struct {
         self.setStatus(status_ack | status_driver | status_features_ok | status_driver_ok);
     }
 
+    // The wired interrupt ends as the device's status is read
+    pub fn acknowledge(self: *const Device) void {
+        if (self.regs.isr != 0) _ = read8(self.regs.isr);
+    }
+
     pub fn fail(self: *const Device) void {
         self.setStatus(status_failed);
     }
@@ -206,7 +215,7 @@ pub const Device = struct {
 
     // Queue `index` in `mem` (Queue.pages pages), at most `max`
     // entries (a power of two); its interrupt on MSI-X entry
-    // `vector` (or no_vector).
+    // `vector` (or no_vector, wired_line).
     // False in q.irq: the device took no vector.
     pub fn setupQueue(self: *const Device, q: *Queue, index: u16, mem: [*]align(4096) u8, max: u16, vector: u16) Error!void {
         write16(self.common(c_qselect), index);
@@ -226,8 +235,9 @@ pub const Device = struct {
             .used = @intFromPtr(mem) + 4096 + 1024,
             .notify = self.regs.notify + @as(usize, read16(self.common(c_qnotify_off))) * self.regs.notify_mul,
         };
-        write16(self.common(c_qvector), vector);
-        q.irq = vector != no_vector and read16(self.common(c_qvector)) == vector;
+        const wired = vector == wired_line;
+        write16(self.common(c_qvector), if (wired) no_vector else vector);
+        q.irq = wired or (vector != no_vector and read16(self.common(c_qvector)) == vector);
         if (!q.irq) {
             write16(self.common(c_qvector), no_vector);
             q.noInterrupts();

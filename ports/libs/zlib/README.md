@@ -3,8 +3,8 @@
 [zlib](https://zlib.net) 1.3.2 as a library: `C:\LIBS\ZLIB.ZDL`, a copy per program. With it comes its test, `ZLIBTEST.APP`.
 
 ```sh
-ports/libs/zlib/build.sh             # all three CPUs
-ports/libs/zlib/build.sh x86_64      # one or more: x86, x86_64, arm64
+ports/libs/zlib/build.sh             # all CPUs
+ports/libs/zlib/build.sh x86_64      # one or more: x86, x86_64, arm64, riscv64
 zig build                            # puts them onto drive C:
 ```
 

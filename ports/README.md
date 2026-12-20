@@ -9,7 +9,7 @@ The original sources stay outside this tree, each in a folder of its own in `$ZD
 ## Building
 
 ```sh
-ports/<kind>/<port>/build.sh                 # all three CPUs
+ports/<kind>/<port>/build.sh                 # all CPUs
 ports/<kind>/<port>/build.sh x86 arm64       # some of them: x86, x86_64, arm64
 zig build                                    # puts the results onto drive C:
 ```
@@ -38,7 +38,7 @@ Tools a port's build runs on the build machine (code generators and the like) ar
 
 `build/sdk-ports/` holds the headers, static libraries and import stubs that other ports build against; `zdos-cc` finds them, and they don't go onto ZDOS.
 
-A program is built once per CPU and goes into every edition of it: x86 into `bios-x86`, x86_64 into `uefi-x86_64` and `metal-x86_64`, arm64 into `uefi-arm64` and `metal-arm64`.
+A program is built once per CPU and goes into every edition of it: x86 into `bios-x86`, x86_64 into `uefi-x86_64` and `metal-x86_64`, arm64 into `uefi-arm64` and `metal-arm64`, riscv64 into `uefi-riscv64` and `metal-riscv64`. Without arguments a port is built for all four.
 
 ## A new port
 

@@ -8,8 +8,8 @@ General MIDI as a library, `C:\LIBS\MIDI.ZDL`, one copy for every program, with 
 `midi_open(MIDI_DEFAULT, NULL)` takes `%MIDISYNTH%` (`fm` or `sf2`), else FM; with `sf2` and no SoundFont it plays FM. `MIDI_FM` and `MIDI_SF2` choose; the SoundFont is a path, `%MIDISF%` or `GM.SF2`. Songs are Standard MIDI Files (`midi_load`, `midi_load_memory`), rendered with `midi_render` (16-bit) or `midi_render_float`, mixed in or not; raw events go through `midi_note_on` ... or as bytes off a cable through `midi_write`.
 
 ```sh
-ports/media/midi/build.sh             # all three CPUs
-ports/media/midi/build.sh x86_64      # one or more: x86, x86_64, arm64
+ports/media/midi/build.sh             # all CPUs
+ports/media/midi/build.sh x86_64      # one or more: x86, x86_64, arm64, riscv64
 MIDI_SF2_MB=16 ports/media/midi/build.sh   # a bigger, better GM.SF2
 zig build                             # puts them onto drive C:
 ```

@@ -1,5 +1,5 @@
-/* musl's ABI (as Rust's libc crate has it for x86_64, aarch64 and i686
- * musl) over the C library, for Rust's std: __zdos_musl_NAME is NAME with
+/* musl's ABI (as Rust's libc crate has it for x86_64, aarch64, riscv64,
+ * and i686 musl) over the C library, for Rust's std: __zdos_musl_NAME is NAME with
  * musl's structures, flags and time types. zdos-cargo renames NAME to it in
  * Rust's objects; C code keeps ZDOS's ABI. */
 #include <dirent.h>
@@ -94,7 +94,7 @@ _Static_assert(sizeof(struct mstat) == 96, "musl i686 stat");
 #elif defined(__x86_64__)
 _Static_assert(sizeof(struct mstat) == 144, "musl x86_64 stat");
 #else
-_Static_assert(sizeof(struct mstat) == 128, "musl aarch64 stat");
+_Static_assert(sizeof(struct mstat) == 128, "musl aarch64 and riscv64 stat");
 #endif
 
 static int to_mstat(int r, const struct stat *z, struct mstat *m) {

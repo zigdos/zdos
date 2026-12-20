@@ -320,10 +320,19 @@ fn allocV2mTo(target: usize) ?Msi {
     if (v2m_next >= v2m_end or v2m_next < 32) return null;
     const spi = v2m_next;
     v2m_next += 1;
+    enableSpi(spi, target, true);
+    return .{ .address = v2m_frame + 0x40, .data = spi, .intid = spi };
+}
+
+// A shared interrupt to core `target`: an edge, or while the
+// device's line is up
+pub fn enableSpi(spi: u32, target: usize, edge: bool) void {
     const d = distributor;
-    // Edge-triggered (GICD_ICFGR: 2 bits each, the upper one), priority
+    if (d == 0) return;
+    // GICD_ICFGR: 2 bits each, the upper one
     const cfg = d + 0xC00 + (spi / 16) * 4;
-    mmio.write32(cfg, mmio.read32(cfg) | (@as(u32, 2) << @intCast((spi % 16) * 2)));
+    const trigger = @as(u32, 2) << @intCast((spi % 16) * 2);
+    mmio.write32(cfg, mmio.read32(cfg) & ~trigger | if (edge) trigger else 0);
     setPriority(d, spi);
     if (version >= 3) {
         // Group 1 (what ICC_IAR1 takes), routed to core 0 (GICD_IROUTER)
@@ -346,7 +355,6 @@ fn allocV2mTo(target: usize) ?Msi {
         mmio.write32(tgt, (mmio.read32(tgt) & ~(@as(u32, 0xFF) << shift)) | (bits << shift));
     }
     mmio.write32(d + 0x100 + (spi / 32) * 4, @as(u32, 1) << @intCast(spi % 32)); // GICD_ISENABLER
-    return .{ .address = v2m_frame + 0x40, .data = spi, .intid = spi };
 }
 
 const lpi_bits = 14; // INTIDs below 16384: LPIs 8192-16383

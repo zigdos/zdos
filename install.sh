@@ -5,12 +5,13 @@
 #   ./install.sh BOOT_PARTITION [C_PARTITION]            (a release folder)
 #   ./install.sh STICK BOOT_PARTITION [C_PARTITION]      (the sources,
 #       after zig build usb-STICK)
-# Sticks: metal-x86_64, metal-rpi4u, uefi-x86_64, uefi-rpi4u.
+# Sticks: metal-x86_64, metal-rpi4u, metal-riscv64, uefi-x86_64,
+# uefi-rpi4u, uefi-riscv64.
 # C: on a second partition, not FAT: its files are made root's, so
 # run it as root.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
-sticks="metal-x86_64 metal-rpi4u uefi-x86_64 uefi-rpi4u"
+sticks="metal-x86_64 metal-rpi4u metal-riscv64 uefi-x86_64 uefi-rpi4u uefi-riscv64"
 
 # FILES TO COPY
 # A release folder: edition.txt says the stick (older ones: the files
@@ -29,13 +30,15 @@ if [ -d "$here/files" ]; then
     case " $sticks " in *" $1 "*) echo "This folder holds the $edition edition: $0 <folder where the stick or card is mounted>"; exit 1 ;; esac
 else
     edition=$1
-    case " $sticks " in *" $edition "*) shift ;; *) echo "Usage: $0 metal-x86_64|metal-rpi4u|uefi-x86_64|uefi-rpi4u <folder where the stick or card is mounted> [<folder of drive C:>]"; exit 1 ;; esac
+    case " $sticks " in *" $edition "*) shift ;; *) echo "Usage: $0 metal-x86_64|metal-rpi4u|metal-riscv64|uefi-x86_64|uefi-rpi4u|uefi-riscv64 <folder where the stick or card is mounted> [<folder of drive C:>]"; exit 1 ;; esac
     files=$here/build/usb-$edition/files
     case $edition in
         metal-x86_64) built=metal-x86_64/BOOTX64.EFI ;;
         metal-rpi4u) built=metal-arm64/BOOTAA64.EFI ;;
+        metal-riscv64) built=metal-riscv64/BOOTRISCV64.EFI ;;
         uefi-x86_64) built=uefi-x86_64/BOOTX64.EFI ;;
         uefi-rpi4u) built=uefi-arm64/BOOTAA64.EFI ;;
+        uefi-riscv64) built=uefi-riscv64/BOOTRISCV64.EFI ;;
     esac
     boot=$files/EFI/BOOT/${built##*/}
     [ -f "$boot" ] || { echo "build/usb-$edition missing: run zig build usb-$edition first"; exit 1; }
@@ -152,5 +155,6 @@ wait $sync_pid
 echo "Done. Unmount it before taking it out."
 boot_file=BOOTX64.EFI
 [ "${edition%rpi4u}" = "$edition" ] || boot_file=BOOTAA64.EFI
+[ "${edition%riscv64}" = "$edition" ] || boot_file=BOOTRISCV64.EFI
 echo "Optional, in ZDOS: ATTRIB +S \\EFI\\BOOT\\$boot_file (protects it from renaming and moving)"
 exit 0

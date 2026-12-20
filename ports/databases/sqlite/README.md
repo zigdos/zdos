@@ -3,8 +3,8 @@
 [SQLite](https://sqlite.org) 3.54 as a library: `C:\LIBS\SQLITE.ZDL`, a copy per program (SQLite keeps global state). With it come the `sqlite3` shell (`SQLITE3.APP`) and its test (`SQLTEST.APP`).
 
 ```sh
-ports/databases/sqlite/build.sh             # all three CPUs
-ports/databases/sqlite/build.sh x86_64      # one or more: x86, x86_64, arm64
+ports/databases/sqlite/build.sh             # all CPUs
+ports/databases/sqlite/build.sh x86_64      # one or more: x86, x86_64, arm64, riscv64
 zig build                                   # puts them onto drive C:
 ```
 

@@ -18,7 +18,7 @@
 #define SYS_getpid 20
 #define SYS_sched_yield 158
 #define SYS_futex_time64 422
-#elif defined(__aarch64__)
+#elif defined(__aarch64__) || defined(__riscv)
 #define SYS_futex 98
 #define SYS_getrandom 278
 #define SYS_gettid 178

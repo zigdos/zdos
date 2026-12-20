@@ -131,6 +131,6 @@ HRESULT WINAPI ScriptJustify(const SCRIPT_VISATTR *, const int *, int, int, int,
 HRESULT WINAPI ScriptGetLogicalWidths(const SCRIPT_ANALYSIS *, int, int, const int *, const WORD *, const SCRIPT_VISATTR *, int *);
 HRESULT WINAPI ScriptGetCMap(HDC, SCRIPT_CACHE *, const WCHAR *, int, DWORD, WORD *);
 HRESULT WINAPI ScriptGetGlyphABCWidth(HDC, SCRIPT_CACHE *, WORD, ABC *);
-HRESULT WINAPI ScriptCacheGetHeight(HDC, SCRIPT_CACHE *, long *);
+HRESULT WINAPI ScriptCacheGetHeight(HDC, SCRIPT_CACHE *, LONG *);
 HRESULT WINAPI ScriptRecordDigitSubstitution(LCID, SCRIPT_DIGITSUBSTITUTE *);
 HRESULT WINAPI ScriptApplyDigitSubstitution(const SCRIPT_DIGITSUBSTITUTE *, SCRIPT_CONTROL *, SCRIPT_STATE *);

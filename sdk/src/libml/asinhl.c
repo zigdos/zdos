@@ -32,5 +32,5 @@ long double asinhl(long double x)
 	}
 	return s ? -x : x;
 }
-/* ZDOS: 128-bit long double (ARM64) is FreeBSD's, s_asinhl.c */
+/* ZDOS: 128-bit long double (ARM64, RISC-V) is FreeBSD's, s_asinhl.c */
 #endif

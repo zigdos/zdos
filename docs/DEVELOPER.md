@@ -59,7 +59,7 @@ The code is split so that one layer can be replaced, for the BIOS and metal edit
 - **BIOS backend** (`src/platform/bios/`, see [BIOS.md](BIOS.md)): on the BIOS and `src/drivers/`.
 - **Metal backend** (`src/platform/metal/`): on `src/drivers/` alone.
 - **Drivers** (`src/drivers/`): FAT, Minix, the file systems of `.SYS` drivers (`loaded.zig`), partition tables, ATA, NVMe/AHCI, USB, virtio, network cards, PS/2 keyboard and mouse, CMOS clock. No firmware needed.
-- **CPU code** (`src/arch/x86_64.zig`, `x86.zig`, `arm64.zig`; `src/arch.zig` picks one): timer, switching to a program's stack, instruction cache sync.
+- **CPU code** (`src/arch/x86_64.zig`, `x86.zig`, `arm64.zig`, `riscv64.zig`; `src/arch.zig` picks one): timer, switching to a program's stack, instruction cache sync.
 - **Program API** (`src/kernel/abi.zig`): the table and its types. Depends on nothing but `std`.
 - **Program libraries** (`apps/zdos/zdos.zig`, `system.zig`, `gfx.zig`, `sdk/src/zdos.h`): wrappers and entry point for Zig and C programs. They follow `abi.zig`; the C header mirrors it.
 
@@ -74,22 +74,22 @@ Rules the code follows:
 
 An `.APP` file is a flat binary: a 64-byte header, then the program's machine code and data, linked at address 0 as position-independent code.
 
-| Offset | Size | Field        | Meaning                                      |
-| ------ | ---- | ------------ | -------------------------------------------- |
-| 0      | 4    | magic        | `0x3650415A` ("ZAP6"; "ZAP3", "ZAPA")        |
-| 4      | 4    | version      | API version that it needs; 1 if not exported |
-| 8      | 4    | file_version | Version of the file: major (high); 0: none   |
-| 12     | 4    | reserved     | 0                                            |
-| 16     | 8    | entry        | offset of the entry                          |
-| 24     | 8    | end          | size in memory, with `.bss`                  |
-| 32     | 8    | rela_start   | start of the relocation table                |
-| 40     | 8    | rela_end     | end of the relocation table                  |
-| 48     | 8    | code_end     | end of the code                              |
-| 56     | 8    | ro_end       | start of `.data`, `.bss`                     |
+| Offset | Size | Field        | Meaning                                       |
+| ------ | ---- | ------------ | --------------------------------------------- |
+| 0      | 4    | magic        | `0x3650415A` ("ZAP6"; "ZAP3", "ZAPA", "ZAPR") |
+| 4      | 4    | version      | API version that it needs; 1 if not exported  |
+| 8      | 4    | file_version | Version of the file: major (high); 0: none    |
+| 12     | 4    | reserved     | 0                                             |
+| 16     | 8    | entry        | offset of the entry                           |
+| 24     | 8    | end          | size in memory, with `.bss`                   |
+| 32     | 8    | rela_start   | start of the relocation table                 |
+| 40     | 8    | rela_end     | end of the relocation table                   |
+| 48     | 8    | code_end     | end of the code                               |
+| 56     | 8    | ro_end       | start of `.data`, `.bss`                      |
 
 Libraries (`.ZDL`) and drivers (`.SYS`) have the same first 64 bytes, then fields of their own. `file_version` is at byte 8 in all of them: a program sets it with `pub const zdos_file_version = [4]u8{ 1, 2, 0, 0 };` in its root file (Zig, programs, libraries and drivers), `ZDOS_FILE_VERSION(1, 2, 0, 0);` at file level (C, C++) or `zdos::file_version!(1, 2, 0, 0);` (Rust); without it the field is 0. `VER FILE` shows it. `version` at byte 4 is set the same way: `pub const zdos_api_version: u32 = 2;` (Zig), `ZDOS_API_VERSION(2);` (C, C++) or `zdos::api_version!(2);` (Rust); without it 1. A version the SDK doesn't have yet stops the build. ZDOS loads files up to its own version and refuses newer ones ("made for a newer ZDOS"): 1 is ZDOS 0.2's API, 2 is 0.3's (1 and what came since: the group `services`, slots filled, ZWIN and the Win32 libraries). Version 1 programs keep running: groups only grow, and what an older ZDOS lacks fails with `NotSupported`. A program declares 2 only if it can't do without 0.3: ZWIN, LOGON, EXPLORER, SETTINGS and CONSOLE do, and every Win32 program by default (`zdos_winmain.c`'s weak default, as its GUI flag).
 
-The linker scripts in `sdk/linkers/` write this header and put code, read-only data (with the relocation table) and writable data on separate pages: 4 KiB on x86, 16 KiB on ARM64. A later ZDOS with memory protection can map them read-execute, read-only and read-write without programs being rebuilt; ZDOS doesn't use `code_end` and `ro_end` yet. The `app-*-compac.ld` scripts leave out the padding, up to two pages smaller; their header is the first 48 bytes, which is all today's ZDOS reads.
+The linker scripts in `sdk/linkers/` write this header and put code, read-only data (with the relocation table) and writable data on separate pages: 4 KiB on x86 and RISC-V, 16 KiB on ARM64. A later ZDOS with memory protection can map them read-execute, read-only and read-write without programs being rebuilt; ZDOS doesn't use `code_end` and `ro_end` yet. The `app-*-compac.ld` scripts leave out the padding, up to two pages smaller; their header is the first 48 bytes, which is all today's ZDOS reads.
 
 **Loading** (`src/kernel/loader.zig`):
 
@@ -108,7 +108,7 @@ Until the first release the API is **version 1** and may change in place; progra
 
 ZDOS is compiled for the UEFI target, which uses the **Microsoft x64** convention, while programs are compiled for a freestanding target (System V by default). So every API function and the entry point are declared with the Microsoft convention: `callconv(.{ .x86_64_win = .{} })` in Zig, `__attribute__((ms_abi))` in C.
 
-The BIOS edition uses 32-bit cdecl, ARM64 the standard AAPCS64. `abi.cc` (Zig) and `ZDOS_CALL` (C) choose by the target, so program sources don't change.
+The BIOS edition uses 32-bit cdecl, ARM64 the standard AAPCS64, RISC-V the standard LP64D. `abi.cc` (Zig) and `ZDOS_CALL` (C) choose by the target, so program sources don't change.
 
 ### Stacks
 
@@ -128,7 +128,7 @@ The BIOS edition uses 32-bit cdecl, ARM64 the standard AAPCS64. `abi.cc` (Zig) a
 
 ### Timekeeping
 
-UEFI has no millisecond counter. On x86-64 the backend measures the CPU's time stamp counter against a 10 ms firmware delay at startup and uses it for `millis()`; ARM64 reads its generic timer.
+UEFI has no millisecond counter. On x86-64 the backend measures the CPU's time stamp counter against a 10 ms firmware delay at startup and uses it for `millis()`; ARM64 reads its generic timer, RISC-V the `time` register.
 
 ---
 
@@ -144,7 +144,7 @@ Compiler settings, whatever the language:
 - The linker script `sdk/linkers/app-x86_64.ld`, which puts the header first.
 - A flat binary (`objcopy -O binary`).
 
-The commands here build for x86-64 UEFI. For the other editions only the target and the linker script change; see [BIOS.md](BIOS.md#programs) and [ARM64.md](ARM64.md#programs).
+The commands here build for x86-64 UEFI. For the other editions only the target and the linker script change; see [BIOS.md](BIOS.md#programs), [ARM64.md](ARM64.md#programs), and [RISCV64.md](RISCV64.md#programs).
 
 ### Writing programs in Zig
 
@@ -174,6 +174,7 @@ zig objcopy -O binary build/uefi-x86_64/myprog.elf build/uefi-x86_64/MYPROG.APP
 
 **See also:**  
 [Compiling for ARM64](ARM64.md#programs).  
+[Compiling for RISC-V](RISCV64.md#programs).  
 [Compiling for x86](BIOS.md#programs).
 
 `zig build` compiles every top-level `.zig` and `.c` file in `apps/` for every edition, so a new program there needs no build command of its own. The folders below `apps/` aren't programs: `apps/zdos/` is the Zig library, `apps/command/` and `apps/ash/` hold the rest of `COMMAND.APP` and `ASH.APP`, `apps/vendor/` third-party libraries.
@@ -230,6 +231,7 @@ zig objcopy -O binary build/uefi-x86_64/prog.elf build/uefi-x86_64/PROG.APP
 
 **See also:**  
 [Compiling for ARM64](ARM64.md#programs).  
+[Compiling for RISC-V](RISCV64.md#programs).  
 [Compiling for x86](BIOS.md#programs).
 
 or with GCC and GNU binutils:
@@ -245,7 +247,7 @@ objcopy -O binary build/uefi-x86_64/prog.elf build/uefi-x86_64/PROG.APP
 
 Compiling and linking in separate steps (Makefiles) needs `-pie` at the link too (`-static-pie` with GCC; `zig cc` rejects `-Wl,-pie`). Without it the relocation table is empty and the program crashes or hangs at its first stored pointer. Check before `objcopy`: `readelf -h prog.elf` must show `Type: DYN`.
 
-The loader applies only relative relocations (type 8 on x86-64 and x86, 1027 on ARM64) and refuses a program with any other ("Invalid program file"). A weak undefined symbol, for example, leaves a `GLOB_DAT` or `JUMP_SLOT` relocation when nothing defines it.
+The loader applies only relative relocations (type 8 on x86-64 and x86, 1027 on ARM64, 3 on RISC-V) and refuses a program with any other ("Invalid program file"). A weak undefined symbol, for example, leaves a `GLOB_DAT` or `JUMP_SLOT` relocation when nothing defines it.
 
 With Zig 0.14.1, `zig cc -c x.c -o /dev/null` still writes `x.o` into the current folder, and `zig cc -fsyntax-only` fails with `FileNotFound`: compile checks into a build or scratch folder.
 

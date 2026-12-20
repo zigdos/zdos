@@ -107,6 +107,7 @@ fn peHeader() ?HANDLE {
     const machine: u16 = switch (builtin.cpu.arch) {
         .x86_64 => 0x8664,
         .aarch64 => 0xAA64,
+        .riscv64 => 0x5064,
         else => 0x14C,
     };
     std.mem.writeInt(u16, p[0x44..][0..2], machine, .little);
@@ -761,6 +762,7 @@ pub fn GetSystemInfo(out: *k.SYSTEM_INFO) callconv(cc) void {
     const arch: u16, const kind: u32 = switch (builtin.cpu.arch) {
         .x86_64 => .{ 9, 8664 }, // PROCESSOR_ARCHITECTURE_AMD64
         .aarch64 => .{ 12, 0 }, // PROCESSOR_ARCHITECTURE_ARM64
+        .riscv64 => .{ 0xFFFF, 0 }, // PROCESSOR_ARCHITECTURE_UNKNOWN
         // PROCESSOR_ARCHITECTURE_INTEL, PROCESSOR_INTEL_PENTIUM:
         else => .{ 0, 586 },
     };
@@ -784,7 +786,7 @@ pub fn GetNativeSystemInfo(out: *k.SYSTEM_INFO) callconv(cc) void {
     GetSystemInfo(out);
 }
 
-// CPUID's feature bits (x86); ARM64: its baseline
+// CPUID's feature bits (x86); others: the CPU's baseline
 fn cpuid(leaf: u32) [4]u32 {
     var eax: u32 = undefined;
     var ebx: u32 = undefined;

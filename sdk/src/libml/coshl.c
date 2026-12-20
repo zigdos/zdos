@@ -38,5 +38,5 @@ long double coshl(long double x)
 	t = expl(0.5*x);
 	return 0.5*t*t;
 }
-/* ZDOS: 128-bit long double (ARM64) is FreeBSD's, e_coshl.c */
+/* ZDOS: 128-bit long double (ARM64, RISC-V) is FreeBSD's, e_coshl.c */
 #endif

@@ -2,7 +2,7 @@
 # zdos-cc: zig cc with ZDOS's target, headers, C library and linker script,
 # so Makefiles and configure scripts work unchanged.
 # The CPU: --arch= first, else ZDOS_ARCH, else the command's name
-# (i686-, x86_64-, aarch64-zdos-cc), else x86_64. libzdos.a and the C++
+# (i686-, x86_64-, aarch64-, riscv64-zdos-cc), else x86_64. libzdos.a and the C++
 # libraries are cached per CPU in ZDOS_SDK_CACHE (~/.cache/zdos-sdk).
 # --win32: a Win32 program (Windows' headers in sdk/win, -D_WIN32
 # -DWIN32, 16-bit wchar_t; linked with WinMain's start and the
@@ -28,6 +28,7 @@ if [ -z "$arch" ]; then
     case $me in
         i?86-* | x86-*) arch=x86 ;;
         aarch64-* | arm64-*) arch=arm64 ;;
+        riscv64-*) arch=riscv64 ;;
         *) arch=x86_64 ;;
     esac
 fi
@@ -35,7 +36,8 @@ case $arch in
     x86 | i386 | i686) arch=x86 target="-target x86-freestanding -mcpu=i686" ;;
     x86_64 | amd64) arch=x86_64 target="-target x86_64-freestanding -mno-red-zone" ;;
     arm64 | aarch64) arch=arm64 target="-target aarch64-freestanding" ;;
-    *) echo "$me: unknown CPU $arch (x86, x86_64, arm64)" >&2; exit 1 ;;
+    riscv64 | riscv) arch=riscv64 target="-target riscv64-freestanding" ;;
+    *) echo "$me: unknown CPU $arch (x86, x86_64, arm64, riscv64)" >&2; exit 1 ;;
 esac
 linker=$SDK/linkers/app-$arch.ld
 

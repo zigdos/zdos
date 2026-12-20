@@ -1,5 +1,5 @@
-// Disks of the metal editions: NVMe, AHCI, virtio-blk
-// and USB mass storage. All are offered in 512-byte
+// Disks of the metal editions: NVMe, AHCI, virtio-blk, SD and
+// eMMC cards, and USB mass storage. All are offered in 512-byte
 // sectors whatever the device block size, through a
 // page-aligned bounce buffer (which also hides the
 // drivers' alignment rules); partial-block writes read
@@ -13,12 +13,16 @@ const platform = @import("../../platform.zig");
 const pci = @import("../../drivers/pcie/pci.zig");
 const nvme = @import("../../drivers/pcie/nvme.zig");
 const ahci = @import("../../drivers/pcie/ahci.zig");
+const sd = @import("../../drivers/sd/card.zig");
+const sdhci = @import("../../drivers/sd/sdhci.zig");
 const virtio = @import("../../drivers/virtio/virtio.zig");
 const vblk = @import("../../drivers/virtio/blk.zig");
 const memory = @import("memory.zig");
 const clock = @import("clock.zig");
 const usb = @import("usb.zig");
 const msi = @import("msi.zig");
+const soc = @import("soc/soc.zig");
+const cache = @import("../../arch/cache.zig");
 
 pub const sector_size = 512;
 pub const max_disks = 16;
@@ -30,6 +34,7 @@ pub const Disk = struct {
         nvme: *nvme.NvmeDriver,
         sata: struct { drv: *ahci.AhciDriver, port: u5 },
         virtio: *vblk.Blk,
+        sd: *sd.Card,
         usb: usb.StorageRef,
     },
     block_size: u32, // the device's
@@ -90,10 +95,11 @@ pub fn captureBootPartition() void {
 }
 
 // After USB is started: every disk, in the order NVMe,
-// SATA, virtio, USB. Each is reported through report.
+// SATA, virtio, SD, USB. Each is reported through report.
 pub fn init(report: *const fn ([]const u8) void) void {
     nvme.delayUsFn = &clock.delayUs;
     ahci.delayUsFn = &clock.delayUs;
+    sd.delayUs = &clock.delayUs;
     const mem = memory.allocPages(bounce_size / 4096, false) orelse return report("Disks: not enough memory\n");
     bounce = mem[0..bounce_size];
 
@@ -108,6 +114,11 @@ pub fn init(report: *const fn ([]const u8) void) void {
     for (found[0..found_count]) |f| {
         if (f.kind == .virtio) startVirtio(f.dev, report);
     }
+    for (found[0..found_count]) |f| {
+        if (f.kind == .sd) startSdhci(f.dev, report);
+    }
+    card_report = report;
+    if (has_soc) soc.cards(&onChipCard);
     var refs: [max_disks]usb.StorageRef = undefined;
     for (refs[0..usb.storageDevices(&refs)]) |ref| {
         const d = usbDisk(ref) orelse continue;
@@ -164,12 +175,14 @@ const Controller = struct {
     dev: pci.PciDeviceLocation,
     drv: union(enum) { nvme: *nvme.NvmeDriver, sata: *ahci.AhciDriver, virtio: *vblk.Blk },
     ev: platform.IoEvent = .{},
+    wired: bool = false, // not a message: the device is quieted (onInterrupt)
 };
 var controllers: [2 * max_controllers]Controller = undefined;
 var controller_count: usize = 0;
 
 // Each controller's interrupt: completions wake the waiting task
 pub fn startInterrupts() void {
+    sd.nap = &napMs;
     for (controllers[0..controller_count]) |*c| {
         switch (c.drv) {
             .nvme => |n| {
@@ -193,18 +206,30 @@ pub fn startInterrupts() void {
     }
 }
 
+// SD cards are polled: other tasks run meanwhile
+var never: platform.IoEvent = .{};
+
+fn napMs() void {
+    _ = platform.io.waitFor(&never, &clock.delayUs);
+}
+
 fn onInterrupt(ctx: ?*anyopaque) void {
     const c: *Controller = @ptrCast(@alignCast(ctx.?));
-    if (c.drv == .sata) c.drv.sata.handleInterrupt();
+    switch (c.drv) {
+        .sata => |a| a.handleInterrupt(),
+        .nvme => |n| if (c.wired) n.lineMasked(true), // until the next wait
+        .virtio => |v| if (c.wired) v.dev.acknowledge(),
+    }
     platform.io.signal(&c.ev);
 }
 
 fn waitHook(ctx: *anyopaque) u32 {
     const c: *Controller = @ptrCast(@alignCast(ctx));
+    if (c.wired and c.drv == .nvme) c.drv.nvme.lineMasked(false);
     return platform.io.waitFor(&c.ev, &clock.delayUs);
 }
 
-const Found = struct { kind: enum { nvme, sata, virtio }, dev: pci.PciDeviceLocation };
+const Found = struct { kind: enum { nvme, sata, virtio, sd }, dev: pci.PciDeviceLocation };
 var found: [2 * max_controllers]Found = undefined;
 var found_count: usize = 0;
 
@@ -212,6 +237,11 @@ fn onPciDevice(d: pci.PciDeviceLocation) void {
     if (found_count == found.len) return;
     if (virtio.isBlk(d)) {
         found[found_count] = .{ .kind = .virtio, .dev = d };
+        found_count += 1;
+        return;
+    }
+    if (d.class_id == 0x08 and d.subclass_id == 0x05) { // an SD host controller
+        found[found_count] = .{ .kind = .sd, .dev = d };
         found_count += 1;
         return;
     }
@@ -244,7 +274,7 @@ fn add(d: Disk, blocks: u64, what: []const u8, report: *const fn ([]const u8) vo
 // The driver state lives in allocated pages at a fixed address:
 // the controller reads its queues there
 fn allocDriver(comptime T: type) ?*T {
-    const mem = memory.allocPages((@sizeOf(T) + 4095) / 4096, false) orelse return null;
+    const mem = memory.allocDma((@sizeOf(T) + 4095) / 4096) orelse return null;
     return @ptrCast(@alignCast(mem));
 }
 
@@ -261,8 +291,8 @@ fn startNvme(dev: pci.PciDeviceLocation, report: *const fn ([]const u8) void) vo
     // It is handled once tasks switch (startInterrupts).
     if (controller_count == controllers.len) return;
     const c = &controllers[controller_count];
-    c.* = .{ .dev = dev, .drv = .{ .nvme = drv } };
-    drv.cq_irq = pci.getMsixInfo(dev.segment, dev.bus, dev.slot, dev.func) != null and msi.attach(dev, &onInterrupt, c);
+    c.* = .{ .dev = dev, .drv = .{ .nvme = drv }, .wired = msi.wired(dev) };
+    drv.cq_irq = (c.wired or pci.getMsixInfo(dev.segment, dev.bus, dev.slot, dev.func) != null) and msi.attach(dev, &onInterrupt, c);
     drv.setupAndStart() catch |err| {
         var buf: [96]u8 = undefined;
         report(std.fmt.bufPrint(&buf, "NVMe: not started ({s})\n", .{@errorName(err)}) catch return);
@@ -307,7 +337,7 @@ fn startVirtio(dev: pci.PciDeviceLocation, report: *const fn ([]const u8) void) 
     const regs = virtio.findRegions(dev) orelse return report("virtio-blk: no virtio 1.0 interface\n");
     if (controller_count == controllers.len) return;
     const drv = allocDriver(vblk.Blk) orelse return;
-    const mem = memory.allocPages(vblk.pages, false) orelse return;
+    const mem = memory.allocDma(vblk.pages) orelse return;
     pci.enableMemorySpaceInSegment(dev.segment, dev.bus, dev.slot, dev.func);
     pci.enableBusMasterInSegment(dev.segment, dev.bus, dev.slot, dev.func);
     for (regs.bar_start, regs.bar_end) |s, e| {
@@ -315,16 +345,55 @@ fn startVirtio(dev: pci.PciDeviceLocation, report: *const fn ([]const u8) void) 
     }
     drv.* = .{ .dev = .{ .regs = regs } };
     const c = &controllers[controller_count];
-    c.* = .{ .dev = dev, .drv = .{ .virtio = drv } };
-    // Its message before the queue is made with it (virtio has only MSI-X)
-    const msix = pci.getMsixInfo(dev.segment, dev.bus, dev.slot, dev.func) != null and msi.attach(dev, &onInterrupt, c);
-    drv.init(mem, &clock.delayUs, if (msix) 0 else virtio.no_vector) catch |err| {
+    c.* = .{ .dev = dev, .drv = .{ .virtio = drv }, .wired = msi.wired(dev) and regs.isr != 0 };
+    // Its message before the queue is made with it
+    // (virtio has only MSI-X, or the wired one)
+    const msix = pci.getMsixInfo(dev.segment, dev.bus, dev.slot, dev.func) != null and !msi.wired(dev);
+    const on = (c.wired or msix) and msi.attach(dev, &onInterrupt, c);
+    drv.init(mem, &clock.delayUs, if (!on) virtio.no_vector else if (c.wired) virtio.wired_line else 0) catch |err| {
         var buf: [96]u8 = undefined;
         report(std.fmt.bufPrint(&buf, "virtio-blk: not started ({s})\n", .{@errorName(err)}) catch return);
         return;
     };
     add(.{ .dev = .{ .virtio = drv }, .block_size = drv.block_size, .sectors = 0, .read_only = drv.read_only }, drv.blocks, "virtio", report);
     controller_count += 1;
+}
+
+// A reader on PCI: the first slot, at BAR 0
+fn startSdhci(dev: pci.PciDeviceLocation, report: *const fn ([]const u8) void) void {
+    if (dev.bar0 == 0) return;
+    pci.enableMemorySpaceInSegment(dev.segment, dev.bus, dev.slot, dev.func);
+    memory.addDevice(dev.bar0, 4096);
+    const h = allocDriver(sdhci.Sdhci) orelse return;
+    h.* = .{ .base = @intCast(dev.bar0) };
+    startCard(h.init(), "SD card", report);
+}
+
+const has_soc = @import("builtin").cpu.arch != .x86_64;
+var card_report: *const fn ([]const u8) void = undefined;
+
+fn onChipCard(host: sd.Error!sd.Host) void {
+    startCard(host, "SD card", card_report);
+}
+
+var sd_cards: [4]sd.Card = undefined;
+var card_count: usize = 0;
+
+// A card in a started controller's slot; an empty one is no news
+fn startCard(host: sd.Error!sd.Host, what: []const u8, report: *const fn ([]const u8) void) void {
+    const h = host catch |err| return cardFailed(what, err, report);
+    if (card_count == sd_cards.len) return;
+    const c = &sd_cards[card_count];
+    c.* = .{ .host = h };
+    c.start() catch |err| return cardFailed(what, err, report);
+    card_count += 1;
+    add(.{ .dev = .{ .sd = c }, .block_size = sector_size, .sectors = 0, .read_only = c.read_only }, c.sectors, if (c.emmc) "eMMC" else what, report);
+}
+
+fn cardFailed(what: []const u8, err: sd.Error, report: *const fn ([]const u8) void) void {
+    if (err == error.NoCard) return;
+    var buf: [96]u8 = undefined;
+    report(std.fmt.bufPrint(&buf, "{s}: not started ({s})\n", .{ what, @errorName(err) }) catch return);
 }
 
 // Whether this partition of d is the one the firmware loaded ZDOS from
@@ -359,12 +428,18 @@ pub fn isBootPartition(d: *const Disk, start: u64, sectors: u64) bool {
     }
 }
 
-// Device blocks to and from the bounce buffer
+// Device blocks to and from the bounce buffer, which is cached:
+// for devices that don't see that it is written back first and,
+// as a device wrote it, dropped
 fn devRead(d: *const Disk, lba: u64, blocks: usize) platform.Error!void {
     const buf = bounce[0 .. blocks * d.block_size];
+    const by_device = d.dev != .sd; // SD: the CPU copies
+    if (by_device) cache.flush(buf);
+    defer if (by_device) cache.drop(buf);
     switch (d.dev) {
         .nvme => |n| nvme.NvmeDriver.zdosRead(n, lba, blocks, buf) catch return error.DeviceError,
         .virtio => |v| v.read(lba, blocks, buf) catch return error.DeviceError,
+        .sd => |c| c.transfer(lba, buf, false) catch return error.DeviceError,
         .sata => |s| {
             var done: usize = 0;
             while (done < blocks) {
@@ -386,9 +461,11 @@ fn devRead(d: *const Disk, lba: u64, blocks: usize) platform.Error!void {
 fn devWrite(d: *const Disk, lba: u64, blocks: usize) platform.Error!void {
     if (d.read_only) return error.WriteProtected;
     const buf = bounce[0 .. blocks * d.block_size];
+    cache.flush(buf);
     switch (d.dev) {
         .nvme => |n| nvme.NvmeDriver.zdosWrite(n, lba, blocks, buf) catch return error.DeviceError,
         .virtio => |v| v.write(lba, blocks, buf) catch return error.DeviceError,
+        .sd => |c| c.transfer(lba, buf, true) catch return error.DeviceError,
         .sata => |s| {
             var done: usize = 0;
             while (done < blocks) {
@@ -455,6 +532,7 @@ pub fn flush(d: *const Disk) void {
         .nvme => |n| n.flush() catch {},
         .sata => |s| s.drv.flushAt(s.port) catch {},
         .virtio => |v| v.flush() catch {},
+        .sd => {}, // written through
         .usb => |ref| {
             usb.enter();
             defer usb.leave();

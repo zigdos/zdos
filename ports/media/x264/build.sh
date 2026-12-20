@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # x264: X264.ZDL, X264TEST.APP, x264.h, x264_config.h, libx264.a stubs.
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 source "$(dirname "$0")/../../common.sh"
 PORT=$ZIGDOS/ports/media/x264
 X264_SRC=${X264_SRC:-$SRC_ROOT/x264}
@@ -24,6 +24,7 @@ for arch in $(arches "$@"); do
         x86) host=i686-linux-gnu; asm=--disable-asm ;;
         x86_64) host=x86_64-linux-gnu; asm=--enable-asm ;;
         arm64) host=aarch64-linux-gnu; asm=--enable-asm ;;
+        riscv64) host=riscv64-linux-gnu; asm=--disable-asm ;;
     esac
 
     obj=$BUILD/$arch

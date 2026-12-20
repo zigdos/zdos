@@ -7,10 +7,11 @@ comptime {
     _ = zdos;
 }
 
-pub const zdos_file_version = [4]u8{ 1, 0, 0, 0 };
+pub const zdos_file_version = [4]u8{ 1, 1, 0, 0 };
 
 const cpu_name = switch (@import("builtin").cpu.arch) {
     .aarch64 => "ARM64",
+    .riscv64 => "RISC-V",
     else => std.fmt.comptimePrint("{d}-bit", .{@bitSizeOf(usize)}),
 };
 
@@ -19,12 +20,15 @@ const kinds = [_]Kind{
     .{ .magic = "ZAP6", .what = "program, x86-64" },
     .{ .magic = "ZAP3", .what = "program, x86" },
     .{ .magic = "ZAPA", .what = "program, ARM64" },
+    .{ .magic = "ZAPR", .what = "program, RISC-V" },
     .{ .magic = "ZDL6", .what = "library, x86-64" },
     .{ .magic = "ZDL3", .what = "library, x86" },
     .{ .magic = "ZDLA", .what = "library, ARM64" },
+    .{ .magic = "ZDLR", .what = "library, RISC-V" },
     .{ .magic = "ZSY6", .what = "driver, x86-64" },
     .{ .magic = "ZSY3", .what = "driver, x86" },
     .{ .magic = "ZSYA", .what = "driver, ARM64" },
+    .{ .magic = "ZSYR", .what = "driver, RISC-V" },
 };
 
 pub fn main(args: []const u8) u8 {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ZDOS's own partial SDL 1.2 on zdos_media.h: libSDL.a, an empty
 # libSDLmain.a, headers and sdl-config in sdk-ports (-lSDL).
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 source "$(dirname "$0")/../../common.sh"
 PORT=$ZIGDOS/ports/graphics/sdl12
 BUILD=${SDL12_BUILD:-$ZIGDOS/build/sdl12}

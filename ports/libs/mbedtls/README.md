@@ -8,7 +8,7 @@ and `libmbedcrypto.a` in `build/sdk-ports/lib/<arch>`, the headers
 (`-lmbedtls -lmbedx509 -lmbedcrypto`).
 
 ```sh
-ports/libs/mbedtls/build.sh [x86|x86_64|arm64]
+ports/libs/mbedtls/build.sh [x86|x86_64|arm64|riscv64]
 ```
 
 Sources: an Mbed TLS release archive unpacked in `../mbedtls`

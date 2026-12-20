@@ -309,16 +309,11 @@ pub fn millis32() u32 {
     return @truncate(platform.clock.millis());
 }
 
-var seed: u64 = 0;
-
-// xorshift64*, seeded from the CPU's counter
-// (TCP sequence numbers, DNS ids, ports)
+// TCP sequence numbers, DNS ids, ports
 pub fn random() u32 {
-    if (seed == 0) seed = arch.timestamp() | 1;
-    seed ^= seed >> 12;
-    seed ^= seed << 25;
-    seed ^= seed >> 27;
-    return @truncate((seed *% 0x2545F4914F6CDD1D) >> 32);
+    var v: u32 = undefined;
+    @import("../kernel/random.zig").fill(std.mem.asBytes(&v));
+    return v;
 }
 
 pub fn assertFailed(what: []const u8, src: std.builtin.SourceLocation) void {
@@ -842,8 +837,8 @@ var no_interrupts: platform.IoEvent = .{};
 
 fn taskMain(_: usize) callconv(.c) noreturn {
     const ev = event orelse &no_interrupts;
-    const longest: u32 = if (all_events) 250 else 2;
     while (true) {
+        const longest: u32 = if (all_events and !card_io.unproven()) 250 else 2;
         const seen = ev.count;
         const took = tasks.enterKernel();
         pollNow();
@@ -863,8 +858,8 @@ var core_bufs: [batch][1600]u8 align(8) = undefined;
 var core_lens: [batch]usize = undefined;
 
 fn coreLoop() noreturn {
-    const longest: u32 = if (all_interrupts) 250 else 2;
     while (true) {
+        const longest: u32 = if (all_interrupts and !card_io.unproven()) 250 else 2;
         kicked.store(false, .release);
         card_io.acknowledge();
         var worked = false;
@@ -1139,7 +1134,7 @@ pub fn interfaceInfo(index: u32, out: *abi.NetInfo) bool {
         const k = &card_io.cards[p];
         if (k.event) |ev| {
             if (ev.seen_interrupt) out.flags |= F.interrupts;
-        } else if (k.interrupts) out.flags |= F.interrupts;
+        } else if (k.interrupts and !k.unproven) out.flags |= F.interrupts;
         out.rx_frames += rx_frames[p];
         out.tx_frames += tx_frames[p];
     }

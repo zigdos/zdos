@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # FFMPEG 9 (GPL, WITH x264, LAME AND WebP): FFMPEG9.ZDL, FFPROBE.APP,
 # FFMPEG.APP, FFPLAY.APP, the headers, and libav*.a, libsw*.a stubs.
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 # Sources: FFMPEG_SRC=... (its tag TAG exported) or a release tree,
 # patched with ffmpeg-zdos.patch in build/ffmpeg/src.
 echo "=== FFmpeg x264 ==="
@@ -105,6 +105,7 @@ for arch in $(arches "$@"); do
         x86) ffarch="--arch=x86_32 --cpu=i686 --disable-asm" ;;
         x86_64) ffarch="--arch=x86_64 --enable-pic" ;;
         arm64) ffarch="--arch=aarch64 --enable-pic" ;;
+        riscv64) ffarch="--arch=riscv64 --enable-pic" ;;
     esac
     X264_STUBS=$PORTS/lib/$arch/libx264.a
     X264_PC_SOURCE=$ZIGDOS/build/x264/$arch/x264.pc

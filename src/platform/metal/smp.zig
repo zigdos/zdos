@@ -3,7 +3,7 @@
 // tables are final. At the end of startup tasks.zig gives
 // each a job that never ends: it joins the scheduler (one
 // core may stay the network's). CPU specifics:
-// smp_x86_64.zig, smp_arm64.zig.
+// smp_<CPU>.zig.
 const std = @import("std");
 const builtin = @import("builtin");
 const platform = @import("../../platform.zig");
@@ -14,7 +14,8 @@ const clock = @import("clock.zig");
 const impl = switch (builtin.cpu.arch) {
     .x86_64 => @import("smp_x86_64.zig"),
     .aarch64 => @import("smp_arm64.zig"),
-    else => @compileError("metal: x86_64 and aarch64 only"),
+    .riscv64 => @import("smp_riscv64.zig"),
+    else => @compileError("metal: no support for this CPU"),
 };
 
 pub const max_cores = 64;
@@ -24,11 +25,11 @@ const idle: u32 = 0;
 const busy_state: u32 = 1;
 
 pub const Core = struct {
-    hw_id: u64 = 0, // APIC ID (x86_64) or MPIDR affinity (ARM64)
+    hw_id: u64 = 0, // APIC ID (x86_64), MPIDR affinity (ARM64), hart ID (RISC-V)
     state: std.atomic.Value(u32) = .init(idle),
     job: platform.Job = undefined,
     arg: ?*anyopaque = null,
-    sleeps_on_timer: bool = false, // ARM64: wfi with its own timer, else wfe
+    sleeps_on_timer: bool = false, // ARM64, RISC-V: wfi with its own timer, else wfe
 };
 
 pub var cores: [max_cores]Core = [_]Core{.{}} ** max_cores;

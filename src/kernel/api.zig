@@ -9,6 +9,7 @@ const platform = @import("../platform.zig");
 const con = @import("console.zig");
 const fs = @import("fs.zig");
 const perm = @import("perm.zig");
+const random = @import("random.zig");
 const abi = @import("abi.zig");
 const loader = @import("loader.zig");
 const stdio = @import("stdio.zig");
@@ -86,10 +87,10 @@ const lock_free = [_][]const u8{
     "threads.set_local",          "threads.local",      "threads.set_thread_pointer",
     "threads.default_stack_size", "threads.futex_wait", "threads.futex_wake",
     "threads.futex_requeue",      "threads.cond_wait",  "threads.cond_signal",
-    "threads.set_windows_block",  "files.changes",
-    "threads.cond_broadcast",     "threads.sem_wait",   "threads.sem_post",
-    "threads.sem_value",          "signals.mask",       "signals.pending",
-    "signals.alarm",              "signals.set_timer",  "signals.timer",
+    "threads.set_windows_block",  "files.changes",      "threads.cond_broadcast",
+    "threads.sem_wait",           "threads.sem_post",   "threads.sem_value",
+    "signals.mask",               "signals.pending",    "signals.alarm",
+    "signals.set_timer",          "signals.timer",
 };
 
 fn lockFree(comptime group_name: []const u8, comptime field: []const u8) bool {
@@ -376,7 +377,8 @@ const system_group: abi.SystemApi = .{
     .restart = restart,
     .add_boot_entry = addBootEntry,
     .boot_file = bootFile,
-    .reserved_power_boot = @splat(&notSupported),
+    .random = randomFill,
+    .cpu_features = cpuFeatures,
 };
 
 const gfx_group: abi.GfxApi = .{
@@ -2874,10 +2876,10 @@ fn write(handle: i32, buf: [*]const u8, len: usize) callconv(abi.cc) i64 {
 // /DEV/LATMODE
 // How idle cores wait: x86 "hlt" (the CPU sleeps, saving
 // power), "mwait" (a light sleep, a quicker wake-up);
-// ARM64 "wfi", "wfe"; "poll" (busy, at once). Read: the
-// mode and a new line, once per open. Opened for writing by
-// admins only; the mode stays until the next write or
-// restart. UEFI: "hlt" only.
+// ARM64 "wfi", "wfe"; RISC-V "wfi"; "poll" (busy, at once).
+// Read: the mode and a new line, once per open. Opened for
+// writing by admins only; the mode stays until the next write
+// or restart. UEFI: "hlt" only.
 
 fn latmodeRead(handle: i32, buf: []u8) i64 {
     const o = slotOf(handle) catch |err| return result(i64, err, -1);
@@ -3688,14 +3690,26 @@ fn notAdmin(what: []const u8) noreturn {
     exit(1);
 }
 
+fn randomFill(out: [*]u8, len: usize) callconv(abi.cc) bool {
+    random.fill(out[0..len]);
+    errorSlot().* = .none;
+    return true;
+}
+
+fn cpuFeatures() callconv(abi.cc) u64 {
+    return platform.cpuFeatures();
+}
+
 fn shutdown() callconv(abi.cc) noreturn {
     if (!perm.isAdmin()) notAdmin("Turning off the computer");
+    random.save();
     platform.storage.syncAll(); // what the drives' caches hold reaches the disks
     platform.power.shutdown();
 }
 
 fn restart() callconv(abi.cc) noreturn {
     if (!perm.isAdmin()) notAdmin("Restarting the computer");
+    random.save();
     platform.storage.syncAll();
     platform.power.restart();
 }

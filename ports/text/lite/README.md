@@ -3,8 +3,8 @@
 `Lite XL` 2.1.8, a text editor written mostly in Lua, as `C:\APPS\LITE.APP` with its data (core, plugins, colors, fonts) in `C:\DATA\LITE` (`build/DATA/LITE`); a shortcut in the menu's Programs\Text editors (its picture `C:\DATA\LITE\lite.png`).
 
 ```sh
-ports/text/lite/build.sh             # all three CPUs (builds SDL first if missing)
-ports/text/lite/build.sh x86_64      # one or more: x86, x86_64, arm64
+ports/text/lite/build.sh             # all CPUs (builds SDL first if missing)
+ports/text/lite/build.sh x86_64      # one or more: x86, x86_64, arm64, riscv64
 ```
 
 Sources, left unchanged:

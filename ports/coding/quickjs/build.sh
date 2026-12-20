@@ -4,7 +4,7 @@
 # are compiled from patched copies in build/quickjs/src. With ZDOS's modules: zdos:net (sockets,
 # TLS by the Mbed TLS port), zdos:sqlite (the SQLite port's
 # SQLITE.ZDL) and zdos:web (web.js, inside the program).
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 source "$(dirname "$0")/../../common.sh"
 PORT=$ZIGDOS/ports/coding/quickjs
 QUICKJS_SRC=${QUICKJS_SRC:-$SRC_ROOT/quickjs}

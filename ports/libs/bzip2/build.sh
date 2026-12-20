@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # bzip2's library: libbz2.a and bzlib.h in sdk-ports.
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 source "$(dirname "$0")/../../common.sh"
 BZIP2_SRC=${BZIP2_SRC:-$SRC_ROOT/bzip2}
 BUILD=$ZIGDOS/build/bzip2

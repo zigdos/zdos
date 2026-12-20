@@ -334,6 +334,19 @@ pub const exec_protect = if (@hasDecl(backend, "exec_protect")) backend.exec_pro
 // Task switching: start, newContext, yield, interrupts, idle.
 // Metal and BIOS preempt; UEFI is cooperative.
 pub const has_switching = @hasDecl(backend, "switching");
+// What the firmware's random generator gave at startup
+pub fn firmwareRandom() ?[32]u8 {
+    return if (@hasDecl(backend, "firmwareRandom")) backend.firmwareRandom() else null;
+}
+
+pub const wallclock = @import("platform/wallclock.zig");
+
+// abi.CpuFeature bits
+pub fn cpuFeatures() u64 {
+    if (@hasDecl(backend, "cpu_features") and @hasDecl(backend.cpu_features, "features")) return backend.cpu_features.features();
+    return 0;
+}
+
 pub const switching = if (has_switching) backend.switching else struct {};
 
 // Drivers wait with io.wait, the handler calls io.signal; until

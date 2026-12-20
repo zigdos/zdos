@@ -8,10 +8,14 @@ extern "C" {
 #endif
 
 /* Implemented in zdos_setjmp.c (register layout there). 21 words: enough
-   for the largest CPU (ARM64). Floating point control state (x87 control
+   for ARM64; RISC-V needs 26. Floating point control state (x87 control
    word, MXCSR, FPCR, FPSR) is not saved. */
 typedef struct {
+#if defined(__riscv)
+    unsigned long regs[26];
+#else
     unsigned long regs[21];
+#endif
 } jmp_buf[1];
 
 /* returns_twice: the compiler must not keep values in registers across the

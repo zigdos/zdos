@@ -182,5 +182,5 @@ done:
 	z += e * (L102A);
 	return z;
 }
-/* ZDOS: 128-bit long double (ARM64) is FreeBSD's, s_logl.c */
+/* ZDOS: 128-bit long double (ARM64, RISC-V) is FreeBSD's, s_logl.c */
 #endif

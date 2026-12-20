@@ -280,5 +280,5 @@ small:
 		q = z / (x * __polevll(x, S, 8));
 	return q;
 }
-/* ZDOS: 128-bit long double (ARM64) is FreeBSD's, b_tgammal.c */
+/* ZDOS: 128-bit long double (ARM64, RISC-V) is FreeBSD's, b_tgammal.c */
 #endif

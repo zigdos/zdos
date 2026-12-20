@@ -3,8 +3,8 @@
 [TinyGL](https://github.com/C-Chads/tinygl), C-Chads' fork of Fabrice Bellard's software OpenGL 1.1 subset (fixed function: lighting, textures up to 256×256, display lists, blending, polygon stipple, `glDrawText`), as a static library, `libTinyGL.a`, linked into each program.
 
 ```sh
-ports/graphics/tinygl/build.sh                  # all three CPUs
-ports/graphics/tinygl/build.sh x86_64           # one or more: x86, x86_64, arm64
+ports/graphics/tinygl/build.sh                  # all CPUs
+ports/graphics/tinygl/build.sh x86_64           # one or more: x86, x86_64, arm64, riscv64
 ports/graphics/tinygl/build.sh --demos x86_64   # also TinyGL's demos
 ```
 

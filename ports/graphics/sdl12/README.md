@@ -3,8 +3,8 @@
 A partial SDL 1.2 written for ZDOS: SDL 1.2's API (its headers' structures, constants and functions, as SDL 1.2.15 documents them) implemented directly on the SDK's display, input and sound glue (`sdk/src/zdos_media.h`) and the C library's pthreads. It is **not SDL**: no SDL code, not a wrapper over SDL 2 (`ports/graphics/SDL`), only what SDL 1.2 programs commonly use (written for DGen, `ports/games/dgen`). Its license is ZDOS's (`docs/COPYING/SDL12.TXT`).
 
 ```sh
-ports/graphics/sdl12/build.sh             # all three CPUs
-ports/graphics/sdl12/build.sh x86_64      # one or more: x86, x86_64, arm64
+ports/graphics/sdl12/build.sh             # all CPUs
+ports/graphics/sdl12/build.sh x86_64      # one or more: x86, x86_64, arm64, riscv64
 ```
 
 It installs into `build/sdk-ports/`, which `zdos-cc` searches, as SDL 1.2 installs itself:

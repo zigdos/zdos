@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # ZDOS's own tests except the disk and port suites, unattended,
-# on metal x86_64 (default), ARM64 or BIOS; another (tests/common.py):
+# on metal x86_64 (default), ARM64, RISC-V, or BIOS; another
+# (tests/common.py):
 #   ZDOS_ARCH=arm64 python3 tests/run-all.py
 #   ZDOS_EDITION=bios ZDOS_ARCH=x86 python3 tests/run-all.py
 #   run-all.py [--only GROUP,...] [--skip GROUP,...] [--no-host] [--list]
@@ -35,7 +36,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import common as h  # noqa: E402
 
-h.only("metal-x86_64", "metal-arm64", "bios-x86")
+h.only("metal-x86_64", "metal-arm64", "metal-riscv64", "bios-x86")
 
 OUT = h.suite_dir("run-all")
 DISK = os.path.join(OUT, "test.img")
@@ -95,15 +96,15 @@ NOT_ON = {"demo-rgb": ("bios-x86",)}
 # HOST SUITES: (group, name, script under tests/, editions it has). Each
 # boots its own machines on this edition (ZDOS_EDITION / ZDOS_ARCH are
 # passed on); pass: exit code 0.
-BOTH = ("metal-x86_64", "metal-arm64")
-ALL = BOTH + ("bios-x86",)
+METAL = ("metal-x86_64", "metal-arm64", "metal-riscv64")
+ALL = METAL + ("bios-x86",)
 HOST = [
     ("net", "net", "net/net-tests.py", ALL),
     ("net", "nat", "net/nat-tests.py", ("metal-x86_64",)),
     ("net", "route", "net/route-tests.py", ("metal-x86_64",)),
     ("net", "ssh", "net/ssh-tests.py", ALL),
     ("net", "httpz", "net/httpz-tests.py", ALL),
-    ("input", "keys", "input/key-release-tests.py", BOTH),  # the QEMU USB keyboard
+    ("input", "keys", "input/key-release-tests.py", METAL),  # the QEMU USB keyboard
     ("ports", "sqlite", "ports/sqlite-tests.py", ALL),
     ("ports", "zlib", "ports/zlib-tests.py", ALL),
     ("ports", "ffmpeg", "ports/ffmpeg-tests.py", ("metal-x86_64",)),

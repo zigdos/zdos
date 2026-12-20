@@ -22,11 +22,13 @@ import common  # noqa: E402
 
 OUT = os.environ.get("SEVENZIP_TESTS_OUT", os.path.join(common.BUILD, "7z-tests"))
 EDITIONS = {
-    # name: (build folder, arm64)
+    # name: (build folder, "arm64" or "riscv64": QEMU's virt machine)
     "metal-x86_64": ("metal-x86_64", False),
     "uefi-x86_64": ("uefi-x86_64", False),
-    "metal-arm64": ("metal-arm64", True),
-    "uefi-arm64": ("uefi-arm64", True),
+    "metal-arm64": ("metal-arm64", "arm64"),
+    "uefi-arm64": ("uefi-arm64", "arm64"),
+    "metal-riscv64": ("metal-riscv64", "riscv64"),
+    "uefi-riscv64": ("uefi-riscv64", "riscv64"),
     "bios-x86": ("bios-x86", False),
 }
 PASSWORD = "Zdos-7z"
@@ -177,28 +179,27 @@ def script(sample):
 
 
 def qemu(edition, d, sock, system, fat):
-    folder, arm = EDITIONS[edition]
+    folder, virt = EDITIONS[edition]
     serial = ["-serial", f"file:{os.path.join(d, 'serial.txt')}", "-monitor", f"unix:{sock},server,nowait"]
     if edition == "bios-x86":
         return ["qemu-system-i386", "-machine", "pc", "-cpu", "pentium3", "-smp", "2", "-m", "256M",
                 "-drive", f"file={system},format=raw,if=ide,index=0",
                 "-drive", f"file={fat},format=raw,if=ide,index=1",
                 "-boot", "c", "-display", "none", "-rtc", "base=localtime", "-nic", "none"] + serial
-    code, settings = common.aavmf() if arm else common.ovmf()
+    code, settings = common.firmware(virt)
     own = os.path.join(d, "VARS.fd")
     shutil.copyfile(settings, own)
     base = [
-        "-drive", f"if=pflash,format=raw,readonly=on,file={code}",
-        "-drive", f"if=pflash,format=raw,file={own}",
+        *common.flash_args(code, own),
         "-drive", f"file={system},if=none,id=nvme0,format=raw",
         "-device", "nvme,serial=ZDOS0001,drive=nvme0,bootindex=0",
         "-device", "qemu-xhci", "-device", "usb-kbd",
         "-drive", f"file={fat},if=none,id=szdisk,format=raw",
         "-display", "none", "-rtc", "base=localtime", "-nic", "none",
     ] + serial
-    if arm:
+    if virt:
         gfx = ["-device", "ramfb"] if edition.startswith("metal") else ["-device", "virtio-gpu-pci"]
-        return (["qemu-system-aarch64", *common.arm_machine(), "-smp", "2", "-m", "512M"]
+        return ([*common.virt_qemu(virt), "-smp", "2", "-m", "512M"]
                 + gfx + base + ["-device", "usb-storage,drive=szdisk"])
     return (["qemu-system-x86_64", *common.x86_accel(), "-machine", "q35", "-smp", "2", "-m", "512M", "-vga", "std"]
             + ["-device", "ide-hd,drive=szdisk,bus=ide.1"] + base)
@@ -244,8 +245,8 @@ def run_edition(edition):
         f.write(script(sample))
     run(["mcopy", "-i", fat, os.path.join(d, "RUN.CMD"), "::/RUN.CMD"])
     sock = os.path.join(d, "monitor.sock")
-    arm = EDITIONS[edition][1]
-    boot = 60 if arm else 20 if edition == "bios-x86" else 35
+    virt = EDITIONS[edition][1]
+    boot = 60 if virt else 20 if edition == "bios-x86" else 35
     began = time.time()
     steps = (common.command("D:\\RUN", 5)
              + [("until", lambda: mread(fat, "DONE.TXT") is not None, 1800), ("wait", 3)]

@@ -4,6 +4,7 @@
 // go of it and doesn't take its frames.
 const std = @import("std");
 const uefi = std.os.uefi;
+const clock = @import("clock.zig");
 const platform = @import("../../platform.zig");
 
 const Snp = uefi.protocol.SimpleNetwork;
@@ -99,7 +100,7 @@ pub fn send(_: usize, frame: []const u8) bool {
     while (tries < 100) : (tries += 1) {
         reclaim();
         const i = std.mem.indexOfScalar(bool, &tx_busy, false) orelse {
-            _ = uefi.system_table.boot_services.?.stall(10);
+            clock.stall(10);
             continue;
         };
         @memcpy(tx_bufs[i][0..frame.len], frame);
@@ -108,7 +109,7 @@ pub fn send(_: usize, frame: []const u8) bool {
                 tx_busy[i] = true;
                 return true;
             },
-            .not_ready => _ = uefi.system_table.boot_services.?.stall(10), // its queue is full
+            .not_ready => clock.stall(10), // its queue is full
             else => return false,
         }
     }

@@ -18,6 +18,8 @@ const at_ids = 64; // the header's ID table field (sdk/linkers/sys-*.ld)
 const max_devices = 64;
 // ISA cards (probe drivers, ISA DMA): the BIOS edition only
 const isa = @hasDecl(platform.memory, "allocIsaDma");
+// Devices of the board's chip: boards with a device tree
+const board = @hasDecl(platform.own_drivers, "boardDevices") and platform.own_drivers.has_board;
 
 // The cards drivers registered, for src/net/card.zig
 pub const max_net_cards = 8;
@@ -25,7 +27,9 @@ pub var net_cards: [max_net_cards]*const drv.NetCard = undefined;
 pub var net_card_count: usize = 0;
 // net_interrupts' control and device, per card (null: polled)
 pub var net_controls: [max_net_cards]?drv.NetControl = @splat(null);
-pub var net_devices: [max_net_cards]pci.PciDeviceLocation = undefined;
+pub var net_devices: [max_net_cards]NetDevice = undefined;
+// On PCI, or of the board's chip with its registers there
+pub const NetDevice = union(enum) { pci: pci.PciDeviceLocation, board: u64 };
 // net_promiscuous' switch, per card (null: own frames only)
 pub var net_promiscuous: [max_net_cards]?drv.NetPromiscuous = @splat(null);
 // The sound card, and the USB outputs plugged in, for sound.zig
@@ -50,6 +54,7 @@ pub fn loadAll() void {
     defer it.close();
     device_count = 0;
     pci.PciScanner.scanBus(&found);
+    if (board) platform.own_drivers.boardDevices(&foundOnBoard);
     while (it.next() catch null) |e| {
         const name = e.name();
         if (!std.ascii.endsWithIgnoreCase(name, ".SYS")) continue;
@@ -88,6 +93,12 @@ fn found(p: pci.PciDeviceLocation) void {
     device_count += 1;
 }
 
+fn foundOnBoard(name: []const u8, base: u64, len: u64) void {
+    if (device_count == max_devices) return;
+    devices[device_count] = .{ .segment = 0, .bus = 0, .slot = 0, .func = 0, .vendor = drv.board_vendor, .device = drv.fsHash(name), .class = 0, .subclass = 0, .prog_if = 0, .bars = .{ base, len, 0, 0, 0, 0 } };
+    device_count += 1;
+}
+
 fn loadOne(d: *const fs.Drive, file: []const u8, name: []const u8) void {
     const img = loader.loadImage(d, file, loader.driver_magic) catch |err| {
         con.printf("Drivers: {s}: {s}\n", .{ name, @errorName(err) });
@@ -113,7 +124,9 @@ fn loadOne(d: *const fs.Drive, file: []const u8, name: []const u8) void {
         if (!init(&api, dev)) continue;
         taken[i] = true;
         used = true;
-        con.printf("Drivers: {s} for {X:0>4}:{X:0>4}\n", .{ name, dev.vendor, dev.device });
+        if (dev.vendor == drv.board_vendor) {
+            con.printf("Drivers: {s}\n", .{name});
+        } else con.printf("Drivers: {s} for {X:0>4}:{X:0>4}\n", .{ name, dev.vendor, dev.device });
     }
     if (!used) img.free();
 }
@@ -162,6 +175,7 @@ const api: drv.Api = .{
     .now = now,
     .sound_output = soundOutput,
     .register_sound_input = registerSoundInput,
+    .board_property = boardProperty,
 };
 
 // The PCI device a driver was started for
@@ -170,7 +184,7 @@ fn locationOf(dev: *const drv.Device) ?pci.PciDeviceLocation {
     const first = @intFromPtr(&devices[0]);
     if (at < first or at >= first + device_count * @sizeOf(drv.Device)) return null;
     const i = (at - first) / @sizeOf(drv.Device);
-    if (dev.vendor == drv.probe_vendor) return null;
+    if (dev.vendor == drv.probe_vendor or dev.vendor == drv.board_vendor) return null;
     return locations[i];
 }
 
@@ -197,11 +211,11 @@ fn attachInterrupt(dev: *const drv.Device, handler: drv.InterruptHandler, ctx: ?
 
 fn netInterrupts(card: *const drv.NetCard, dev: *const drv.Device, control: drv.NetControl) callconv(drv.cc) bool {
     if (!@hasDecl(platform.own_drivers, "attachInterrupt")) return false;
-    const loc = locationOf(dev) orelse return false;
+    const at: NetDevice = if (dev.vendor == drv.board_vendor) .{ .board = dev.bars[0] } else .{ .pci = locationOf(dev) orelse return false };
     for (net_cards[0..net_card_count], 0..) |c, i| {
         if (c != card) continue;
         net_controls[i] = control;
-        net_devices[i] = loc;
+        net_devices[i] = at;
         return true;
     }
     return false;
@@ -241,12 +255,14 @@ fn delayUs(us: u32) callconv(drv.cc) void {
 }
 
 fn allocPages(count: usize) callconv(drv.cc) ?[*]align(4096) u8 {
+    if (@hasDecl(platform.memory, "allocDma")) return platform.memory.allocDma(count);
     const p = platform.memory.allocPages(count, false) orelse return null;
     @memset(p[0 .. count * 4096], 0);
     return p;
 }
 
 fn freePages(pages: [*]align(4096) u8, count: usize) callconv(drv.cc) void {
+    if (@hasDecl(platform.memory, "allocDma")) return platform.memory.freeDma(pages, count);
     platform.memory.freePages(pages, count);
 }
 
@@ -282,6 +298,14 @@ fn readFile(name: [*]const u8, len: usize, buf: [*]u8, max: usize) callconv(drv.
         got += n;
     }
     return @intCast(got);
+}
+
+fn boardProperty(dev: *const drv.Device, name: [*]const u8, len: usize, out: [*]u8, cap: usize) callconv(drv.cc) isize {
+    if (!board or dev.vendor != drv.board_vendor) return -1;
+    const v = platform.own_drivers.boardProperty(dev.bars[0], name[0..len]) orelse return -1;
+    const n = @min(v.len, cap);
+    @memcpy(out[0..n], v[0..n]);
+    return @intCast(v.len);
 }
 
 fn registerSound(card: *const drv.SoundCard) callconv(drv.cc) bool {

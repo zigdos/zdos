@@ -242,7 +242,7 @@ typedef unsigned int GROUP;
 /* WSAEventSelect's: an event (KERNEL's), the news since the last look */
 typedef HANDLE WSAEVENT, *LPWSAEVENT;
 typedef struct _WSANETWORKEVENTS {
-    long lNetworkEvents;
+    LONG lNetworkEvents;
     int iErrorCode[FD_MAX_EVENTS];
 } WSANETWORKEVENTS, *LPWSANETWORKEVENTS;
 #define WSA_INVALID_EVENT ((WSAEVENT)NULL)
@@ -389,14 +389,14 @@ int WINAPI getsockname(SOCKET, struct sockaddr *, int *);
 int WINAPI getpeername(SOCKET, struct sockaddr *, int *);
 int WINAPI setsockopt(SOCKET, int, int, const char *, int);
 int WINAPI getsockopt(SOCKET, int, int, char *, int *);
-int WINAPI ioctlsocket(SOCKET, long, u_long *);
+int WINAPI ioctlsocket(SOCKET, LONG, u_long *);
 int WINAPI select(int, fd_set *, fd_set *, fd_set *, const struct timeval *) __asm__("select");
 int WINAPI WSAPoll(LPWSAPOLLFD, ULONG, INT);
 int WINAPI WSASend(SOCKET, LPWSABUF, DWORD, LPDWORD, DWORD, LPWSAOVERLAPPED, LPWSAOVERLAPPED_COMPLETION_ROUTINE);
 int WINAPI WSARecv(SOCKET, LPWSABUF, DWORD, LPDWORD, LPDWORD, LPWSAOVERLAPPED, LPWSAOVERLAPPED_COMPLETION_ROUTINE);
 int WINAPI WSAIoctl(SOCKET, DWORD, LPVOID, DWORD, LPVOID, DWORD, LPDWORD, LPWSAOVERLAPPED, LPWSAOVERLAPPED_COMPLETION_ROUTINE);
-int WINAPI WSAEventSelect(SOCKET, HANDLE, long);
-int WINAPI WSAAsyncSelect(SOCKET, HWND, u_int, long);
+int WINAPI WSAEventSelect(SOCKET, HANDLE, LONG);
+int WINAPI WSAAsyncSelect(SOCKET, HWND, u_int, LONG);
 WSAEVENT WINAPI WSACreateEvent(void);
 BOOL WINAPI WSACloseEvent(WSAEVENT);
 BOOL WINAPI WSASetEvent(WSAEVENT);

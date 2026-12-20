@@ -3,8 +3,8 @@
 Tcl and Tk 9.1 as `TCLSH.APP` (Tcl's shell, a text program) and `WISH.APP` (Tk's shell, a GUI program with Tk's console window), their script libraries in `C:\LIBS\TCL9.1` and `C:\LIBS\TK9.1`, and the static libraries `libtcl9.1.a` and `libtcl9tk9.1.a` (Tcl's own names) with `tcl.h`, `tk.h` and Tk's `X11/` headers in `build/sdk-ports` for other ports (CPython's `_tkinter`). A shortcut in the menu folder IDEs starts WISH.
 
 ```sh
-ports/libs/tcltk/build.sh             # all three CPUs
-ports/libs/tcltk/build.sh x86_64      # one or more: x86, x86_64, arm64
+ports/libs/tcltk/build.sh             # all CPUs
+ports/libs/tcltk/build.sh x86_64      # one or more: x86, x86_64, arm64, riscv64
 ```
 
 Sources: the Tcl and Tk 9.1.0 releases, unpacked unchanged into `$ZDOS_PORTS_SRC/tcltk/tcl/tcl9.1.0` and `$ZDOS_PORTS_SRC/tcltk/tk/tk9.1.0` (`TCL_SRC=...`, `TK_SRC=...`), only read. Objects: `build/tcltk/<arch>/`. The version for ZDOS is taken from `tcl.h` (`unix/version.c`) and `tk.h` (`win/wish.c`).

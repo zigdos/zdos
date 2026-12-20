@@ -34,6 +34,7 @@
 // when ZDOS returns to the program, or before preempted program
 // code resumes (signalEntry).
 const std = @import("std");
+const random = @import("random.zig");
 const events = @import("events.zig");
 const platform = @import("../platform.zig");
 const arch = @import("../arch.zig");
@@ -1083,6 +1084,7 @@ fn requestSwitch() void {
 fn switchPoint(sp: usize, why: Why, in_program: bool) usize {
     _ = disable(); // held until finishSwitch, once this core is off the old stack
     const c = me();
+    if (why == .irq) random.event(coreIndex());
     const prev = c.current;
     prev.sp = sp;
     if (!smp) {
@@ -2006,7 +2008,8 @@ pub fn nap(ms: u32) void {
 
 // HOW IDLE CORES WAIT (/DEV/LATMODE)
 // hlt, mwait or poll on x86 (metal, BIOS); wfi, wfe or
-// poll on ARM64 metal; UEFI: only its own wait ("hlt")
+// poll on ARM64 metal; wfi or poll on RISC-V metal;
+// UEFI: only its own wait ("hlt")
 
 const idle_modes = platform.has_switching and @hasDecl(platform.switching, "idle_modes") and platform.switching.idle_modes;
 

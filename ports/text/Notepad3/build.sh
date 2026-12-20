@@ -5,7 +5,7 @@
 # A shortcut in the menu's Programs\Text editors. Its Visual Studio
 # projects give the sources (sources.py), Release's defines; English
 # built in (no language libraries); its .rc goes through zdos-rc.
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 
 # DISABLED:
 exit

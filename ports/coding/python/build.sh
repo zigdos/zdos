@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # CPython 3.14: PYTHON.APP and its standard library for C:\LIBS\PYTHON.
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 # A copy of CPython's sources (PYTHON_SRC=...) in build/python/src gets
 # python-zdos.patch and zdos/; a Python of the same version for this
 # computer is built from it first (build/python/host), then CPython's
@@ -125,6 +125,7 @@ for arch in $(arches "$@"); do
             ax_cv_check_cflags__Werror__mavx2=no" ;;
         x86_64) host=x86_64-pc-zdos simd= ;;
         arm64) host=aarch64-unknown-zdos simd= ;;
+        riscv64) host=riscv64-unknown-zdos simd= ;;
     esac
     if [ ! "$obj/zdos_python.o" -nt "$TREE/zdos/zdos_python.c" ]; then
         $CC -O2 -Wall -I"$TREE/Include" -c "$TREE/zdos/zdos_python.c" -o "$obj/zdos_python.o"

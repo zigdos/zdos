@@ -1,7 +1,7 @@
 # libml
 
 The `long double` functions of `math.h` in their full precision: 80 bits on
-x86 and x86-64, 128 on ARM64. musl's (1.2.5, as Zig bundles it: the `*l.c`
+x86 and x86-64, 128 on ARM64 and RISC-V. musl's (1.2.5, as Zig bundles it: the `*l.c`
 files of `src/math` with their 80- and 128-bit code, MIT,
 `docs/COPYING/MUSL.TXT`); where musl's 128-bit version goes through double,
 FreeBSD's msun (the files named `e_` `s_` `k_`, from `lib/msun/ld128` and

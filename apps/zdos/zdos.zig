@@ -411,10 +411,11 @@ pub fn delete(path: []const u8) Error!void {
     return check(api.files.delete_file(path.ptr, path.len));
 }
 
-// RANDOM BYTES: RDRAND / RNDR where present plus the cycle counter,
-// through SHA-256 in counter mode (reading ARM's ID register needs
-// ZDOS's privileges, which programs have now)
+// RANDOM BYTES: ZDOS's; from one without them (0.3 and before),
+// RDRAND / RNDR where present plus the cycle counter, through
+// SHA-256 in counter mode
 pub fn randomBytes(out: []u8) void {
+    if (api.system.random(out.ptr, out.len)) return;
     const Sha256 = std.crypto.hash.sha2.Sha256;
     var h = Sha256.init(.{});
     for (0..16) |_| {
@@ -442,6 +443,11 @@ pub fn randomBytes(out: []u8) void {
         done += n;
     }
     std.crypto.secureZero(u8, &key);
+}
+
+// abi.CpuFeature bits
+pub fn cpuFeatures() u64 {
+    return api.system.cpu_features();
 }
 
 fn hardwareRandom() ?u64 {
@@ -518,6 +524,9 @@ fn cycleCounter() u64 {
             return @as(u64, hi) << 32 | lo;
         },
         .aarch64 => return asm volatile ("mrs %[r], cntvct_el0"
+            : [r] "=r" (-> u64),
+        ),
+        .riscv64 => return asm volatile ("rdtime %[r]"
             : [r] "=r" (-> u64),
         ),
         else => return millis(),
@@ -861,7 +870,7 @@ fn entry(start: *const abi.Start) callconv(cc) u8 {
 
 // THREADLOCAL: the calling thread's block from the linker scripts' template,
 // as zdos_tls.c (x86: below the pointer, which points to itself; ARM64:
-// after 64 bytes). The start does it for the main thread;
+// after 64 bytes; RISC-V: at it). The start does it for the main thread;
 // threadCreate's threads call it first. False without memory.
 extern const __tdata_start: u8;
 extern const __tdata_end: u8;
@@ -897,6 +906,10 @@ pub fn tlsStart() bool {
         @memset(m[0..tls_align], 0);
         @memcpy(m[tls_align..][0..init], template[0..init]);
         @memset(m[tls_align + init .. tls_align + size], 0);
+        tp = @intFromPtr(m.ptr);
+    } else if (@import("builtin").cpu.arch == .riscv64) {
+        @memcpy(m[0..init], template[0..init]);
+        @memset(m[init..block], 0);
         tp = @intFromPtr(m.ptr);
     } else {
         @memcpy(m[0..init], template[0..init]);

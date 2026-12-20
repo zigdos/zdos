@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # NetSurf's framebuffer frontend on the ZDOS drawing buffer, no SDL.
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 
 source "$(dirname "$0")/../../common.sh"
 PORT=$ZIGDOS/ports/network/netsurf
@@ -77,6 +77,7 @@ for arch in $(arches "$@"); do
         x86) host=i686-unknown-linux-musl ;;
         x86_64) host=x86_64-unknown-linux-musl ;;
         arm64) host=aarch64-unknown-linux-musl ;;
+        riscv64) host=riscv64-unknown-linux-musl ;;
     esac
     obj=$BUILD/$arch
     mkdir -p "$obj"

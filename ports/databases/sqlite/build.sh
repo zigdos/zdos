@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SQLite: SQLITE.ZDL, SQLITE3.APP, SQLTEST.APP, sqlite3.h, libsqlite3.a
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 # Sources: the amalgamation (SQLITE_AMALGAMATION=...), else SQLite's
 # tree (SQLITE_SRC=...), where configure and make build it (tclsh).
 source "$(dirname "$0")/../../common.sh"

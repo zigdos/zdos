@@ -114,5 +114,5 @@ long double expm1l(long double x)
 	x = px * qx + (px - 1.0);
 	return x;
 }
-/* ZDOS: 128-bit long double (ARM64) is FreeBSD's, s_expl.c */
+/* ZDOS: 128-bit long double (ARM64, RISC-V) is FreeBSD's, s_expl.c */
 #endif

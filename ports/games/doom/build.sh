@@ -3,7 +3,7 @@
 # Freedoom's freedoom2.wad into C:\DATA\DOOM (FREEDOOM=...).
 # doomgeneric's sources (DOOMGENERIC=...) are only read; the app is
 # built in build/doom.
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 source "$(dirname "$0")/../../common.sh"
 DOOMGENERIC=${DOOMGENERIC:-$SRC_ROOT/doomgeneric}
 FREEDOOM=${FREEDOOM:-$SRC_ROOT/freedoom}

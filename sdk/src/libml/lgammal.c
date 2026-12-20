@@ -337,7 +337,7 @@ long double __lgammal_r(long double x, int *sg) {
 		r = nadj - r;
 	return r;
 }
-/* ZDOS: 128-bit long double (ARM64) is FreeBSD's, e_lgammal_r.c */
+/* ZDOS: 128-bit long double (ARM64, RISC-V) is FreeBSD's, e_lgammal_r.c */
 #endif
 
 #if LDBL_MANT_DIG != 113

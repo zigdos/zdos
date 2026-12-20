@@ -4,15 +4,15 @@
 You can get `onelua.c` from here: https://github.com/lua/lua/blob/master/onelua.c if it does not appear in your lua source files.
 
 ```sh
-ports/coding/lua/build.sh             # all three editions
-ports/coding/lua/build.sh x86         # one: x86 (BIOS), x86_64, arm64
+ports/coding/lua/build.sh             # all editions
+ports/coding/lua/build.sh x86         # one: x86 (BIOS), x86_64, arm64, riscv64
 ```
 
-The sources are `../lua/src` next to the ZDOS folder (the folder with `onelua.c`; `LUA_SRC=` moves it). The version for ZDOS is taken from `lua.h` (`version.c`). `lua.app` goes into `build/<edition>/APPS_3RD/` (for x86-64 and ARM64 both the UEFI and the metal edition's), and the next `zig build` puts it into `C:\APPS`.
+The sources are `../lua/src` next to the ZDOS folder (the folder with `onelua.c`; `LUA_SRC=` moves it). The version for ZDOS is taken from `lua.h` (`version.c`). `lua.app` goes into `build/<edition>/APPS_3RD/` (for x86-64, ARM64, and RISC-V both the UEFI and the metal edition's), and the next `zig build` puts it into `C:\APPS`.
 
 ## Status
 
-- [x] Builds for all three editions.
+- [x] Builds for all editions.
 - [x] Runs on ZDOS: the REPL, its line editing, and `scripts/luademo.lua` (including `io.popen` and temporary files) pass.
 - [ ] Lua's own test suite (`testes/`) not run yet.
 - [ ] Not checked: the screen's redirection being put back when an `io.popen` command fails or is interrupted.

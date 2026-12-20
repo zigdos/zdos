@@ -205,10 +205,10 @@ fn giveTheme(h: HKEY, sub: []const u8, name: []const u8, kind: ?*u32, out: ?[*]u
 // Windows 10 (19045) GetVersionEx reports, whatever the hive holds
 const version_key = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
 const version_texts = [_][2][]const u8{
-    .{ "ProductName", "Windows 10 Pro" },  .{ "EditionID", "Professional" },
-    .{ "DisplayVersion", "22H2" },         .{ "ReleaseId", "2009" },
-    .{ "CurrentBuild", "19045" },          .{ "CurrentBuildNumber", "19045" },
-    .{ "CurrentVersion", "6.3" },          .{ "InstallationType", "Client" },
+    .{ "ProductName", "Windows 10 Pro" }, .{ "EditionID", "Professional" },
+    .{ "DisplayVersion", "22H2" },        .{ "ReleaseId", "2009" },
+    .{ "CurrentBuild", "19045" },         .{ "CurrentBuildNumber", "19045" },
+    .{ "CurrentVersion", "6.3" },         .{ "InstallationType", "Client" },
 };
 const version_numbers = [_]struct { []const u8, u32 }{ .{ "CurrentMajorVersionNumber", 10 }, .{ "CurrentMinorVersionNumber", 0 } };
 
@@ -1170,54 +1170,11 @@ pub fn LsaNtStatusToWinError(status: i32) callconv(cc) u32 {
     return if (status == 0) 0 else if (status == STATUS_NOT_IMPLEMENTED) 120 else 317; // ERROR_CALL_NOT_IMPLEMENTED, ERROR_MR_MID_NOT_FOUND
 }
 
-// RANDOM BYTES: the CPU's RDRAND (x86-64) where there, else the
-// clock mixed (splitmix64)
-
-var mix_state: u64 = 0;
-
-fn hardware() ?u64 {
-    switch (builtin.cpu.arch) {
-        .x86_64 => {
-            var c: u32 = undefined;
-            asm volatile ("cpuid"
-                : [c] "={ecx}" (c),
-                : [a] "{eax}" (@as(u32, 1)),
-                : "ebx", "edx"
-            );
-            if (c & (1 << 30) == 0) return null;
-            for (0..10) |_| {
-                var v: u64 = undefined;
-                var ok: u8 = undefined;
-                asm volatile ("rdrand %[v]; setc %[ok]"
-                    : [v] "=r" (v),
-                      [ok] "=r" (ok),
-                );
-                if (ok != 0) return v;
-            }
-            return null;
-        },
-        else => return null,
-    }
-}
-
-fn word() u64 {
-    if (hardware()) |v| return v;
-    mix_state +%= 0x9E3779B97F4A7C15 ^ zdos.table().time.nanos() ^ @intFromPtr(&mix_state);
-    var z = mix_state;
-    z = (z ^ (z >> 30)) *% 0xBF58476D1CE4E5B9;
-    z = (z ^ (z >> 27)) *% 0x94D049BB133111EB;
-    return z ^ (z >> 31);
-}
+// RANDOM BYTES
 
 pub fn SystemFunction036(buf: ?*anyopaque, len: u32) callconv(cc) u8 {
     const p: [*]u8 = @ptrCast(buf orelse return 0);
-    var i: usize = 0;
-    while (i < len) {
-        const v = word();
-        const n = @min(8, len - i);
-        @memcpy(p[i .. i + n], std.mem.asBytes(&v)[0..n]);
-        i += n;
-    }
+    zdos.randomBytes(p[0..len]);
     return 1;
 }
 

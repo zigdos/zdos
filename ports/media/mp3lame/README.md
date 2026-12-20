@@ -4,10 +4,10 @@ LAME is built as `MP3LAME.ZDL`, a per-program ZDOS library, with import stubs
 installed as `build/sdk-ports/lib/<arch>/libmp3lame.a`. Its public
 `lame.h` header is installed under `build/sdk-ports/include`. `LAMETEST.APP`
 does a short in-memory MP3 encoding smoke test; it encoded successfully on
-x86-64 under QEMU. The x86 and ARM64 builds have been compiled but not run.
+x86-64 under QEMU. The x86, ARM64, and RISC-V builds have been compiled but not run.
 
 ```sh
-ports/media/mp3lame/build.sh              # x86, x86_64 and arm64
+ports/media/mp3lame/build.sh              # all CPUs
 ports/media/mp3lame/build.sh x86_64       # one or more architectures
 ```
 

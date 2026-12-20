@@ -166,5 +166,5 @@ long double logl(long double x)
 	z = z + e * C1; /* This sum has an error of 1/2 lsb. */
 	return z;
 }
-/* ZDOS: 128-bit long double (ARM64) is FreeBSD's, s_logl.c */
+/* ZDOS: 128-bit long double (ARM64, RISC-V) is FreeBSD's, s_logl.c */
 #endif

@@ -6,7 +6,7 @@ other ports (NetSurf's JPEG images): `libjpeg.a` in
 `jerror.h` in `build/sdk-ports/include` (`-ljpeg`).
 
 ```sh
-ports/graphics/libjpeg/build.sh [x86|x86_64|arm64]
+ports/graphics/libjpeg/build.sh [x86|x86_64|arm64|riscv64]
 ```
 
 Sources: IJG's release tree in `../libjpeg` (`LIBJPEG_SRC=...`), unchanged.

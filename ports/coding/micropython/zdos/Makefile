@@ -40,8 +40,13 @@ ZDOS_TARGET = aarch64-freestanding
 ZDOS_ARCH_FLAGS =
 ZDOS_CPP_TARGET = $(ZDOS_TARGET)
 ZDOS_CPP_FLAGS =
+else ifeq ($(ZDOS_ARCH),riscv64)
+ZDOS_TARGET = riscv64-freestanding
+ZDOS_ARCH_FLAGS =
+ZDOS_CPP_TARGET = $(ZDOS_TARGET)
+ZDOS_CPP_FLAGS =
 else
-$(error Unsupported ZDOS_ARCH '$(ZDOS_ARCH)'; use x86, x86_64, or arm64)
+$(error Unsupported ZDOS_ARCH '$(ZDOS_ARCH)'; use x86, x86_64, arm64, or riscv64)
 endif
 
 # --- ZDOS toolchain: the SDK's zdos-cc ---
@@ -69,7 +74,7 @@ endif
 
 # MicroPython's shared clean rule uses CLEAN_EXTRA, so clean all target trees
 # even when the current default is only one architecture.
-CLEAN_EXTRA += build build-x86 build-x86_64 build-arm64
+CLEAN_EXTRA += build build-x86 build-x86_64 build-arm64 build-riscv64
 
 CFLAGS += -Os -ffreestanding -fno-builtin -DZDOS_NO_FLOAT_T # its libm has float_t / double_t
 CFLAGS += $(INC) -Wall -Werror -Wno-unused-function -std=c99 $(COPT)

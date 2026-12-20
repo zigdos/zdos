@@ -1,9 +1,12 @@
 // Clock: a millisecond counter from the CPU's timestamp
-// (the TSC; on ARM64 the generic timer), calibrated against
-// the firmware's Stall before leaving it;
+// (the TSC; ARM64: the generic timer; RISC-V: the time CSR),
+// calibrated against the firmware's Stall before leaving it
+// (RISC-V: its rate as stated);
 // date and time from the firmware's runtime services,
-// which keep working without its boot services
+// which keep working without its boot services (RISC-V on
+// QEMU: from the clock chip, rtc_riscv64.zig)
 const std = @import("std");
+const builtin = @import("builtin");
 const uefi = std.os.uefi;
 const platform = @import("../../platform.zig");
 const arch = @import("../../arch.zig");
@@ -11,16 +14,29 @@ const Counter = @import("../../arch/counter.zig").Counter;
 const wallclock = @import("../wallclock.zig");
 const cpu = @import("cpu.zig");
 
+const riscv = builtin.cpu.arch == .riscv64;
+const chip = if (riscv) @import("../rtc_riscv64.zig") else struct {};
 var tsc_start: u64 = 0;
 var tsc_per_ms: u64 = 1;
 
 // While the firmware's boot services are there
 pub fn init() void {
     tsc_start = arch.timestamp();
-    _ = uefi.system_table.boot_services.?.stall(10_000);
-    tsc_per_ms = @max(1, (arch.timestamp() - tsc_start) / 10);
+    if (statedRate()) |r| {
+        tsc_per_ms = r / 1000;
+    } else {
+        _ = uefi.system_table.boot_services.?.stall(10_000);
+        tsc_per_ms = @max(1, (arch.timestamp() - tsc_start) / 10);
+    }
     startCounter();
+    if (riscv) chip.find();
 }
+
+// RISC-V: Stall may be wrong (timebase_riscv64.zig)
+fn statedRate() ?u64 {
+    return if (riscv) @import("../timebase_riscv64.zig").rate() else null;
+}
+
 // Nanoseconds since startup from the counter
 // millis uses (ARM64: at the rate the generic
 // timer states), and its step
@@ -80,13 +96,20 @@ pub fn now() ?platform.DateTime {
 
 // UEFI's GetTime: slow (the clock chip's ports), so only now and then
 fn firmwareNow() ?platform.DateTime {
+    if (riscv) if (chip.present()) return chip.now();
     var t: uefi.Time = undefined;
     if (uefi.system_table.runtime_services.getTime(&t, null) != .success) return null;
     return .{ .year = t.year, .month = t.month, .day = t.day, .hour = t.hour, .minute = t.minute, .second = t.second };
 }
 
 pub fn set(dt: platform.DateTime) bool {
-    defer wallclock.forget();
+    // Boards without a clock: kept here
+    if (setHardware(dt)) wallclock.forget() else wallclock.keep(dt, millis());
+    return true;
+}
+
+fn setHardware(dt: platform.DateTime) bool {
+    if (riscv) if (chip.present()) return chip.set(dt);
     const rs = uefi.system_table.runtime_services;
     // Start from the current record to keep
     // its time zone and daylight fields

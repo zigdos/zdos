@@ -58,7 +58,7 @@ typedef struct _KDHELP64 { DWORD64 Thread; DWORD ThCallbackStack, ThCallbackBSto
 typedef struct _tagSTACKFRAME64 {
     ADDRESS64 AddrPC, AddrReturn, AddrFrame, AddrStack, AddrBStore;
     PVOID FuncTableEntry;
-#if !defined(_WIN64) && !defined(__x86_64__) && !defined(__aarch64__)
+#if !defined(_WIN64) && !defined(__x86_64__) && !defined(__aarch64__) && !defined(__riscv)
     DWORD Padding;
 #endif
     DWORD64 Params[4];

@@ -12,6 +12,28 @@ pub fn timestamp() u64 {
     return (@as(u64, hi) << 32) | lo;
 }
 
+// RDRAND, where the CPU has it
+pub fn hardwareRandom() ?usize {
+    var ecx: u32 = undefined;
+    asm volatile ("cpuid"
+        : [c] "={ecx}" (ecx),
+        : [leaf] "{eax}" (@as(u32, 1)),
+          [sub] "{ecx}" (@as(u32, 0)),
+        : "ebx", "edx"
+    );
+    if (ecx & (1 << 30) == 0) return null;
+    for (0..10) |_| {
+        var value: usize = undefined;
+        var ok: u8 = undefined;
+        asm volatile ("rdrand %[v]; setc %[ok]"
+            : [v] "=r" (value),
+              [ok] "=q" (ok),
+        );
+        if (ok != 0) return value;
+    }
+    return null;
+}
+
 // cdecl
 pub const cc: std.builtin.CallingConvention = .{ .x86_sysv = .{} };
 

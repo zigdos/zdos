@@ -6,7 +6,7 @@
 # and autocompletion files; a shortcut in the menu's Programs\Text editors.
 # English built in (no language files); its .rc files (UTF-8) through
 # zdos-rc as one.
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 source "$(dirname "$0")/../../common.sh"
 PORT=$ZIGDOS/ports/text/notepad-plus-plus
 NPP_SRC=${NPP_SRC:-$SRC_ROOT/notepad-plus-plus}

@@ -20,7 +20,7 @@ comptime {
     _ = zdos;
 }
 
-pub const zdos_file_version = [4]u8{ 0, 4, 0, 0 };
+pub const zdos_file_version = [4]u8{ 0, 4, 1, 0 };
 
 pub const zdos_program_flags = zdos.ProgramFlags{ .kind = .gui, .dpi = .aware };
 pub const zdos_api_version: u32 = 2;

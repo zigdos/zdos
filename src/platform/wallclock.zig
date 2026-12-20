@@ -4,39 +4,85 @@
 // minute and after the date is set. Each read was a dozen
 // slow I/O ports (a VM exit each): a program calling time()
 // for every DOM event spent most of its time there.
+//
+// No clock, or one that is before ZDOS was built (an empty
+// battery): the date is a guess, the day of the build or when
+// the last run ended (notBefore), and counted on from there.
 const std = @import("std");
 const platform = @import("../platform.zig");
 const DateTime = platform.DateTime;
 
 const resync_ms = 60_000;
+const build_secs = @import("build_options").build_day * 86400;
+const day = 86400; // clocks may be behind UTC
 
+const Source = enum {
+    none, // not asked yet
+    hardware,
+    guess,
+    kept, // set, but the hardware can't be
+};
 var lock = std.atomic.Value(bool).init(false);
-var valid = false;
+var source: Source = .none;
+var set_once = false; // by hand or NTP: any date goes
+var earliest: i64 = build_secs; // for a guess
 var base_secs: i64 = 0; // the date when read, as seconds from 1970
 var base_ms: u64 = 0; // the counter then
 
+fn take() void {
+    while (lock.cmpxchgWeak(false, true, .acquire, .monotonic) != null) std.atomic.spinLoopHint();
+}
+
+fn give() void {
+    lock.store(false, .release);
+}
+
 // read: the hardware's date; ms: the counter now
 pub fn now(read: *const fn () ?DateTime, ms: u64) ?DateTime {
-    while (lock.cmpxchgWeak(false, true, .acquire, .monotonic) != null) std.atomic.spinLoopHint();
-    defer lock.store(false, .release);
-    if (!valid or ms < base_ms or ms - base_ms >= resync_ms) {
-        const t = read() orelse {
-            valid = false;
-            return null;
-        };
-        base_secs = toSecs(t);
-        base_ms = ms;
-        valid = true;
-        return t;
+    take();
+    defer give();
+    if (source == .none or (source == .hardware and (ms < base_ms or ms - base_ms >= resync_ms))) {
+        if (read()) |t| {
+            const secs = toSecs(t);
+            if (set_once or secs >= build_secs - day) {
+                start(.hardware, secs, ms);
+                return t;
+            }
+        }
+        if (source == .none) start(.guess, earliest, ms);
     }
-    return fromSecs(base_secs + @as(i64, @intCast((ms - base_ms) / 1000)));
+    return fromSecs(base_secs + @as(i64, @intCast((ms -| base_ms) / 1000)));
+}
+
+fn start(from: Source, secs: i64, ms: u64) void {
+    source = from;
+    base_secs = secs;
+    base_ms = ms;
+}
+
+// A guess is not before t: the computer ran then
+pub fn notBefore(t: DateTime) void {
+    if (t.year == 0) return;
+    take();
+    defer give();
+    earliest = @max(earliest, toSecs(t));
+    if (source == .guess) base_secs = @max(base_secs, earliest);
+}
+
+// Set where the hardware can't be, or is missing: counted on
+// from t until the computer restarts
+pub fn keep(t: DateTime, ms: u64) void {
+    take();
+    defer give();
+    start(.kept, toSecs(t), ms);
 }
 
 // After the date is set: the hardware's read again
 pub fn forget() void {
-    while (lock.cmpxchgWeak(false, true, .acquire, .monotonic) != null) std.atomic.spinLoopHint();
-    valid = false;
-    lock.store(false, .release);
+    take();
+    defer give();
+    source = .none;
+    set_once = true;
 }
 
 // DAYS (Hinnant's civil calendar algorithms)
@@ -51,12 +97,12 @@ fn daysFromCivil(y0: i64, m: i64, d: i64) i64 {
     return era * 146097 + doe - 719468;
 }
 
-fn toSecs(t: DateTime) i64 {
+pub fn toSecs(t: DateTime) i64 {
     const days = daysFromCivil(t.year, t.month, t.day);
     return days * 86400 + @as(i64, t.hour) * 3600 + @as(i64, t.minute) * 60 + t.second;
 }
 
-fn fromSecs(s: i64) DateTime {
+pub fn fromSecs(s: i64) DateTime {
     const days = @divFloor(s, 86400);
     const rest = s - days * 86400;
     const z = days + 719468;

@@ -1,4 +1,4 @@
-/* ZDOS: FreeBSD's fpmath.h for its 128-bit long double files (ARM64's
+/* ZDOS: FreeBSD's fpmath.h for its 128-bit long double files (ARM64's, RISC-V's
  * IEEE quad, little-endian; FreeBSD's arm64 _fpmath.h). */
 #ifndef _FPMATH_H_
 #define _FPMATH_H_

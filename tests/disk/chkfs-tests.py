@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# CHKMFS / CHKEXT2 test (metal x86_64, ARM64 or BIOS; default metal
+# CHKMFS / CHKEXT2 test (metal x86_64, ARM64, RISC-V, or BIOS; default metal
 # x86_64, another: tests/common.py):
 #   chkfs-tests.py [drives]
 # Test disk: p1 FAT (output), p2 ext2, p3 ext2 damaged, p4 Minix, p5
@@ -18,7 +18,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import common as h  # noqa: E402
 
-h.only("metal-x86_64", "metal-arm64", "bios-x86")
+h.only("metal-x86_64", "metal-arm64", "metal-riscv64", "bios-x86")
 
 D = h.suite_dir("chkfs-tests")
 SYSTEM = h.EDITION_SYSTEM_IMG

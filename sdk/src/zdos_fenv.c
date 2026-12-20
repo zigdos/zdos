@@ -1,6 +1,6 @@
 /* fenv.h: rounding modes and exception flags. x86-64: SSE's MXCSR and the
  * x87 kept alike; x86 (BIOS, built without SSE): the x87; ARM64: FPCR and
- * FPSR. */
+ * FPSR; RISC-V: fcsr, which has no exception traps. */
 #include <fenv.h>
 #include <stdint.h>
 
@@ -66,6 +66,50 @@ int feholdexcept(fenv_t *env) {
     fegetenv(env);
     set_fpcr(env->fpcr & ~TRAPS);
     set_fpsr(env->fpsr & ~FE_ALL_EXCEPT);
+    return 0;
+}
+
+#elif defined(__riscv)
+
+static unsigned get_fcsr(void) {
+    unsigned long v;
+    __asm__ volatile("frcsr %0" : "=r"(v));
+    return (unsigned)v;
+}
+
+static void set_fcsr(unsigned v) {
+    __asm__ volatile("fscsr %0" : : "r"((unsigned long)v));
+}
+
+static unsigned raised(void) {
+    return get_fcsr() & FE_ALL_EXCEPT;
+}
+
+static void set_flags(unsigned clear, unsigned set) {
+    set_fcsr((get_fcsr() & ~clear) | set);
+}
+
+int fegetround(void) {
+    return (int)(get_fcsr() >> 5 & 7);
+}
+
+static void set_round(unsigned mode) {
+    __asm__ volatile("fsrm %0" : : "r"((unsigned long)mode));
+}
+
+int fegetenv(fenv_t *env) {
+    *env = get_fcsr();
+    return 0;
+}
+
+int fesetenv(const fenv_t *env) {
+    set_fcsr(env == FE_DFL_ENV ? 0 : *env);
+    return 0;
+}
+
+int feholdexcept(fenv_t *env) {
+    fegetenv(env);
+    set_flags(FE_ALL_EXCEPT, 0);
     return 0;
 }
 

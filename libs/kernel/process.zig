@@ -458,6 +458,7 @@ pub fn IsWow64Process2(_: HANDLE, process: ?*u16, native: ?*u16) callconv(cc) BO
     if (native) |n| n.* = switch (builtin.cpu.arch) {
         .x86_64 => 0x8664,
         .aarch64 => 0xAA64,
+        .riscv64 => 0x5064,
         else => 0x14C,
     };
     return 1;

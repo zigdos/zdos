@@ -107,7 +107,7 @@ fn startAll() void {
         if (index == max_cores) break;
         const stack = memory.allocPages(stack_pages, false) orelse break;
         cores[index] = .{ .hw_id = apic };
-        startOne(apic, index, @intFromPtr(stack) + stack_pages * 4096);
+        if (!startOne(apic, index, @intFromPtr(stack) + stack_pages * 4096)) break;
     }
 }
 
@@ -178,8 +178,10 @@ fn sumOk(bytes: []const u8) bool {
 }
 
 // INIT, 10 ms, the start-up IPI twice; then
-// up to 100 ms for the core to count itself
-fn startOne(apic: u32, index: usize, stack_top: usize) void {
+// up to a second for the core to count itself. False: it may
+// still come, so its number and stack stay its own, and no more
+// cores are started.
+fn startOne(apic: u32, index: usize, stack_top: usize) bool {
     field(u32, &zdos_bios_ap_stack).* = @intCast(stack_top);
     field(u32, &zdos_bios_ap_index).* = @intCast(index);
     asm volatile ("" ::: "memory");
@@ -189,11 +191,12 @@ fn startOne(apic: u32, index: usize, stack_top: usize) void {
     lapic.sendIpi(apic, 0x4600 | vector);
     clock.delayUs(200);
     lapic.sendIpi(apic, 0x4600 | vector);
-    const until = clock.millis() + 100;
+    const until = clock.millis() + 1000;
     while (clock.millis() < until) {
-        if (online.load(.acquire) > index) return;
+        if (online.load(.acquire) > index) return true;
         std.atomic.spinLoopHint();
     }
+    return false;
 }
 
 // A new core in protected mode, on its stack: its APIC, the

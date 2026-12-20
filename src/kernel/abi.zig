@@ -53,7 +53,8 @@ pub const cc: std.builtin.CallingConvention = switch (@import("builtin").cpu.arc
     .x86_64 => .{ .x86_64_win = .{} },
     .x86 => .{ .x86_sysv = .{} },
     .aarch64 => .{ .aarch64_aapcs = .{} },
-    else => @compileError("ZDOS programs exist for x86_64, x86 and aarch64 only"),
+    .riscv64 => .{ .riscv64_lp64 = .{} },
+    else => @compileError("ZDOS programs exist for x86_64, x86, aarch64, and riscv64 only"),
 };
 
 pub const Key = extern struct {
@@ -837,7 +838,18 @@ pub const SystemApi = extern struct {
     // length (as much as fits is written); 0 with not_supported if
     // the firmware didn't say.
     boot_file: *const fn (buf: [*]u8, len: usize) callconv(cc) usize,
-    reserved_power_boot: [2]Reserved,
+
+    // THE COMPUTER
+
+    // Random bytes fit for keys (random.zig)
+    random: *const fn (out: [*]u8, len: usize) callconv(cc) bool,
+    // CpuFeature bits: what programs may use beyond the CPU
+    // they are built for, and ZDOS keeps for each task
+    cpu_features: *const fn () callconv(cc) u64,
+};
+
+pub const CpuFeature = struct {
+    pub const riscv_v = 1; // vector registers (RVV 1.0)
 };
 
 // The 256-color picture, key presses
@@ -1315,10 +1327,10 @@ pub const ThreadsApi = extern struct {
     set_local: *const fn (value: usize) callconv(cc) void,
     local: *const fn () callconv(cc) usize,
     // The calling thread's thread pointer for thread_local data
-    // (x86_64 FS base, ARM64 TPIDR_EL0, x86 GS base): the C library
-    // and zdos.zig set it to the thread's TLS block. A program
-    // started from this one starts with it;
-    // it is back when that program ends.
+    // (x86_64 FS base, ARM64 TPIDR_EL0, x86 GS base, RISC-V
+    // tp): the C library and zdos.zig set it to the thread's
+    // TLS block. A program started from this one starts with
+    // it; it is back when that program ends.
     set_thread_pointer: *const fn (tp: usize) callconv(cc) void,
     // The stack a thread gets with
     // stack_size 0 (the platform's choice);
@@ -1363,7 +1375,7 @@ pub const ThreadsApi = extern struct {
     // x86_64's GS base (its first word then ZDOS's); 0: none.
     // A new thread or a program started from this one
     // starts without one.
-    // False where the platform has none (ARM64, UEFI)
+    // False where the platform has none (ARM64, RISC-V, UEFI)
     set_windows_block: *const fn (teb: usize) callconv(cc) bool,
     reserved_conds: [1]Reserved,
 

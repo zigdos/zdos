@@ -34,5 +34,5 @@ long double sinhl(long double x)
 	t = expl(0.5*absx);
 	return h*t*t;
 }
-/* ZDOS: 128-bit long double (ARM64) is FreeBSD's, e_sinhl.c */
+/* ZDOS: 128-bit long double (ARM64, RISC-V) is FreeBSD's, e_sinhl.c */
 #endif

@@ -3,7 +3,7 @@
 // (or 4:3, fitDos). The firmware's mode is kept
 // (changing it changes the text console too).
 // Uses Blt: some GOPs have no linear framebuffer
-// (virtio-gpu on ARM64).
+// (virtio-gpu on ARM64, RISC-V).
 const std = @import("std");
 const uefi = std.os.uefi;
 const platform = @import("../../platform.zig");

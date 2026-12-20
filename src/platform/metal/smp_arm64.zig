@@ -167,13 +167,15 @@ pub fn startAll(add: *const fn (hw_id: u64) ?smp.Started) void {
         const mpidr = std.mem.readInt(u64, e[68..76], .little) & 0xFF_00FF_FFFF;
         if (mpidr == own) continue;
         const s = add(mpidr) orelse break;
-        startOne(mpidr, s, use_hvc);
+        if (!startOne(mpidr, s, use_hvc)) break;
     }
 }
 
 // CPU_ON (function 0xC4000003: target, entry, context), then up
-// to 100 ms for the core to report (smp.coreOnline)
-fn startOne(mpidr: u64, s: smp.Started, use_hvc: bool) void {
+// to a second for the core to report (smp.coreOnline). False: it
+// may still come, so its number, stack, and record stay its own,
+// and no more cores are started.
+fn startOne(mpidr: u64, s: smp.Started, use_hvc: bool) bool {
     boot.stack = s.stack_top;
     boot.index = s.index;
     cleanToMemory(@ptrCast(&boot), @sizeOf(Boot));
@@ -192,12 +194,13 @@ fn startOne(mpidr: u64, s: smp.Started, use_hvc: bool) void {
           [c] "{x3}" (@intFromPtr(&boot)),
         : "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "memory"
     );
-    if (result != 0) return;
-    const until = clock.millis() + 100;
+    if (result != 0) return true; // it never starts
+    const until = clock.millis() + 1000;
     while (clock.millis() < until) {
-        if (smp.onlineCount() > s.index) return;
+        if (smp.onlineCount() > s.index) return true;
         std.atomic.spinLoopHint();
     }
+    return false;
 }
 
 // The data cache lines of a range, written back to memory (DC CVAC)

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # zlib: ZLIB.ZDL, ZLIBTEST.APP, and zlib.h, zconf.h, libz.a (stubs).
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 # Sources: ../zlib (ZLIB_SRC=...), only read; built in build/zlib.
 source "$(dirname "$0")/../../common.sh"
 PORT=$ZIGDOS/ports/libs/zlib

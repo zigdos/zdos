@@ -3,7 +3,7 @@
 libwebp is built as `WEBP.ZDL`, one copy for every program, with import stubs (`-lwebp`, and `-lwebpmux` for animation support) and public headers installed under `build/sdk-ports`. `WEBPTEST.APP` encodes a small RGBA image as a smoke test.
 
 ```sh
-ports/graphics/webp/build.sh             # x86, x86_64 and arm64
+ports/graphics/webp/build.sh             # all CPUs
 ports/graphics/webp/build.sh x86_64      # one or more architectures
 ```
 

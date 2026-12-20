@@ -1,6 +1,6 @@
 // Import stubs for C programs calling a .ZDL's functions by name
 // (run by bin/zdos-stubs):
-//   zdl-stubs <x86_64 | x86 | arm64> <NAME> <functions.txt> <out.s>
+//   zdl-stubs <x86_64 | x86 | arm64 | riscv64> <NAME> <functions.txt> <out.s>
 // Each stub jumps through the table; an entry in .zdos_imports makes
 // the program's start-up load NAME.ZDL and fill the table in.
 const std = @import("std");
@@ -10,7 +10,7 @@ pub fn main() !void {
     const alloc = gpa.allocator();
     const args = try std.process.argsAlloc(alloc);
     if (args.len != 5) {
-        std.debug.print("usage: zdl-stubs <x86_64 | x86 | arm64> <NAME> <functions.txt> <out.s>\n", .{});
+        std.debug.print("usage: zdl-stubs <x86_64 | x86 | arm64 | riscv64> <NAME> <functions.txt> <out.s>\n", .{});
         std.process.exit(1);
     }
     const arch = args[1];
@@ -62,6 +62,14 @@ fn stub(w: anytype, arch: []const u8, name: []const u8, line: []const u8, off: u
             try w.print("    call 1f\n1:  popl %eax\n    movl zdos_{s}_table-1b(%eax), %eax\n    jmp *{d}(%eax)\n", .{ name, off });
         } else if (std.mem.eql(u8, arch, "arm64")) {
             try w.print("    adrp x16, zdos_{s}_table\n    ldr x16, [x16, :lo12:zdos_{s}_table]\n    ldr x16, [x16, #{d}]\n    br x16\n", .{ name, name, off });
+        } else if (std.mem.eql(u8, arch, "riscv64")) {
+            // A table past 255 slots: too far for a load's 12-bit offset
+            try w.print("    lla t3, zdos_{s}_table\n    ld t3, 0(t3)\n", .{name});
+            if (off < 2048) {
+                try w.print("    ld t3, {d}(t3)\n    jr t3\n", .{off});
+            } else {
+                try w.print("    li t4, {d}\n    add t3, t3, t4\n    ld t3, 0(t3)\n    jr t3\n", .{off});
+            }
         } else {
             std.debug.print("unknown CPU {s}\n", .{arch});
             std.process.exit(1);

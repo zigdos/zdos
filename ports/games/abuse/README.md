@@ -3,8 +3,8 @@
 Abuse 0.8, Crack dot Com's 1995 side-scrolling shooter in its SDL version, as `C:\GAMES\ABUSE.APP`, on ZDOS's partial SDL 1.2 ([ports/graphics/sdl12](../../graphics/sdl12/README.md)). Its data is in `C:\DATA\ABUSE`.
 
 ```sh
-ports/games/abuse/build.sh             # all three CPUs (builds sdl12 and midi first if missing)
-ports/games/abuse/build.sh x86         # one or more: x86, x86_64, arm64
+ports/games/abuse/build.sh             # all CPUs (builds sdl12 and midi first if missing)
+ports/games/abuse/build.sh x86         # one or more: x86, x86_64, arm64, riscv64
 ```
 
 Sources: `$ZDOS_PORTS_SRC/abuse` (`../abuse` when that variable is unset; `ABUSE_SRC=...`), left unchanged: `build.sh` copies them into `build/abuse/tree` (`ABUSE_BUILD=...`), applies `abuse-zdos.patch`, adds `config.h` (no `configure`), `zdos-abuse.cpp` and `sound-zdos.cpp`, and compiles with `zdos-c++` (objects in `build/abuse/<arch>/`). The game's `data` folder goes to `build/DATA/ABUSE`. The version for ZDOS is taken from `configure.ac`.

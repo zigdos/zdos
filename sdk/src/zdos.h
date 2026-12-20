@@ -15,7 +15,7 @@ extern "C" {
 /* The kernel's conventions: x86-64 ZDOS is a UEFI program (Microsoft x64) */
 #if defined(__x86_64__)
 #define ZDOS_CALL __attribute__((ms_abi))
-#elif defined(__aarch64__)
+#elif defined(__aarch64__) || defined(__riscv)
 #define ZDOS_CALL
 #else
 #define ZDOS_CALL __attribute__((cdecl))
@@ -676,8 +676,16 @@ typedef struct {
        The full length (as much as fits is written); 0 with NOT_SUPPORTED
        if the firmware didn't say. */
     size_t (ZDOS_CALL *boot_file)(char *buf, size_t len);
-    zdos_reserved reserved_power_boot[2];
+
+    /* The computer */
+    /* Random bytes fit for keys */
+    bool (ZDOS_CALL *random)(void *out, size_t len);
+    /* ZDOS_CPU_ bits: what programs may use beyond the CPU they are
+       built for, and ZDOS keeps for each task */
+    uint64_t (ZDOS_CALL *cpu_features)(void);
 } zdos_system_api;
+
+#define ZDOS_CPU_RISCV_V 1u /* vector registers (RVV 1.0) */
 
 typedef struct {
     uint32_t width;
@@ -1060,7 +1068,7 @@ typedef struct {
     /* The calling thread's Windows thread block (TEB) for Windows' programs
        (KERNEL.ZDL's): x86's FS base, x86_64's GS base (its first word then
        ZDOS's); 0: none. A new thread or a program started from this one starts
-       without one. False where the platform has none (ARM64, UEFI) */
+       without one. False where the platform has none (ARM64, RISC-V, UEFI) */
     bool (ZDOS_CALL *set_windows_block)(uintptr_t teb);
     zdos_reserved reserved_conds[1];
 

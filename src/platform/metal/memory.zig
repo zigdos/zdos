@@ -12,6 +12,7 @@ const switching = @import("switching.zig");
 const uefi = std.os.uefi;
 const platform = @import("../../platform.zig");
 const paging = @import("paging.zig");
+const cache = @import("../../arch/cache.zig");
 
 const page_size = 4096;
 const Descriptor = uefi.tables.MemoryDescriptor;
@@ -257,6 +258,10 @@ pub var devices: [32]Device = undefined;
 pub var device_count: usize = 0;
 
 pub fn addDevice(start: u64, len: u64) void {
+    if (paging.own()) {
+        _ = paging.mapDevice(start, len);
+        return;
+    }
     if (device_count == devices.len or len == 0) return;
     devices[device_count] = .{ .start = start, .end = start + len };
     device_count += 1;
@@ -376,6 +381,35 @@ pub fn freePages(ptr: [*]align(4096) u8, count: usize) void {
     pagesFree(ptr, count);
 }
 
+// MEMORY DEVICES READ AND WRITE THEMSELVES
+// Zeroed. Uncached where they don't see the CPU's cache
+// (cache.zig), and below dma_limit (0: anywhere).
+
+pub var dma_limit: u64 = 0;
+// No way to share memory with them is known: they stay off
+pub var dma_off = false;
+
+pub fn allocDma(count: usize) ?[*]align(4096) u8 {
+    if (dma_off) return null;
+    const p = allocPages(count, false) orelse return null;
+    const bytes = p[0 .. count * page_size];
+    if (dma_limit != 0 and @intFromPtr(p) + bytes.len > dma_limit) {
+        freePages(p, count);
+        return null;
+    }
+    @memset(bytes, 0);
+    if (cache.apart()) {
+        cache.flush(bytes);
+        _ = paging.setUncached(@intFromPtr(p), bytes.len, true);
+    }
+    return p;
+}
+
+pub fn freeDma(ptr: [*]align(4096) u8, count: usize) void {
+    if (cache.apart()) _ = paging.setUncached(@intFromPtr(ptr), count * page_size, false);
+    freePages(ptr, count);
+}
+
 // Allocations in whole pages of the
 // MMU's size (ARM64: 16 KiB by default):
 // a page's protection (a guard, RW_NX)
@@ -481,8 +515,8 @@ pub fn free(ptr: [*]align(8) u8) void {
 
 // [spare][guard][stack]: running off the stack's end faults
 // in the guard (unmapped, paging.zig); the fault goes on on
-// the spare (cpu_x86_64.zig). Without guards (no own tables,
-// ARM64 for now, the list full): plain pages.
+// the spare (cpu_x86_64.zig, switch_<CPU>.zig). Without guards
+// (no own tables, the list full): plain pages.
 
 // STACKS WITH A GUARD
 const spare_bytes = @import("config.zig").stack_spare;

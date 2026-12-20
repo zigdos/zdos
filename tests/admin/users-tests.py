@@ -18,7 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 import common as h  # noqa: E402
 
-h.only("metal-x86_64", "metal-arm64", "bios-x86")
+h.only("metal-x86_64", "metal-arm64", "metal-riscv64", "bios-x86")
 
 OUT = h.suite_dir("users-tests")
 DISK = os.path.join(OUT, "test.img")

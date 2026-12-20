@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # FFmpeg 9 (LGPL): as ffmpeg264/build.sh without the GPL libraries.
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 
 # DISABLED:
 exit
@@ -93,6 +93,7 @@ for arch in $(arches "$@"); do
         x86) ffarch="--arch=x86_32 --cpu=i686 --disable-asm" ;;
         x86_64) ffarch="--arch=x86_64 --enable-pic" ;;
         arm64) ffarch="--arch=aarch64 --enable-pic" ;;
+        riscv64) ffarch="--arch=riscv64 --enable-pic --disable-asm" ;;
     esac
     obj=$BUILD/$arch
     mkdir -p "$obj"

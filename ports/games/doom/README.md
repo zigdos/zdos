@@ -3,8 +3,8 @@
 `doomgeneric` with a ZDOS platform file (`doomgeneric_zdos.c`) and sound (`sound_zdos.c`), as `C:\GAMES\DOOM.APP`, playing [Freedoom: Phase 2](https://freedoom.github.io/) (`C:\DATA\DOOM\freedoom2.wad`).
 
 ```sh
-ports/games/doom/build.sh             # all three CPUs
-ports/games/doom/build.sh x86_64      # one or more: x86, x86_64, arm64
+ports/games/doom/build.sh             # all CPUs
+ports/games/doom/build.sh x86_64      # one or more: x86, x86_64, arm64, riscv64
 ```
 
 Sources: `$ZDOS_PORTS_SRC/doomgeneric` and `$ZDOS_PORTS_SRC/freedoom` (`../doomgeneric`, `../freedoom` when that variable is unset; `DOOMGENERIC=...`, `FREEDOOM=...`). The version for ZDOS is taken from doomgeneric's `config.h`.

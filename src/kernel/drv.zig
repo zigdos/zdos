@@ -27,6 +27,15 @@ pub const PciId = extern struct { vendor: u16, device: u16 };
 pub const any_vendor = 0xFFFF;
 pub const probe_vendor = 0xFFFE;
 
+// board_vendor: a device of the board's chip, not on PCI, by
+// ZDOS's name for its kind (boardId); bars[0] is where its
+// registers are, bars[1] their length.
+pub const board_vendor = 0xFFFC;
+
+pub fn boardId(comptime name: []const u8) PciId {
+    return .{ .vendor = board_vendor, .device = fsHash(name) };
+}
+
 // The device a driver is started for
 pub const Device = extern struct {
     segment: u16,
@@ -182,6 +191,10 @@ pub const Api = extern struct {
     sound_output: *const fn () callconv(cc) u32,
     // A card that records: each call adds one (up to 8)
     register_sound_input: *const fn (input: *const SoundInput) callconv(cc) bool,
+    // What the device tree says of a board_vendor device
+    // ("phy/NAME": of its PHY), numbers big-endian: the
+    // property's whole length, or -1 if there is none
+    board_property: *const fn (dev: *const Device, name: [*]const u8, len: usize, out: [*]u8, cap: usize) callconv(cc) isize,
 };
 
 pub const sound_output = abi.sound_output;

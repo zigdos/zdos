@@ -12,6 +12,26 @@ pub fn timestamp() u64 {
     );
 }
 
+// RNDR, where the CPU has it
+pub fn hardwareRandom() ?u64 {
+    const isar0 = asm ("mrs %[r], ID_AA64ISAR0_EL1"
+        : [r] "=r" (-> u64),
+    );
+    if (isar0 >> 60 == 0) return null;
+    for (0..10) |_| {
+        var value: u64 = undefined;
+        var ok: u64 = undefined;
+        asm volatile ("mrs %[v], s3_3_c2_c4_0\n cset %[ok], ne"
+            : [v] "=r" (value),
+              [ok] "=r" (ok),
+            :
+            : "cc"
+        );
+        if (ok != 0) return value;
+    }
+    return null;
+}
+
 // CNTFRQ_EL0 as the firmware set it; null if not.
 pub fn counterRate() ?u64 {
     const f = asm volatile ("mrs %[r], cntfrq_el0"

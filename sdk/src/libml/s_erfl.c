@@ -15,7 +15,7 @@
  * Converted to long double by Steven G. Kargl.
  */
 #include <float.h>
-#if LDBL_MANT_DIG == 113 /* ZDOS: ARM64's long double only (musl's files have the 80-bit one) */
+#if LDBL_MANT_DIG == 113 /* ZDOS: 128-bit long double only (musl's files have the 80-bit one) */
 #include <float.h>
 
 #include "fpmath.h"

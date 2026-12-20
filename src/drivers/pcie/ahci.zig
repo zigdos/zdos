@@ -22,6 +22,8 @@ inline fn memoryBarrier() void {
         asm volatile ("mfence" ::: "memory");
     } else if (comptime builtin.cpu.arch.isAARCH64()) {
         asm volatile ("dmb sy" ::: "memory");
+    } else if (comptime builtin.cpu.arch == .riscv64) {
+        asm volatile ("fence" ::: "memory");
     } else {
         asm volatile ("" ::: "memory");
     }

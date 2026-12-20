@@ -3,6 +3,7 @@
 // COMSPEC=), restarted whenever it ends;
 // LOGIN.APP with LOGIN=true. GUI=true: ZWIN.APP first.
 const std = @import("std");
+const random = @import("random.zig");
 const platform = @import("../platform.zig");
 const con = @import("console.zig");
 const fs = @import("fs.zig");
@@ -57,6 +58,7 @@ pub fn run() noreturn {
     // File system drivers for volumes none reads yet; then the
     // letters again in disk order, as from the start:
     if (drivers.fileSystemsNeeded()) fs.init();
+    random.load();
     reserveHeap(); // RTHEAP=
     if (env.get("VOLUME")) |v| {
         const p = std.fmt.parseInt(u32, std.mem.trim(u8, v, " \t%"), 10) catch 101;
@@ -190,14 +192,15 @@ fn runGui(interp: ?[]const u8, login: bool) bool {
     }
 }
 
-// PLATFORM (METAL, UEFI, BIOS) AND ARCH (x86_64, arm64, x86:
-// zdos-cc's names), for scripts and programs;
+// PLATFORM (METAL, UEFI, BIOS) AND ARCH (zdos-cc's names:
+// x86_64, arm64, riscv64, x86), for scripts and programs;
 // always ZDOS's, whatever SYSTEM.CFG says
 fn setPlatform() void {
     env.set("PLATFORM", platform.name) catch {};
     env.set("ARCH", switch (@import("builtin").cpu.arch) {
         .x86_64 => "x86_64",
         .aarch64 => "arm64",
+        .riscv64 => "riscv64",
         else => "x86",
     }) catch {};
 }

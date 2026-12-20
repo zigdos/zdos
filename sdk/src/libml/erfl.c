@@ -340,5 +340,5 @@ long double erfcl(long double x)
 	y = 0x1p-16382L;
 	return sign ? 2 - y : y*y;
 }
-/* ZDOS: 128-bit long double (ARM64) is FreeBSD's, s_erfl.c */
+/* ZDOS: 128-bit long double (ARM64, RISC-V) is FreeBSD's, s_erfl.c */
 #endif

@@ -4,7 +4,7 @@
 # REDIS (off; its data in C:\DATA\REDIS). Redis's
 # Makefiles build a copy of the sources (REDIS_SRC=...) per CPU in
 # build/redis/<cpu>, patched with redis-zdos.patch.
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 source "$(dirname "$0")/../../common.sh"
 PORT=$ZIGDOS/ports/databases/redis
 REDIS_SRC=${REDIS_SRC:-$SRC_ROOT/redis}

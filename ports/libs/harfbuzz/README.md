@@ -3,8 +3,8 @@
 HarfBuzz 15.1.0 as a library: `C:\LIBS\HARFBUZZ.ZDL`, a copy per program. It turns text into positioned glyphs: ligatures, kerning, marks, the letter forms of Arabic and Indic scripts; libass uses it. It draws through FreeType (`FREETYPE.ZDL`, `hb-ft`).
 
 ```sh
-ports/libs/harfbuzz/build.sh             # all three CPUs
-ports/libs/harfbuzz/build.sh x86_64      # one or more: x86, x86_64, arm64
+ports/libs/harfbuzz/build.sh             # all CPUs
+ports/libs/harfbuzz/build.sh x86_64      # one or more: x86, x86_64, arm64, riscv64
 zig build                                # puts them onto drive C:
 ```
 

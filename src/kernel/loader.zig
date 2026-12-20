@@ -22,18 +22,21 @@ pub const magic: u32 = switch (builtin.cpu.arch) {
     .x86_64 => 0x3650415A, // "ZAP6"
     .x86 => 0x3350415A, // "ZAP3"
     .aarch64 => 0x4150415A, // "ZAPA"
+    .riscv64 => 0x5250415A, // "ZAPR"
     else => @compileError("no program format for this CPU"),
 };
 pub const library_magic: u32 = switch (builtin.cpu.arch) {
     .x86_64 => 0x364C445A, // "ZDL6"
     .x86 => 0x334C445A, // "ZDL3"
     .aarch64 => 0x414C445A, // "ZDLA"
+    .riscv64 => 0x524C445A, // "ZDLR"
     else => unreachable,
 };
 pub const driver_magic: u32 = switch (builtin.cpu.arch) {
     .x86_64 => 0x3659535A, // "ZSY6"
     .x86 => 0x3359535A, // "ZSY3"
     .aarch64 => 0x4159535A, // "ZSYA"
+    .riscv64 => 0x5259535A, // "ZSYR"
     else => unreachable,
 };
 const stack_size = platform.config.stacks.program;
@@ -55,11 +58,11 @@ pub const Header = extern struct {
 };
 
 // Static PIE needs only RELATIVE relocations (R_X86_64 / R_386:
-// type 8, R_AARCH64: 1027): add the load address. 64-bit
-// entries carry the addend; 32-bit
-// (REL) ones find it at the target.
+// type 8, R_AARCH64: 1027, R_RISCV: 3): add the load address.
+// 64-bit entries carry the addend; 32-bit (REL) ones find it
+// at the target.
 const Rela = switch (builtin.cpu.arch) {
-    .x86_64, .aarch64 => extern struct {
+    .x86_64, .aarch64, .riscv64 => extern struct {
         offset: u64,
         info: u64,
         addend: i64,
@@ -69,7 +72,11 @@ const Rela = switch (builtin.cpu.arch) {
         info: u32,
     },
 };
-const r_relative: u64 = if (builtin.cpu.arch == .aarch64) 1027 else 8;
+const r_relative: u64 = switch (builtin.cpu.arch) {
+    .aarch64 => 1027,
+    .riscv64 => 3,
+    else => 8,
+};
 
 const max_size = 64 * 1024 * 1024;
 // abi.Start.args; longer argument text is cut

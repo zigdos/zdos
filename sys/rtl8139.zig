@@ -94,7 +94,24 @@ fn rd(off: u16, comptime T: type) T {
                 : "memory"
             ),
         },
-        else => @compileError("RTL8139.SYS: x86 and ARM64 only"),
+        .riscv64 => @truncate(switch (T) {
+            u8 => asm volatile ("lbu %[r], 0(%[a])\n fence i, ir"
+                : [r] "=r" (-> u64),
+                : [a] "r" (a),
+                : "memory"
+            ),
+            u16 => asm volatile ("lhu %[r], 0(%[a])\n fence i, ir"
+                : [r] "=r" (-> u64),
+                : [a] "r" (a),
+                : "memory"
+            ),
+            else => asm volatile ("lwu %[r], 0(%[a])\n fence i, ir"
+                : [r] "=r" (-> u64),
+                : [a] "r" (a),
+                : "memory"
+            ),
+        }),
+        else => @compileError("RTL8139.SYS: x86, ARM64, and RISC-V only"),
     };
     return @truncate(v);
 }
@@ -169,7 +186,27 @@ fn wr(off: u16, comptime T: type, v: T) void {
                 ),
             }
         },
-        else => @compileError("RTL8139.SYS: x86 and ARM64 only"),
+        .riscv64 => switch (T) {
+            u8 => asm volatile ("fence iorw, ow\n sb %[v], 0(%[a])"
+                :
+                : [v] "r" (@as(u64, v)),
+                  [a] "r" (a),
+                : "memory"
+            ),
+            u16 => asm volatile ("fence iorw, ow\n sh %[v], 0(%[a])"
+                :
+                : [v] "r" (@as(u64, v)),
+                  [a] "r" (a),
+                : "memory"
+            ),
+            else => asm volatile ("fence iorw, ow\n sw %[v], 0(%[a])"
+                :
+                : [v] "r" (@as(u64, v)),
+                  [a] "r" (a),
+                : "memory"
+            ),
+        },
+        else => @compileError("RTL8139.SYS: x86, ARM64, and RISC-V only"),
     }
 }
 
@@ -177,6 +214,7 @@ fn wr(off: u16, comptime T: type, v: T) void {
 fn readBarrier() void {
     switch (builtin.cpu.arch) {
         .aarch64 => asm volatile ("dsb ld" ::: "memory"),
+        .riscv64 => asm volatile ("fence r, rw" ::: "memory"),
         else => asm volatile ("" ::: "memory"),
     }
 }

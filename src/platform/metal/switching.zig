@@ -1,11 +1,12 @@
 // Task switching for tasks.zig (platform.switching), by CPU:
-// switch_x86_64.zig, switch_arm64.zig
+// switch_<CPU>.zig
 const builtin = @import("builtin");
 
 const impl = switch (builtin.cpu.arch) {
     .x86_64 => @import("switch_x86_64.zig"),
     .aarch64 => @import("switch_arm64.zig"),
-    else => @compileError("metal: x86_64 and aarch64 only"),
+    .riscv64 => @import("switch_riscv64.zig"),
+    else => @compileError("metal: no support for this CPU"),
 };
 
 // Why the scheduler is called: a task gives the CPU up, the
@@ -44,7 +45,7 @@ pub const disable = impl.disable;
 pub const restore = impl.restore;
 pub const idle = impl.idle;
 // How idle cores wait (/dev/latmode): hlt, mwait or poll on
-// x86; wfi, wfe or poll on ARM64
+// x86; wfi, wfe or poll on ARM64; wfi or poll on RISC-V
 pub const idle_modes = @hasDecl(impl, "setIdleMode");
 pub const IdleMode = if (idle_modes) impl.IdleMode else enum(u8) { hlt };
 pub const idleMode = if (idle_modes) impl.idleMode else struct {

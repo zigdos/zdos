@@ -285,7 +285,7 @@ Enter new date and time (yyyy-mm-dd hh:mm[:ss][am|pm])
 - Accepted formats: `2025-12-24 14:30` (24-hour), `2025-12-24 2:30pm` or `2:30 PM` (12-hour), `2025-12-24` (date only, time unchanged), `23:59` (time only, date unchanged), `23:59:30` or `11:59:30pm` (with seconds).
 - With `am`/`pm` the hour must be 1–12; `12:05am` is 00:05 and `12:00pm` is 12:00.
 - Seconds are optional; a time without them sets the seconds to 0.
-- The clock is the PC's hardware clock, so the change survives a reboot on a real PC.
+- The clock is the hardware clock, so the change survives a reboot. A board without one goes on from when ZDOS last started or was shut down, at first from the day ZDOS was built; [NTP](NETWORK.md#time) sets it right.
 
 ## DEL / RM / ERASE
 
@@ -682,7 +682,7 @@ Variables set at the prompt or in `AUTOEXEC.CMD` are **global**; only admins may
 Variables ZDOS sets itself at startup (`AUTOEXEC.CMD` may change them; with `LOGIN=true` each login starts again from the variables as `AUTOEXEC.CMD` left them):
 
 - `PATH`: `C:\APPS`.
-- `PLATFORM`: which ZDOS this is: `METAL`, `UEFI` or `BIOS`; `ARCH`: the CPU, `x86_64`, `arm64` or `x86` (zdos-cc's names). Always ZDOS's own, whatever `SYSTEM.CFG` says.
+- `PLATFORM`: which ZDOS this is: `METAL`, `UEFI` or `BIOS`; `ARCH`: the CPU, `x86_64`, `arm64`, `riscv64`, or `x86` (zdos-cc's names). Always ZDOS's own, whatever `SYSTEM.CFG` says.
 - `USER`, `LOGNAME`, `HOME`: the user (`ROOT`, unless [SYSTEM.CFG](CONFIG.md) sets them) and the home folder (`C:\USERS\ROOT`); `LOGIN.APP` sets them for each user.
 - `COMSPEC`: the command interpreter, `C:\APPS\COMMAND.APP`; `SHELL` the same in POSIX form, `/C:/APPS/COMMAND.APP`, for programs ported from Unix.
 - `TERM`: the console mode, `zdos` or `vt100` (from `SYSTEM.CFG`, see below; `zdos` without it).
@@ -715,7 +715,7 @@ C:\>type names.txt | sort > sorted.txt
 - The MBR and the active partition aren't changed: the partition must be the active one (`FDISK`). `build/bios-x86/mbr.bin` is ZDOS's MBR.
 - Refused: GPT disks; volumes starting beyond 2 TB; FAT12/16 without the extended BPB (DOS 3 and older); FAT32 whose reserved sectors 2 and 8 aren't free. `FORMAT` it again.
 
-**Metal and UEFI versions:** copy the file ZDOS was started from (`\EFI\BOOT\BOOTX64.EFI`, `\EFI\ZDOS\ZIGDOS.EFI` ...; `BOOTAA64.EFI` on ARM64):
+**Metal and UEFI versions:** copy the file ZDOS was started from (`\EFI\BOOT\BOOTX64.EFI`, `\EFI\ZDOS\ZIGDOS.EFI` ...; `BOOTAA64.EFI` on ARM64, `BOOTRISCV64.EFI` on RISC-V):
 
 - An EFI system partition gets `\EFI\ZDOS\ZIGDOS.EFI`, and `\EFI\BOOT\BOOTX64.EFI` if that is free; an existing one is replaced only after asking.
 - Any other disk (a USB stick) gets `\EFI\BOOT\BOOTX64.EFI`.

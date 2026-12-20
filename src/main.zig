@@ -1,4 +1,4 @@
-// Metal entry (x86_64, ARM64):
+// Metal entry (x86_64, ARM64, RISC-V):
 // platform.init leaves the firmware.
 const std = @import("std");
 const platform = @import("platform.zig");
@@ -7,6 +7,11 @@ const arch = @import("arch.zig");
 const startup = @import("kernel/startup.zig");
 
 pub const zdos_platform: platform.Platform = .metal;
+
+// Zig's UEFI start code isn't there:
+comptime {
+    if (@import("builtin").cpu.arch == .riscv64) _ = @import("boot/riscv64/start.zig");
+}
 
 // The firmware guarantees only 128 KiB of stack.
 const kernel_stack_size = 1024 * 1024;

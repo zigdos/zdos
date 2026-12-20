@@ -9,8 +9,8 @@
 extern "C" {
 #endif
 
-/* From the CPU's generator (x86 RDRAND, ARM64 RNDR), else from the clocks
-   mixed (not for keys). getentropy: at most 256 bytes. (zdos_unix.c) */
+/* From the CPU's generator (x86 RDRAND, ARM64 RNDR), else (RISC-V) from the
+   clocks mixed (not for keys). getentropy: at most 256 bytes. (zdos_unix.c) */
 #define GRND_NONBLOCK 1
 #define GRND_RANDOM 2
 int getentropy(void *buf, size_t len);

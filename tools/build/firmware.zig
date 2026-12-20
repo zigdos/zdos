@@ -26,10 +26,21 @@ const arm64 = [_]Found{
     .{ .files = &.{"/usr/local/share/qemu/edk2-aarch64-code.fd"}, .as = &.{"QEMU_EFI.fd"} },
 };
 
-// "x86_64" or "arm64", with its license.
+// Both parts must be 32 MiB for QEMU: Fedora's plain files aren't, its
+// qcow2 ones are.
+const riscv64 = [_]Found{
+    .{ .files = &.{ "/usr/share/edk2/riscv/RISCV_VIRT_CODE.qcow2", "/usr/share/edk2/riscv/RISCV_VIRT_VARS.qcow2" }, .as = &.{ "RISCV_VIRT_CODE.qcow2", "RISCV_VIRT_VARS.qcow2" } },
+    .{ .files = &.{ "/usr/share/qemu-efi-riscv64/RISCV_VIRT_CODE.fd", "/usr/share/qemu-efi-riscv64/RISCV_VIRT_VARS.fd" }, .as = &.{ "RISCV_VIRT_CODE.fd", "RISCV_VIRT_VARS.fd" } },
+    .{ .files = &.{ "/opt/homebrew/share/qemu/edk2-riscv-code.fd", "/opt/homebrew/share/qemu/edk2-riscv-vars.fd" }, .as = &.{ "RISCV_VIRT_CODE.fd", "RISCV_VIRT_VARS.fd" } },
+    .{ .files = &.{ "/usr/local/share/qemu/edk2-riscv-code.fd", "/usr/local/share/qemu/edk2-riscv-vars.fd" }, .as = &.{ "RISCV_VIRT_CODE.fd", "RISCV_VIRT_VARS.fd" } },
+};
+
+// "x86_64", "arm64", or "riscv64", with its license.
 pub fn qemu(arch: []const u8, dest: []const u8) void {
-    const candidates: []const Found = if (files.eql(arch, "x86_64")) &x86_64 else &arm64;
-    const package = if (files.eql(arch, "x86_64")) "edk2-ovmf" else "edk2-aarch64";
+    const x64 = files.eql(arch, "x86_64");
+    const riscv = files.eql(arch, "riscv64");
+    const candidates: []const Found = if (x64) &x86_64 else if (riscv) &riscv64 else &arm64;
+    const package = if (x64) "edk2-ovmf" else if (riscv) "edk2-riscv64" else "edk2-aarch64";
     const fw = found: for (candidates) |c| {
         for (c.files) |f| if (!files.exists(f)) continue :found;
         break :found c;
@@ -42,6 +53,7 @@ pub fn qemu(arch: []const u8, dest: []const u8) void {
         fmt("/usr/share/doc/{s}/License.txt", .{package}),
         "/usr/share/doc/ovmf/copyright",
         "/usr/share/doc/qemu-efi-aarch64/copyright",
+        "/usr/share/doc/qemu-efi-riscv64/copyright",
     };
     for (licenses) |l| if (files.exists(l)) return files.copy(l, fmt("{s}/LICENSE.txt", .{dest}));
     files.write(fmt("{s}/LICENSE.txt", .{dest}),

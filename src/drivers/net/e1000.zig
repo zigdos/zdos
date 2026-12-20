@@ -5,6 +5,17 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+const mmio = @import("../../arch/mmio.zig");
+
+// Descriptors before the register that hands them over, and
+// the word that says they are done before the rest
+inline fn barrier() void {
+    switch (builtin.cpu.arch) {
+        .aarch64 => asm volatile ("dmb sy" ::: "memory"),
+        .riscv64 => asm volatile ("fence" ::: "memory"),
+        else => asm volatile ("" ::: "memory"),
+    }
+}
 
 pub const bar_span = 128 * 1024; // the registers (BAR 0)
 
@@ -116,7 +127,7 @@ pub const E1000 = struct {
                 : [p] "r" (p),
                 : "memory"
             ),
-            else => p.*,
+            else => mmio.load32(p),
         };
     }
 
@@ -246,7 +257,7 @@ pub const E1000 = struct {
         d.cmd = tx_cmd;
         d.status = 0;
         self.tx_next = (i + 1) % tx_count;
-        asm volatile ("" ::: "memory");
+        barrier();
         self.write(TDT, self.tx_next);
         return true;
     }
@@ -261,12 +272,13 @@ pub const E1000 = struct {
             const d = &self.rx[i];
             const status = d.status;
             if (status & desc_dd == 0) return null;
+            barrier();
             const len: usize = d.length;
             const good = status & rx_eop != 0 and d.errors == 0 and len <= buf.len;
             if (good) @memcpy(buf[0..len], (self.rx_bufs + i * buf_size)[0..len]);
             d.status = 0;
             self.rx_next = (i + 1) % rx_count;
-            asm volatile ("" ::: "memory");
+            barrier();
             self.write(RDT, i); // the descriptor goes back to the card
             if (good) return len; // a frame spanning buffers, or a bad one, is dropped
         }

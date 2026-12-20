@@ -3,8 +3,8 @@
 `MuPDF` 1.28.6: `C:\APPS\MUPDF.APP`, its viewer for PDF, XPS, EPUB, CBZ, FB2 and pictures, on SDL 2 ([ports/graphics/SDL](../../graphics/SDL/README.md)), and `C:\APPS\MUTOOL.APP`, its tools (`draw`, `convert`, `info`, `clean`, `merge`, `pages`, `show`, `extract`, `run` ...).
 
 ```sh
-ports/text/mupdf/build.sh             # all three CPUs (builds SDL first if missing)
-ports/text/mupdf/build.sh x86_64      # one or more: x86, x86_64, arm64
+ports/text/mupdf/build.sh             # all CPUs (builds SDL first if missing)
+ports/text/mupdf/build.sh x86_64      # one or more: x86, x86_64, arm64, riscv64
 ```
 
 Sources: `$ZDOS_PORTS_SRC/mupdf` (`../mupdf` when that variable is unset; `MUPDF_SRC=...`) with its `thirdparty/`, left unchanged: `build.sh` copies them into `build/mupdf/tree` (`MUPDF_BUILD=...`) and runs MuPDF's own `Makefile` there with `zdos-cc` (objects and libraries in `build/mupdf/<arch>/`, its log `make.log`). The version for ZDOS is taken from `fitz/version.h` (`version.c`). No source is patched:

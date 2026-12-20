@@ -8,7 +8,8 @@ extern "C" {
 #endif
 
 /* sysname "ZDOS", nodename the HOSTNAME variable (default "zdos"), release and
-   version the program interface's version, machine x86_64 / i686 / aarch64 */
+   version the program interface's version, machine x86_64 / i686 / aarch64 /
+   riscv64 */
 struct utsname {
     char sysname[65];
     char nodename[65];

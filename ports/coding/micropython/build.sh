@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # MicroPython: micropython.app. zdos/ is copied into the checkout
 # (../micropython, MICROPYTHON=...) as ports/zdos and built there.
-#   build.sh [x86|x86_64|arm64]...   (none: all three)
+#   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 source "$(dirname "$0")/../../common.sh"
 MICROPYTHON=${MICROPYTHON:-$SRC_ROOT/micropython}
 [ -d "$MICROPYTHON/py" ] && [ -d "$MICROPYTHON/ports" ] || die "no MicroPython checkout in $MICROPYTHON (MICROPYTHON=...)"

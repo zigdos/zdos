@@ -2,7 +2,7 @@
  * linker scripts place (.tdata, then .tbss zeroed), where the
  * compiler finds it from the thread pointer: x86 just below it, the
  * word at it pointing to itself; ARM64 after a 16-byte header
- * (padded to the 64-byte alignment). */
+ * (padded to the 64-byte alignment); RISC-V at it. */
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,7 +16,7 @@
  * in its 80-bit registers then differ from the same double in memory
  * ((int)log(e^5) was 4: compiler-rt returns log unrounded, where C
  * wants it rounded). At double precision a register holds what
- * memory would, as on x86-64 and ARM64 and in ZDOS's Zig programs
+ * memory would, as on the 64-bit CPUs and in ZDOS's Zig programs
  * (fpuForZig sets the same word). float is unchanged; long double
  * gets double's precision. A program may set the control word itself. */
 void zdos_fpu_double(void) {
@@ -52,6 +52,10 @@ void *zdos_tls_create(void) {
     memcpy(m + TLS_ALIGN, __tdata_start, init);
     memset(m + TLS_ALIGN + init, 0, size - init);
     return m;
+#elif defined(__riscv)
+    memcpy(m, __tdata_start, init);
+    memset(m + init, 0, block - init);
+    return m;
 #else
     memcpy(m, __tdata_start, init);
     memset(m + init, 0, block - init);
@@ -63,7 +67,7 @@ void *zdos_tls_create(void) {
 
 void zdos_tls_free(void *tp) {
     if (tp == NULL) return;
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__riscv)
     free(tp);
 #else
     free((char *)tp - block_size());
@@ -78,3 +82,14 @@ void *zdos_tls_start(void) {
     if (tp != NULL) zdos->threads->set_thread_pointer((uintptr_t)tp);
     return tp;
 }
+
+#if defined(__riscv)
+/* Position-independent code asks for each variable's address; the
+ * linker doesn't simplify this as on the other CPUs. The offset is
+ * stored 0x800 lower than it is (the RISC-V ABI). */
+void *__tls_get_addr(const size_t index[2]) {
+    char *tp;
+    __asm__("mv %0, tp" : "=r"(tp));
+    return tp + index[1] + 0x800;
+}
+#endif

@@ -3,8 +3,8 @@
 `CPython` 3.14 as `PYTHON.APP`, CPython's UNIX build on the SDK's C library, with its standard library in `C:\LIBS\PYTHON`. The extension modules are built into the program; there are no shared modules.
 
 ```sh
-ports/coding/python/build.sh             # all three CPUs
-ports/coding/python/build.sh x86_64      # one or more: x86, x86_64, arm64
+ports/coding/python/build.sh             # all CPUs
+ports/coding/python/build.sh x86_64      # one or more: x86, x86_64, arm64, riscv64
 zig build                                # puts them onto drive C:
 ```
 

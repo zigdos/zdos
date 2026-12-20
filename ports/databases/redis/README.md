@@ -3,8 +3,8 @@
 `Redis` 7.2 for ZDOS: the server `REDIS.APP` (also Sentinel, with `--sentinel`), the client `REDISCLI.APP` (redis-cli) and `REDISBNC.APP` (redis-benchmark), a configuration for ZDOS, `C:\CONF\REDIS\REDIS.CFG`, and the service `REDIS` (off until enabled in Settings' Services; its data in `C:\DATA\REDIS`).
 
 ```sh
-ports/databases/redis/build.sh             # all three CPUs
-ports/databases/redis/build.sh x86_64      # one or more: x86, x86_64, arm64
+ports/databases/redis/build.sh             # all CPUs
+ports/databases/redis/build.sh x86_64      # one or more: x86, x86_64, arm64, riscv64
 zig build                                  # puts them onto drive C:
 ```
 

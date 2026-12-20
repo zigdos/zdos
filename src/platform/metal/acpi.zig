@@ -3,6 +3,7 @@
 // then a table by signature. Addresses are used as
 // is (identity mapping).
 const std = @import("std");
+const builtin = @import("builtin");
 const uefi = std.os.uefi;
 const ConfigurationTable = uefi.tables.ConfigurationTable;
 
@@ -83,9 +84,13 @@ pub fn find(signature: *const [4]u8) ?[]const u8 {
 }
 
 // PCIe configuration space (ECAM) from the MCFG table: each
-// allocation's base address, segment and buses, to callback
+// allocation's base address, segment and buses, to callback;
+// RISC-V without the table: from the device tree
 pub fn ecamRegions(callback: *const fn (base: u64, segment: u16, start_bus: u8, end_bus: u8) void) void {
-    const mcfg = find("MCFG") orelse return;
+    const mcfg = find("MCFG") orelse {
+        if (builtin.cpu.arch == .riscv64) @import("machine_riscv64.zig").ecamRegions(callback);
+        return;
+    };
     var off: usize = sdt_header + 8; // 8 reserved bytes after the header
     while (off + 16 <= mcfg.len) : (off += 16) {
         const base = readU64(mcfg, off);

@@ -10,7 +10,7 @@
 extern "C" {
 #endif
 
-/* The same widths on every zdos (x86, x86-64, ARM64): file offsets and times
+/* The same widths on every ZDOS, whatever the CPU: file offsets and times
    are 64-bit, so FAT's 4 GB files and dates after 2038 fit everywhere */
 #ifndef _SSIZE_T_DEFINED
 #define _SSIZE_T_DEFINED

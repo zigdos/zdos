@@ -2,7 +2,8 @@
 // images' unwind data (RtlAddFunctionTable); RaiseException's
 // search, then RtlUnwindEx (MSVC's C++ exceptions, __try / __except).
 // Not here: unwinding inside an epilog, collided unwinds.
-// x86: seh_x86.zig; ARM64: none (RaiseException ends the program).
+// x86: seh_x86.zig. ARM64, RISC-V: none, RaiseException ends the
+// program there.
 const std = @import("std");
 const builtin = @import("builtin");
 const zdos = @import("zdos");
@@ -499,7 +500,7 @@ fn captureFallback(_: ?*anyopaque) callconv(cc) void {}
 
 pub const RtlCaptureContext: *const fn (?*anyopaque) callconv(cc) void = if (x64) @ptrCast(&zk_capture) else if (builtin.cpu.arch == .x86) vectored.capture86 else &captureFallback;
 
-// No frames' handlers (ARM64): the vectored ones asked, with a
+// No frames' handlers (ARM64, RISC-V): the vectored ones asked, with a
 // context of zeros (no registers read)
 fn raiseFallback(code: DWORD, flags: DWORD, n: DWORD, args: ?[*]const usize) callconv(cc) void {
     var rec: Rec = .{ .code = code, .flags = flags & EXCEPTION_NONCONTINUABLE, .record = null, .address = @returnAddress(), .count = @min(n, 15), .info = @splat(0) };

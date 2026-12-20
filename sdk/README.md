@@ -71,11 +71,11 @@ SDK/bin/zdos-cc -O2 hello.c -o HELLO.APP          # a program: HELLO.APP, and HE
 SDK/bin/zdos-cc -O2 -c a.c -o a.o                 # compiling only
 SDK/bin/zdos-cc a.o b.o -lm -o prog               # linking: prog is ELF, as make expects
 SDK/bin/zdos-cc --app prog PROG.APP               # ... and the .APP from it
-SDK/bin/zdos-cc --arch=arm64 hello.c -o HELLO.APP # another CPU: x86, x86_64 (default), arm64
+SDK/bin/zdos-cc --arch=arm64 hello.c -o HELLO.APP # another CPU: x86, x86_64 (default), arm64, riscv64
 SDK/bin/zdos-c++ -O2 hello.cpp -o HELLO.APP       # C++ with its standard library
 ```
 
-- x86_64 and arm64 programs run on the UEFI and metal editions of that CPU, x86 ones on the BIOS edition.
+- x86_64, arm64, and riscv64 programs run on the UEFI and metal editions of that CPU, x86 ones on the BIOS edition.
 - The C library is built once per CPU into `ZDOS_SDK_CACHE` (default `~/.cache/zdos-sdk`); a program gets only the parts it uses. `-lm`, `-lpthread`, `-ldl` and the like are in it; `-shared` fails (no shared libraries). `__zdos__` is defined.
 - FreeType is part of ZDOS: `#include <ft2build.h>` (headers in `include/freetype2`) and `-lfreetype` work without flags; the stubs are made on first use.
 - Ports' libraries in `build/sdk-ports` are found as a system's are (`#include <SDL2/SDL.h>`, `-lSDL2`).
@@ -113,22 +113,23 @@ zig objcopy -O binary hello.elf HELLO.APP
 
 Add the other `src/zdos_*.c` files for what they have, and `src/libm`, `src/libml` with the flags `zdos-cc` gives them.
 
-| Edition            | `-target`                           | Linker script   |
-| ------------------ | ----------------------------------- | --------------- |
-| BIOS               | `x86-freestanding -mcpu=i686`       | `app-x86.ld`    |
-| UEFI, metal x86-64 | `x86_64-freestanding -mno-red-zone` | `app-x86_64.ld` |
-| UEFI, metal ARM64  | `aarch64-freestanding`              | `app-arm64.ld`  |
+| Edition            | `-target`                           | Linker script    |
+| ------------------ | ----------------------------------- | ---------------- |
+| BIOS               | `x86-freestanding -mcpu=i686`       | `app-x86.ld`     |
+| UEFI, metal x86-64 | `x86_64-freestanding -mno-red-zone` | `app-x86_64.ld`  |
+| UEFI, metal ARM64  | `aarch64-freestanding`              | `app-arm64.ld`   |
+| UEFI, metal RISC-V | `riscv64-freestanding`              | `app-riscv64.ld` |
 
 Programs must be position-independent: compile with `-fPIE` **and** link with `-pie`; `readelf -h hello.elf` must show `Type: DYN`, or the program has no relocations and hangs.
 
 ### Rust
 
-`bin/zdos-cargo` builds Rust programs with the full `std` on stable Rust: rustup's `std` for the CPU's musl target, linked against this C library. Needs `rustup target add x86_64-unknown-linux-musl` (and `aarch64-` / `i686-` for the other CPUs).
+`bin/zdos-cargo` builds Rust programs with the full `std` on stable Rust: rustup's `std` for the CPU's musl target, linked against this C library. Needs `rustup target add x86_64-unknown-linux-musl` (and `aarch64-` / `riscv64gc-` / `i686-` for the other CPUs).
 
 ```sh
 SDK/bin/zdos-cargo new hello                    # a project from rust/template
 cd hello && SDK/bin/zdos-cargo build --release  # target/x86_64-unknown-linux-musl/release/HELLO.APP
-SDK/bin/zdos-cargo --arch=arm64 build --release # x86_64 (default), arm64, x86
+SDK/bin/zdos-cargo --arch=arm64 build --release # x86_64 (default), arm64, riscv64, x86
 ```
 
 The examples in `rust/examples/` build the same way; their `target/` goes to `~/.cache/zdos-sdk/target/` (`ZDOS_SDK_CACHE`), so the SDK folder stays as shipped.

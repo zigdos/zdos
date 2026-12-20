@@ -23,6 +23,7 @@ static struct {
     UINT m;
     WPARAM w;
     LPARAM l;
+    UINT pos; /* WM_WINDOWPOSCHANGED's flags: its structure is gone later */
 } msgs[LOG_MAX];
 static int nmsgs;
 static HINSTANCE inst;
@@ -35,6 +36,7 @@ static LRESULT CALLBACK log_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         msgs[nmsgs].m = m;
         msgs[nmsgs].w = w;
         msgs[nmsgs].l = l;
+        msgs[nmsgs].pos = m == WM_WINDOWPOSCHANGED ? ((WINDOWPOS *)l)->flags : 0;
         nmsgs++;
     }
     if (m == WM_PAINT) {
@@ -163,7 +165,7 @@ static const char *msgs_destroy(void) {
     if (r)
         return r;
     int pw = find(w, WM_WINDOWPOSCHANGED);
-    CHECK(((WINDOWPOS *)msgs[pw].l)->flags & SWP_HIDEWINDOW, "hidden before WM_DESTROY");
+    CHECK(msgs[pw].pos & SWP_HIDEWINDOW, "hidden before WM_DESTROY");
     CHECK(find(w, WM_DESTROY) < find(c, WM_DESTROY), "WM_DESTROY parent first");
     CHECK(find(c, WM_NCDESTROY) < find(w, WM_NCDESTROY), "WM_NCDESTROY child first");
     CHECK(!IsWindow(w) && !IsWindow(c), "IsWindow after");
@@ -566,7 +568,7 @@ static const char *menus(void) {
 #else
 #define WIN_CONV
 #endif
-/* an argument's slot: pointer-sized (8 bytes on x64 and ARM64) */
+/* an argument's slot: pointer-sized (8 bytes but on x86) */
 typedef uintptr_t slot_t;
 typedef int(WIN_CONV *wsp_a)(char *, const char *, ...);
 typedef int(WIN_CONV *wsp_w)(WCHAR *, const WCHAR *, ...);

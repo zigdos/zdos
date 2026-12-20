@@ -379,8 +379,8 @@ fn applyVolume(p: *Port, drv: *xhci.XhciDriver) void {
 }
 
 fn begin(p: *Port, drv: *xhci.XhciDriver, rate: u32) !void {
-    if (p.trb_pages == null) p.trb_pages = memory.allocPages(xhci.IsoStream.pages, false);
-    if (p.buffers == null) p.buffers = memory.allocPages(buffer_bytes / 4096, false);
+    if (p.trb_pages == null) p.trb_pages = memory.allocDma(xhci.IsoStream.pages);
+    if (p.buffers == null) p.buffers = memory.allocDma(buffer_bytes / 4096);
     const out = p.spec.endpoint & 0x80 == 0;
     const speed = usb.controllerAt(p.controller).?.mgr.slots[p.slot].speed;
     const interval = xhci.endpointInterval(speed, 1, p.spec.interval);
@@ -419,7 +419,7 @@ fn beginOut(p: *Port, drv: *xhci.XhciDriver, rate: u32, interval: u8) !void {
     o.step = (@as(u64, rate) << 32 << o.interval) / 8000;
     if (p.spec.feedback == 0) return;
     if (p.spec.feedback_packet > feedback_stride) return error.Unsupported;
-    if (o.feedback_pages == null) o.feedback_pages = memory.allocPages(xhci.IsoStream.pages + 1, false);
+    if (o.feedback_pages == null) o.feedback_pages = memory.allocDma(xhci.IsoStream.pages + 1);
     const pages = o.feedback_pages orelse return error.OutOfMemory;
     o.feedback = .{
         .slot = p.slot,

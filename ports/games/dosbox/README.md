@@ -3,15 +3,15 @@
 [DOSBox](https://www.dosbox.com) 0.74-3, the DOS PC emulator, as `C:\GAMES\DOSBOX.APP` on every edition, on ZDOS's partial SDL 1.2 ([ports/graphics/sdl12](../../graphics/sdl12/README.md)). GPL 2: a separate program, its license in `docs/COPYING/DOSBOX.TXT`.
 
 ```sh
-ports/games/dosbox/build.sh             # all three CPUs (builds sdl12 first if missing)
-ports/games/dosbox/build.sh x86_64      # one or more: x86, x86_64, arm64
+ports/games/dosbox/build.sh             # all CPUs (builds sdl12 first if missing)
+ports/games/dosbox/build.sh x86_64      # one or more: x86, x86_64, arm64, riscv64
 ```
 
 Sources: `$ZDOS_PORTS_SRC/dosbox` (`../dosbox` when that variable is unset; `DOSBOX_SRC=...`), left unchanged: `build.sh` copies them into `build/dosbox/tree` (`DOSBOX_BUILD=...`), applies `dosbox-zdos.patch`, puts `config.h` in as `include/config.h` (no `configure`) and compiles the `Makefile.am` files' sources with `zdos-c++` (C++03, objects in `build/dosbox/<arch>/`). The version for ZDOS is taken from `configure.ac`.
 
 ## Configuration
 
-- CPU cores: the normal, simple, full and prefetch cores everywhere; the recompiler where 0.74-3 has one: `dynamic_x86` on x86 (BIOS edition), `dynrec` with its x86-64 backend on x86-64; ARM64 has none in 0.74-3 (only ARMv4 32-bit). `core=auto` / `dynamic` pick it.
+- CPU cores: the normal, simple, full and prefetch cores everywhere; the recompiler where 0.74-3 has one: `dynamic_x86` on x86 (BIOS edition), `dynrec` with its x86-64 backend on x86-64; ARM64 has none in 0.74-3 (only ARMv4 32-bit), nor has RISC-V. `core=auto` / `dynamic` pick it.
 - The recompilers write code into memory and run it. ZDOS's memory is executable unless `RW_NX=true` (metal x86-64, off by default). With the global variable `RW_NX` set to `true` (`SYSTEM.CFG` makes it), `core=auto` keeps to the normal core; anything else in `RW_NX`, or none, changes nothing. A core set in DOSBox's config (`dynamic`, `normal` ...) is used as set: `core=dynamic` under `RW_NX=true` ends DOSBox with a fault.
 - FPU: emulated in C; x86 uses the x87 directly (`C_FPU_X86`).
 - Sound: Sound Blaster (up to SB16), OPL2/3 (`dbopl`), Gravis Ultrasound, PC speaker, Tandy, Disney, the MPU-401 with General MIDI played by `C:\LIBS\MIDI.ZDL` (`mididevice=zdos`, the default: `midi_zdos.h`; FM, or the SoundFont with `SET MIDISYNTH=sf2` or a SoundFont's path in `midiconfig`; MT-32 music gets General MIDI's instruments). It needs a card's driver: HDA on metal (AC'97 on x86-64 too), HDA, AC'97 or SB16 on BIOS; UEFI plays silently.

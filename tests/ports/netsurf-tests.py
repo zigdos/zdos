@@ -25,11 +25,13 @@ EDITIONS = {
     "uefi-x86_64": ("uefi", "x86_64", "virtio-net-pci"),
     "metal-arm64": ("metal", "arm64", "e1000e"),
     "uefi-arm64": ("uefi", "arm64", "virtio-net-pci"),
+    "metal-riscv64": ("metal", "riscv64", "e1000e"),
+    "uefi-riscv64": ("uefi", "riscv64", "virtio-net-pci"),
 }
 PORT = 18090
 BASE = f"http://10.0.2.2:{PORT}"
 POINTERS = os.path.join(common.BUILD, "netsurf", "src", "netsurf", "frontends", "framebuffer", "res", "pointers")
-# Emulated (arm64 on x86, BIOS's slow paths): every wait longer
+# Emulated (arm64 on x86, riscv64, BIOS's slow paths): every wait longer
 SLOW = common.SLOW * (2 if common.EDITION == "bios" else 1)
 
 # THE PAGES
