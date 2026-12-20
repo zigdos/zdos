@@ -45,6 +45,7 @@ pub fn Decoder(comptime Reader: type) type {
 
                     .plte => {
                         if (ihdr.color_type != .indexed) {
+                            if (ihdr.color_type == .truecolor or ihdr.color_type == .truecolor_alpha) continue;
                             return error.InvalidPng; // Unexpected PLTE
                         }
                         if (palette != null) {
@@ -105,7 +106,7 @@ pub fn Decoder(comptime Reader: type) type {
                                     return error.InvalidPng; // more tRNS than PLTE entries
                                 }
                                 for (plte[0..chunk.data.len], chunk.data) |*color, alpha| {
-                                    color[3] = alpha;
+                                    color[3] = @as(u16, 257) * alpha;
                                 }
                             },
                         }
