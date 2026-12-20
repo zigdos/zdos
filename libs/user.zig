@@ -34,7 +34,7 @@ comptime {
     w.checkExports(Api, @embedFile("user/exports.def"));
 }
 
-pub const zdos_file_version = [4]u8{ 0, 1, 0, 0 };
+pub const zdos_file_version = [4]u8{ 0, 1, 1, 0 };
 
 pub const cc = w.cc;
 const HWND = w.HWND;
@@ -3123,7 +3123,10 @@ fn MessageBeep(_: UINT) callconv(cc) BOOL {
 
 pub fn GetParent(h: HWND) callconv(cc) HWND {
     const x = wndOf(h) orelse return 0;
-    return if (x.parent) |p| p.hwnd else 0;
+    if (x.parent) |p| return p.hwnd;
+    // a popup (a dialog): its owner
+    if (x.style & w.WS_POPUP != 0) if (x.owner) |o| return o.hwnd;
+    return 0;
 }
 
 pub fn IsWindow(h: HWND) callconv(cc) BOOL {

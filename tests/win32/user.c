@@ -104,6 +104,8 @@ static const char *msgs_create(void) {
     int pn = find(w, WM_PARENTNOTIFY);
     CHECK(pn >= 0 && LOWORD(msgs[pn].w) == WM_CREATE && (HWND)msgs[pn].l == c, "the parent's WM_PARENTNOTIFY");
     CHECK(GetParent(c) == w && GetDlgCtrlID(c) == 7 && GetDlgItem(w, 7) == c, "the child's parent and ID");
+    HWND p = CreateWindowExW(0, L"WTLog", L"popup", WS_POPUP, 5, 5, 50, 20, w, NULL, inst, NULL);
+    CHECK(GetParent(p) == w && GetParent(w) == NULL, "a popup's GetParent: its owner");
     DestroyWindow(w);
     CHECK(!IsWindow(c), "a child gone with its parent");
     return NULL;
@@ -541,6 +543,7 @@ static const char *menus(void) {
     AppendMenuW(sub, MF_STRING | MF_GRAYED, 22, L"Undo");
     AppendMenuW(menu, MF_POPUP, (UINT_PTR)sub, L"&View");
     CHECK(GetMenuItemCount(menu) == 2 && GetMenuItemCount(sub) == 3 && GetSubMenu(menu, 1) == sub, "GetMenuItemCount");
+    CHECK(ModifyMenuW(menu, 1, MF_BYPOSITION, 0, L"&Ansicht") && GetSubMenu(menu, 1) == sub, "a renamed menu keeps its submenu");
     CHECK(CheckMenuItem(menu, 21, MF_BYCOMMAND | MF_CHECKED) == MF_UNCHECKED && (GetMenuState(menu, 21, MF_BYCOMMAND) & MF_CHECKED),
           "CheckMenuItem through the submenu");
     CHECK(GetMenuState(sub, 22, MF_BYCOMMAND) & MF_GRAYED, "a grayed item");

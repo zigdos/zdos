@@ -2,10 +2,9 @@
 # Notepad++ (with Scintilla, Lexilla and Boost's regex search) from its
 # sources on ZDOS's Win32: Notepad++.APP into C:\PROGRAMS\Notepad++
 # with its languages' and styles' models (each user's settings made
-# from them in %APPDATA%\Notepad++), themes, function lists
-# and autocompletion files; a shortcut in the menu's Programs\Text editors.
-# English built in (no language files); its .rc files (UTF-8) through
-# zdos-rc as one.
+# from them in %APPDATA%\Notepad++), themes, function lists,
+# autocompletion files, and translations; a shortcut in the menu's
+# Programs\Text editors. Its .rc files (UTF-8) through zdos-rc as one.
 #   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 source "$(dirname "$0")/../../common.sh"
 PORT=$ZIGDOS/ports/text/notepad-plus-plus
@@ -110,6 +109,7 @@ for arch in $(arches "$@"); do
             for f in "$TREE/PowerEditor/installer/$d"/*.xml; do install_file "$f" "$dest/$d"; done
         done
         for f in "$TREE/PowerEditor/installer/APIs"/*.xml; do install_file "$f" "$dest/autoCompletion"; done
+        for f in "$TREE/PowerEditor/installer/nativeLang"/*.xml; do install_file "$f" "$dest/localization"; done
         icon_png "$NPP_SRC/PowerEditor/src/icons/npp.ico" "$dest/Notepad++.png"
     done
     shortcut "Text editors" Notepad++ 'C:\PROGRAMS\Notepad++\Notepad++.APP' 'C:\PROGRAMS\Notepad++\Notepad++.png'

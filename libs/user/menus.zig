@@ -995,7 +995,7 @@ pub fn ModifyMenuW(h: HANDLE, pos: UINT, flags: UINT, id: usize, text: ?[*:0]con
     const popup = flags & w.MF_POPUP != 0;
     it.flags = kind & ~@as(u32, w.MF_BYPOSITION);
     it.id = if (popup) 0 else id;
-    it.sub = if (popup) id else 0;
+    if (popup) it.sub = id; // else it keeps its submenu, as Windows'
     return 1;
 }
 
