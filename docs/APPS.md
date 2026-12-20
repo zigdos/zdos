@@ -22,6 +22,7 @@ The applications that come with ZDOS, in `C:\APPS`, and the scripts in `C:\SCRIP
 [NETSTAT](NETWORK.md#tools)  
 [NETTEST](#nettest)  
 [NSLOOKUP](NETWORK.md#tools)  
+[NTP](NETWORK.md#time)  
 [NUMZ](#numz)  
 [PAINTZ](#paintz)  
 [PICTVIEW](#pictview)  
