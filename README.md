@@ -118,6 +118,7 @@ Each edition has its folder in `build/`: `uefi-x86_64`, `bios-x86`, `uefi-arm64`
 The disks are filled as follows. `\EFI\BOOT\BOOTX64.EFI`: ZDOS (on the EFI System Partition). Then drive C: is filled from build folders and the sources, wherever it is written: the system image, a stick (`install.sh`), a release's `files/`. It gets:
 - `\APPS`: ZDOS's programs from `build/<edition>/APPS/` (rebuilt every time) and the [ports](ports/README.md)' from `build/<edition>/APPS_3RD/` (kept).
 - `\GAMES`: from `build/<edition>/GAMES/` (kept).
+- `\PROGRAMS`: from `build/<edition>/PROGRAMS/` (kept): programs with many their own files, each in a folder (Win32 and others).
 - `\LIBS`: libraries from `build/<edition>/LIBS/` and `LIBS_3RD/`.
 - `\DATA`: from `build/DATA/` and `data/`, the programs' data, the same for all editions (kept).
 - `\SYSTEM`: ZDOS's own files: the fonts from `fonts/terminal/` and codepage maps from `fonts/codepages/` in `\SYSTEM\FONTS`, `keyb/` (keyboard layouts) in `\SYSTEM\KEYB`, drivers in `\SYSTEM\DRIVERS`. `\SYSTEM\TTF` holds TrueType and OpenType fonts for graphical programs: the static ones (not variable) from `fonts/TTF/` and `$ZDOS_PORTS_SRC/TTF/` (unset: `../TTF/`), at any depth; more can be copied there.

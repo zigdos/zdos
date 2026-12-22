@@ -1,0 +1,2 @@
+# The keyboard is no event queue watch: this way waits with select
+as solaris

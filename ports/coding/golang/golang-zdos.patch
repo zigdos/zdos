@@ -1,0 +1,2384 @@
+diff --git a/go.env b/go.env
+index 6ff2b921d4..43eaf43708 100644
+--- a/go.env
++++ b/go.env
+@@ -9,4 +9,5 @@ GOSUMDB=sum.golang.org
+ 
+ # Automatically download newer toolchains as directed by go.mod files.
+ # See https://go.dev/doc/toolchain for details.
+-GOTOOLCHAIN=auto
++# ZDOS: no zdos toolchains to download.
++GOTOOLCHAIN=local
+diff --git a/src/cmd/compile/internal/base/flag.go b/src/cmd/compile/internal/base/flag.go
+index c8f1b2db30..433b12a808 100644
+--- a/src/cmd/compile/internal/base/flag.go
++++ b/src/cmd/compile/internal/base/flag.go
+@@ -327,7 +327,7 @@ func ParseFlags() {
+ 		if i := strings.LastIndex(p, "/"); i >= 0 {
+ 			p = p[i+1:]
+ 		}
+-		if runtime.GOOS == "windows" {
++		if runtime.GOOS == "windows" || runtime.GOOS == "zdos" {
+ 			if i := strings.LastIndex(p, `\`); i >= 0 {
+ 				p = p[i+1:]
+ 			}
+diff --git a/src/cmd/compile/internal/noder/import.go b/src/cmd/compile/internal/noder/import.go
+index 1069cbdfe8..8e522510c0 100644
+--- a/src/cmd/compile/internal/noder/import.go
++++ b/src/cmd/compile/internal/noder/import.go
+@@ -53,7 +53,7 @@ func isDriveLetter(b byte) bool {
+ // is this path a local name? begins with ./ or ../ or /
+ func islocalname(name string) bool {
+ 	return strings.HasPrefix(name, "/") ||
+-		runtime.GOOS == "windows" && len(name) >= 3 && isDriveLetter(name[0]) && name[1] == ':' && name[2] == '/' ||
++		(runtime.GOOS == "windows" || runtime.GOOS == "zdos") && len(name) >= 3 && isDriveLetter(name[0]) && name[1] == ':' && name[2] == '/' ||
+ 		strings.HasPrefix(name, "./") || name == "." ||
+ 		strings.HasPrefix(name, "../") || name == ".."
+ }
+diff --git a/src/cmd/dist/build.go b/src/cmd/dist/build.go
+index 78d55bec55..9e59afd5d6 100644
+--- a/src/cmd/dist/build.go
++++ b/src/cmd/dist/build.go
+@@ -104,6 +104,7 @@ var okgoos = []string{
+ 	"plan9",
+ 	"windows",
+ 	"aix",
++	"zdos",
+ }
+ 
+ // xinit handles initialization of the various global state, like goroot and goarch.
+@@ -1831,6 +1832,10 @@ var cgoEnabled = map[string]bool{
+ 	"windows/386":     true,
+ 	"windows/amd64":   true,
+ 	"windows/arm64":   true,
++	"zdos/386":        false,
++	"zdos/amd64":      false,
++	"zdos/arm64":      false,
++	"zdos/riscv64":    false,
+ }
+ 
+ // List of platforms that are marked as broken ports.
+diff --git a/src/cmd/go/internal/auth/netrc.go b/src/cmd/go/internal/auth/netrc.go
+index 78c884b31b..b8bdcaa30b 100644
+--- a/src/cmd/go/internal/auth/netrc.go
++++ b/src/cmd/go/internal/auth/netrc.go
+@@ -80,7 +80,7 @@ func netrcPath() (string, error) {
+ 	}
+ 
+ 	// Prioritize _netrc on Windows for compatibility.
+-	if runtime.GOOS == "windows" {
++	if runtime.GOOS == "windows" || runtime.GOOS == "zdos" {
+ 		legacyPath := filepath.Join(dir, "_netrc")
+ 		_, err := os.Stat(legacyPath)
+ 		if err == nil {
+diff --git a/src/cmd/go/internal/base/goflags.go b/src/cmd/go/internal/base/goflags.go
+index eced2c5d58..3b1bf54ff9 100644
+--- a/src/cmd/go/internal/base/goflags.go
++++ b/src/cmd/go/internal/base/goflags.go
+@@ -96,7 +96,7 @@ func SetFromGOFLAGS(flags *flag.FlagSet) {
+ 	// does not break commands that don't have a -ldflags.
+ 	// It also adjusts the output to be clear that the reported problem is from $GOFLAGS.
+ 	where := "$GOFLAGS"
+-	if runtime.GOOS == "windows" {
++	if runtime.GOOS == "windows" || runtime.GOOS == "zdos" {
+ 		where = "%GOFLAGS%"
+ 	}
+ 	for _, goflag := range goflags {
+diff --git a/src/cmd/go/internal/base/path.go b/src/cmd/go/internal/base/path.go
+index a7577f62e7..256aec7fcc 100644
+--- a/src/cmd/go/internal/base/path.go
++++ b/src/cmd/go/internal/base/path.go
+@@ -84,7 +84,7 @@ func IsNull(path string) bool {
+ 	if path == os.DevNull {
+ 		return true
+ 	}
+-	if runtime.GOOS == "windows" {
++	if runtime.GOOS == "windows" || runtime.GOOS == "zdos" {
+ 		if strings.EqualFold(path, "NUL") {
+ 			return true
+ 		}
+diff --git a/src/cmd/go/internal/base/signal_unix.go b/src/cmd/go/internal/base/signal_unix.go
+index 0905971932..851011d5dc 100644
+--- a/src/cmd/go/internal/base/signal_unix.go
++++ b/src/cmd/go/internal/base/signal_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || js || wasip1
++//go:build unix || js || wasip1 || zdos
+ 
+ package base
+ 
+diff --git a/src/cmd/go/internal/cfg/cfg.go b/src/cmd/go/internal/cfg/cfg.go
+index 78cbbb949e..e9c3eda1ad 100644
+--- a/src/cmd/go/internal/cfg/cfg.go
++++ b/src/cmd/go/internal/cfg/cfg.go
+@@ -44,6 +44,9 @@ func exeSuffix() string {
+ 	if Goos == "windows" {
+ 		return ".exe"
+ 	}
++	if Goos == "zdos" {
++		return ".app"
++	}
+ 	return ""
+ }
+ 
+@@ -63,6 +66,9 @@ func ToolExeSuffix() string {
+ 	if installedGOOS == "windows" {
+ 		return ".exe"
+ 	}
++	if installedGOOS == "zdos" {
++		return ".app"
++	}
+ 	return ""
+ }
+ 
+@@ -594,6 +600,12 @@ func findGOROOT(env string) string {
+ 			if dir := filepath.Join(exe, "../../.."); isGOROOT(dir) {
+ 				return canonical(dir)
+ 			}
++			// ZDOS: go.app in C:\APPS, GOROOT in C:\PROGRAMS\GO:
++			if runtime.GOOS == "zdos" {
++				if dir := filepath.Join(exe, "../../PROGRAMS/GO"); isGOROOT(dir) {
++					return canonical(dir)
++				}
++			}
+ 
+ 			// Depending on what was passed on the command line, it is possible
+ 			// that os.Executable is a symlink (like /usr/local/bin/go) referring
+diff --git a/src/cmd/go/internal/clean/clean.go b/src/cmd/go/internal/clean/clean.go
+index c2e3775c30..982585723e 100644
+--- a/src/cmd/go/internal/clean/clean.go
++++ b/src/cmd/go/internal/clean/clean.go
+@@ -399,7 +399,7 @@ func removeFile(sh *work.Shell, f string) {
+ 		return
+ 	}
+ 	// Windows does not allow deletion of a binary file while it is executing.
+-	if runtime.GOOS == "windows" {
++	if runtime.GOOS == "windows" || runtime.GOOS == "zdos" {
+ 		// Remove lingering ~ file from last attempt.
+ 		if _, err2 := os.Stat(f + "~"); err2 == nil {
+ 			os.Remove(f + "~")
+diff --git a/src/cmd/go/internal/doc/signal_unix.go b/src/cmd/go/internal/doc/signal_unix.go
+index f30612ce9d..5dcfe74c49 100644
+--- a/src/cmd/go/internal/doc/signal_unix.go
++++ b/src/cmd/go/internal/doc/signal_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || js || wasip1
++//go:build unix || js || wasip1 || zdos
+ 
+ package doc
+ 
+diff --git a/src/cmd/go/internal/envcmd/env.go b/src/cmd/go/internal/envcmd/env.go
+index 3d72c368b0..f1c35e44f1 100644
+--- a/src/cmd/go/internal/envcmd/env.go
++++ b/src/cmd/go/internal/envcmd/env.go
+@@ -540,7 +540,7 @@ func PrintEnv(w io.Writer, env []cfg.EnvVar, onlyChanged bool) {
+ 					}
+ 					fmt.Fprintf(w, ")\n")
+ 				}
+-			case "windows":
++			case "windows", "zdos":
+ 				if hasNonGraphic(e.Value) {
+ 					base.Errorf("go: stripping unprintable or unescapable characters from %%%q%%", e.Name)
+ 				}
+diff --git a/src/cmd/go/internal/fsys/fsys.go b/src/cmd/go/internal/fsys/fsys.go
+index 0e0821a35f..87dacc49b6 100644
+--- a/src/cmd/go/internal/fsys/fsys.go
++++ b/src/cmd/go/internal/fsys/fsys.go
+@@ -116,6 +116,10 @@ type replace struct {
+ 
+ var binds []replace
+ 
++// ModDir, if set, gives a file's module folder and one to see in its
++// place ("": none): see package zdosmod.
++var ModDir func(file string) (from, to string)
++
+ // Bind makes the virtual file system use dir as if it were mounted at mtpt,
+ // like Plan 9's “bind” or Linux's “mount --bind”, or like os.Symlink
+ // but without the symbolic link.
+@@ -188,6 +192,13 @@ func stat(path string) info {
+ 
+ 	// Apply bind replacements before applying overlay.
+ 	replaced := false
++	if ModDir != nil {
++		if from, to := ModDir(apath); to != "" {
++			apath = to + apath[len(from):]
++			path = apath
++			replaced = true
++		}
++	}
+ 	for _, r := range binds {
+ 		if str.HasFilePathPrefix(apath, r.from) {
+ 			// apath is below r.from.
+@@ -409,8 +420,10 @@ func IsDir(path string) (bool, error) {
+ 	switch info := stat(path); {
+ 	case info.dir:
+ 		return true, nil
+-	case info.deleted, info.replaced:
++	case info.deleted, info.file:
+ 		return false, nil
++	case info.replaced:
++		path = info.actual // in a folder that another replaces
+ 	}
+ 
+ 	info, err := os.Stat(path)
+@@ -657,6 +670,9 @@ func overlayStat(op, path string, osStat func(string) (fs.FileInfo, error)) (fs.
+ 			return nil, err
+ 		}
+ 		if ainfo.IsDir() {
++			if !info.file {
++				return fakeDir(filepath.Base(path)), nil // in a folder that another replaces
++			}
+ 			return nil, &fs.PathError{Op: op, Path: path, Err: fmt.Errorf("overlay maps to directory")}
+ 		}
+ 		return fakeFile{name: filepath.Base(path), real: ainfo}, nil
+diff --git a/src/cmd/go/internal/fsys/glob.go b/src/cmd/go/internal/fsys/glob.go
+index 082adc7b1f..85d92bd42b 100644
+--- a/src/cmd/go/internal/fsys/glob.go
++++ b/src/cmd/go/internal/fsys/glob.go
+@@ -30,7 +30,7 @@ func Glob(pattern string) (matches []string, err error) {
+ 
+ 	dir, file := filepath.Split(pattern)
+ 	volumeLen := 0
+-	if runtime.GOOS == "windows" {
++	if runtime.GOOS == "windows" || runtime.GOOS == "zdos" {
+ 		volumeLen, dir = cleanGlobPathWindows(dir)
+ 	} else {
+ 		dir = cleanGlobPath(dir)
+@@ -171,7 +171,7 @@ func glob(dir, pattern string, matches []string) (m []string, e error) {
+ // recognized by filepath.Match.
+ func hasMeta(path string) bool {
+ 	magicChars := `*?[`
+-	if runtime.GOOS != "windows" {
++	if runtime.GOOS != "windows" && runtime.GOOS != "zdos" {
+ 		magicChars = `*?[\`
+ 	}
+ 	return strings.ContainsAny(path, magicChars)
+diff --git a/src/cmd/go/internal/lockedfile/internal/filelock/filelock_other.go b/src/cmd/go/internal/lockedfile/internal/filelock/filelock_other.go
+index b16709ed51..2458e49207 100644
+--- a/src/cmd/go/internal/lockedfile/internal/filelock/filelock_other.go
++++ b/src/cmd/go/internal/lockedfile/internal/filelock/filelock_other.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !unix && !windows
++//go:build !unix && !windows && !zdos
+ 
+ package filelock
+ 
+diff --git a/src/cmd/go/internal/lockedfile/internal/filelock/filelock_unix.go b/src/cmd/go/internal/lockedfile/internal/filelock/filelock_unix.go
+index 6f73b1bfee..e89b20b613 100644
+--- a/src/cmd/go/internal/lockedfile/internal/filelock/filelock_unix.go
++++ b/src/cmd/go/internal/lockedfile/internal/filelock/filelock_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || illumos || linux || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || illumos || linux || netbsd || openbsd || zdos
+ 
+ package filelock
+ 
+diff --git a/src/cmd/go/internal/mmap/mmap_other.go b/src/cmd/go/internal/mmap/mmap_other.go
+index 4d2844fc37..9bb171d3e1 100644
+--- a/src/cmd/go/internal/mmap/mmap_other.go
++++ b/src/cmd/go/internal/mmap/mmap_other.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build (js && wasm) || wasip1 || plan9
++//go:build (js && wasm) || wasip1 || plan9 || zdos
+ 
+ package mmap
+ 
+diff --git a/src/cmd/go/internal/modindex/read.go b/src/cmd/go/internal/modindex/read.go
+index 529c26ea05..22d313a0cb 100644
+--- a/src/cmd/go/internal/modindex/read.go
++++ b/src/cmd/go/internal/modindex/read.go
+@@ -163,6 +163,9 @@ func GetModule(modroot string) (*Module, error) {
+ 	if modroot == "" {
+ 		panic("modindex.GetPackage called with empty modroot")
+ 	}
++	if fsys.Replaced(modroot) {
++		return nil, errDisabled // the index doesn't see the replacement
++	}
+ 	if cfg.BuildMod == "vendor" {
+ 		// Even if the main module is in the module cache,
+ 		// its vendored dependencies are not loaded from their
+diff --git a/src/cmd/go/internal/str/path.go b/src/cmd/go/internal/str/path.go
+index 83a3d0eb75..f4a904290f 100644
+--- a/src/cmd/go/internal/str/path.go
++++ b/src/cmd/go/internal/str/path.go
+@@ -91,7 +91,7 @@ func TrimFilePathPrefix(s, prefix string) string {
+ 
+ 	trimmed := s[len(prefix):]
+ 	if len(trimmed) > 0 && os.IsPathSeparator(trimmed[0]) {
+-		if runtime.GOOS == "windows" && prefix == filepath.VolumeName(prefix) && len(prefix) == 2 && prefix[1] == ':' {
++		if (runtime.GOOS == "windows" || runtime.GOOS == "zdos") && prefix == filepath.VolumeName(prefix) && len(prefix) == 2 && prefix[1] == ':' {
+ 			// Joining a relative path to a bare Windows drive letter produces a path
+ 			// relative to the working directory on that drive, but the original path
+ 			// was absolute, not relative. Keep the leading path separator so that it
+diff --git a/src/cmd/go/internal/toolchain/exec.go b/src/cmd/go/internal/toolchain/exec.go
+index df385e7b47..de1af0f76b 100644
+--- a/src/cmd/go/internal/toolchain/exec.go
++++ b/src/cmd/go/internal/toolchain/exec.go
+@@ -41,7 +41,7 @@ func execGoToolchain(gotoolchain, dir, exe string) {
+ 	// propagate signals and such, but there are no signals on Windows.
+ 	// We also use the exec case when GODEBUG=gotoolchainexec=0,
+ 	// to allow testing this code even when not on Windows.
+-	if godebug.New("#gotoolchainexec").Value() == "0" || runtime.GOOS == "windows" {
++	if godebug.New("#gotoolchainexec").Value() == "0" || runtime.GOOS == "windows" || runtime.GOOS == "zdos" {
+ 		cmd := exec.Command(exe, os.Args[1:]...)
+ 		cmd.Stdin = os.Stdin
+ 		cmd.Stdout = os.Stdout
+diff --git a/src/cmd/go/internal/toolchain/select.go b/src/cmd/go/internal/toolchain/select.go
+index bd2ae4ee2e..1f335bbe60 100644
+--- a/src/cmd/go/internal/toolchain/select.go
++++ b/src/cmd/go/internal/toolchain/select.go
+@@ -376,7 +376,7 @@ func Exec(s *modload.Loader, gotoolchain string) {
+ 	// On first use after download, set the execute bits on the commands
+ 	// so that we can run them. Note that multiple go commands might be
+ 	// doing this at the same time, but if so no harm done.
+-	if runtime.GOOS != "windows" {
++	if runtime.GOOS != "windows" && runtime.GOOS != "zdos" {
+ 		info, err := os.Stat(filepath.Join(dir, "bin/go"))
+ 		if err != nil {
+ 			base.Fatalf("download %s: %v", gotoolchain, err)
+diff --git a/src/cmd/go/internal/work/exec.go b/src/cmd/go/internal/work/exec.go
+index a1647e56a4..335dbd9637 100644
+--- a/src/cmd/go/internal/work/exec.go
++++ b/src/cmd/go/internal/work/exec.go
+@@ -2170,6 +2170,7 @@ var objectMagic = [][]byte{
+ 	{0x00, 0x00, 0x8a, 0x97},                  // Plan 9 amd64
+ 	{0x00, 0x00, 0x06, 0x47},                  // Plan 9 arm
+ 	{0x00, 0x61, 0x73, 0x6D},                  // WASM
++	{'Z', 'A', 'P'},                           // ZDOS .APP
+ 	{0x01, 0xDF},                              // XCOFF 32bit
+ 	{0x01, 0xF7},                              // XCOFF 64bit
+ }
+@@ -3704,7 +3705,7 @@ func useResponseFile(path string, argLen int) bool {
+ 	// Unless the program uses objabi.Flagparse, which understands
+ 	// response files, don't use response files.
+ 	// TODO: Note that other toolchains like CC are missing here for now.
+-	prog := strings.TrimSuffix(filepath.Base(path), ".exe")
++	prog := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(path), ".exe"), ".app")
+ 	switch prog {
+ 	case "compile", "link", "cgo", "asm", "cover", "pack":
+ 	default:
+diff --git a/src/cmd/go/internal/work/shell.go b/src/cmd/go/internal/work/shell.go
+index ffb8f27271..791dc16559 100644
+--- a/src/cmd/go/internal/work/shell.go
++++ b/src/cmd/go/internal/work/shell.go
+@@ -140,7 +140,7 @@ func (sh *Shell) moveOrCopyFile(dst, src string, perm fs.FileMode, force bool) e
+ 	// permissions of the parent folder. https://golang.org/issue/22343.
+ 	// What matters here is not cfg.Goos (the system we are building
+ 	// for) but runtime.GOOS (the system we are building on).
+-	if runtime.GOOS == "windows" {
++	if runtime.GOOS == "windows" || runtime.GOOS == "zdos" {
+ 		return sh.CopyFile(dst, src, perm, force)
+ 	}
+ 
+@@ -203,7 +203,7 @@ func (sh *Shell) CopyFile(dst, src string, perm fs.FileMode, force bool) error {
+ 	}
+ 
+ 	// On Windows, remove lingering ~ file from last attempt.
+-	if runtime.GOOS == "windows" {
++	if runtime.GOOS == "windows" || runtime.GOOS == "zdos" {
+ 		if _, err := os.Stat(dst + "~"); err == nil {
+ 			os.Remove(dst + "~")
+ 		}
+@@ -211,7 +211,7 @@ func (sh *Shell) CopyFile(dst, src string, perm fs.FileMode, force bool) error {
+ 
+ 	mayberemovefile(dst)
+ 	df, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
+-	if err != nil && runtime.GOOS == "windows" {
++	if err != nil && (runtime.GOOS == "windows" || runtime.GOOS == "zdos") {
+ 		// Windows does not allow deletion of a binary file
+ 		// while it is executing. Try to move it out of the way.
+ 		// If the move fails, which is likely, we'll try again the
+diff --git a/src/cmd/go/main.go b/src/cmd/go/main.go
+index bba11a2fde..34e91c5598 100644
+--- a/src/cmd/go/main.go
++++ b/src/cmd/go/main.go
+@@ -14,6 +14,7 @@ import (
+ 	"log"
+ 	"os"
+ 	"path/filepath"
++	"runtime"
+ 	rtrace "runtime/trace"
+ 	"slices"
+ 	"strings"
+@@ -43,6 +44,7 @@ import (
+ 	"cmd/go/internal/vet"
+ 	"cmd/go/internal/work"
+ 	"cmd/go/internal/workcmd"
++	"cmd/go/internal/zdosmod"
+ 	"cmd/internal/telemetry"
+ 	"cmd/internal/telemetry/counter"
+ )
+@@ -301,9 +303,13 @@ func invoke(cmd *base.Command, args []string) {
+ 	// the same default computation of these as we do,
+ 	// but in practice there might be skew
+ 	// This makes sure we all agree.
++	zdosmod.Init()
+ 	cfg.OrigEnv = toolchain.FilterEnv(os.Environ())
+ 	cfg.CmdEnv = envcmd.MkEnv()
+ 	for _, env := range cfg.CmdEnv {
++		if runtime.GOOS == "zdos" && !zdosEnv[env.Name] {
++			continue
++		}
+ 		if os.Getenv(env.Name) != env.Value {
+ 			os.Setenv(env.Name, env.Value)
+ 		}
+@@ -409,3 +415,10 @@ func handleChdirFlag() {
+ 		base.Fatalf("go: %v", err)
+ 	}
+ }
++
++// zdosEnv has the settings the tools read: a program on ZDOS can't have
++// more than 48 variables, so there the others aren't passed on.
++var zdosEnv = map[string]bool{
++	"GOOS": true, "GOARCH": true, "GOROOT": true, "GOEXPERIMENT": true, "GOFIPS140": true,
++	"GO386": true, "GOAMD64": true, "GOARM64": true, "GORISCV64": true, "GOCACHE": true,
++}
+diff --git a/src/cmd/internal/obj/x86/asm6.go b/src/cmd/internal/obj/x86/asm6.go
+index 64617303b5..d3992150e4 100644
+--- a/src/cmd/internal/obj/x86/asm6.go
++++ b/src/cmd/internal/obj/x86/asm6.go
+@@ -2563,6 +2563,7 @@ func prefixof(ctxt *obj.Link, a *obj.Addr) int {
+ 				objabi.Hfreebsd,
+ 				objabi.Hnetbsd,
+ 				objabi.Hopenbsd,
++				objabi.Hzdos,
+ 				objabi.Hsolaris:
+ 				return 0x64 // FS
+ 
+@@ -5085,7 +5086,7 @@ func (ab *AsmBuf) doasm(ctxt *obj.Link, cursym *obj.LSym, p *obj.Prog) {
+ 						default:
+ 							log.Fatalf("unknown TLS base location for %v", ctxt.Headtype)
+ 
+-						case objabi.Hlinux, objabi.Hfreebsd:
++						case objabi.Hlinux, objabi.Hfreebsd, objabi.Hzdos:
+ 							if ctxt.Flag_shared {
+ 								// Note that this is not generating the same insns as the other cases.
+ 								//     MOV TLS, dst
+diff --git a/src/cmd/internal/obj/x86/obj6.go b/src/cmd/internal/obj/x86/obj6.go
+index 8125acfa29..e23d1ef8d9 100644
+--- a/src/cmd/internal/obj/x86/obj6.go
++++ b/src/cmd/internal/obj/x86/obj6.go
+@@ -51,6 +51,7 @@ func CanUse1InsnTLS(ctxt *obj.Link) bool {
+ 	if ctxt.Arch.Family == sys.I386 {
+ 		switch ctxt.Headtype {
+ 		case objabi.Hlinux,
++			objabi.Hzdos,
+ 			objabi.Hplan9,
+ 			objabi.Hwindows:
+ 			return false
+diff --git a/src/cmd/internal/objabi/flag.go b/src/cmd/internal/objabi/flag.go
+index ae56e2b0b0..9a48201ce5 100644
+--- a/src/cmd/internal/objabi/flag.go
++++ b/src/cmd/internal/objabi/flag.go
+@@ -214,6 +214,7 @@ func (versionFlag) Set(s string) error {
+ 	name = name[strings.LastIndex(name, `/`)+1:]
+ 	name = name[strings.LastIndex(name, `\`)+1:]
+ 	name = strings.TrimSuffix(name, ".exe")
++	name = strings.TrimSuffix(name, ".app")
+ 
+ 	p := ""
+ 
+diff --git a/src/cmd/internal/objabi/head.go b/src/cmd/internal/objabi/head.go
+index 3109b5cb23..59dedd3e1f 100644
+--- a/src/cmd/internal/objabi/head.go
++++ b/src/cmd/internal/objabi/head.go
+@@ -48,6 +48,7 @@ const (
+ 	Hsolaris
+ 	Hwasip1
+ 	Hwindows
++	Hzdos
+ 	Haix
+ )
+ 
+@@ -77,6 +78,8 @@ func (h *HeadType) Set(s string) error {
+ 		*h = Hwasip1
+ 	case "windows":
+ 		*h = Hwindows
++	case "zdos":
++		*h = Hzdos
+ 	default:
+ 		return fmt.Errorf("invalid headtype: %q", s)
+ 	}
+@@ -109,6 +112,8 @@ func (h HeadType) String() string {
+ 		return "wasip1"
+ 	case Hwindows:
+ 		return "windows"
++	case Hzdos:
++		return "zdos"
+ 	}
+ 	return fmt.Sprintf("HeadType(%d)", h)
+ }
+diff --git a/src/cmd/internal/objabi/line.go b/src/cmd/internal/objabi/line.go
+index 80a1137ebe..3aa91acd01 100644
+--- a/src/cmd/internal/objabi/line.go
++++ b/src/cmd/internal/objabi/line.go
+@@ -47,7 +47,7 @@ func AbsFile(dir, file, rewrites string) string {
+ 	// Rewrite paths to match the slash convention of the target.
+ 	// This helps ensure that cross-compiled distributions remain
+ 	// bit-for-bit identical to natively compiled distributions.
+-	if runtime.GOOS == "windows" {
++	if runtime.GOOS == "windows" || runtime.GOOS == "zdos" {
+ 		abs = strings.ReplaceAll(abs, `\`, "/")
+ 	}
+ 
+diff --git a/src/cmd/internal/script/cmds.go b/src/cmd/internal/script/cmds.go
+index 7e2e507a02..48583de03e 100644
+--- a/src/cmd/internal/script/cmds.go
++++ b/src/cmd/internal/script/cmds.go
+@@ -480,7 +480,7 @@ func startCommand(s *State, name, path string, args []string, cancel func(*exec.
+ // PATH to find the executable.
+ func lookPath(s *State, command string) (string, error) {
+ 	var strEqual func(string, string) bool
+-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
++	if runtime.GOOS == "windows" || runtime.GOOS == "zdos" || runtime.GOOS == "darwin" {
+ 		// Using GOOS as a proxy for case-insensitive file system.
+ 		// TODO(bcmills): Remove this assumption.
+ 		strEqual = strings.EqualFold
+@@ -491,7 +491,7 @@ func lookPath(s *State, command string) (string, error) {
+ 	var pathExt []string
+ 	var searchExt bool
+ 	var isExecutable func(os.FileInfo) bool
+-	if runtime.GOOS == "windows" {
++	if runtime.GOOS == "windows" || runtime.GOOS == "zdos" {
+ 		// Use the test process's PathExt instead of the script's.
+ 		// If PathExt is set in the command's environment, cmd.Start fails with
+ 		// "parameter is invalid". Not sure why.
+@@ -600,7 +600,7 @@ func Exists() Cmd {
+ 				if readonly && info.Mode()&0222 != 0 {
+ 					return nil, fmt.Errorf("%s exists but is writable", file)
+ 				}
+-				if exec && runtime.GOOS != "windows" && info.Mode()&0111 == 0 {
++				if exec && runtime.GOOS != "windows" && runtime.GOOS != "zdos" && info.Mode()&0111 == 0 {
+ 					return nil, fmt.Errorf("%s exists but is not executable", file)
+ 				}
+ 			}
+diff --git a/src/cmd/internal/sys/args.go b/src/cmd/internal/sys/args.go
+index cc9fb64af2..ac539906cd 100644
+--- a/src/cmd/internal/sys/args.go
++++ b/src/cmd/internal/sys/args.go
+@@ -4,10 +4,19 @@
+ 
+ package sys
+ 
++import "runtime"
++
+ // ExecArgLengthLimit is the number of bytes we can safely
+ // pass as arguments to an exec.Command.
+ //
+ // Windows has a limit of 32 KB. To be conservative and not worry about whether
+ // that includes spaces or not, just use 30 KB. Darwin's limit is less clear.
+ // The OS claims 256KB, but we've seen failures with arglen as small as 50KB.
+-const ExecArgLengthLimit = (30 << 10)
++//
++// On ZDOS the whole line has 4 KB; the blanks and quotes in it aren't counted.
++var ExecArgLengthLimit = func() int {
++	if runtime.GOOS == "zdos" {
++		return 2 << 10
++	}
++	return 30 << 10
++}()
+diff --git a/src/cmd/link/internal/amd64/obj.go b/src/cmd/link/internal/amd64/obj.go
+index 3a6141b909..a68fe228a1 100644
+--- a/src/cmd/link/internal/amd64/obj.go
++++ b/src/cmd/link/internal/amd64/obj.go
+@@ -84,6 +84,9 @@ func archinit(ctxt *ld.Link) {
+ 	default:
+ 		ld.Exitf("unknown -H option: %v", ctxt.HeadType)
+ 
++	case objabi.Hzdos: /* ZDOS .APP */
++		ld.ZappInit()
++
+ 	case objabi.Hplan9: /* plan 9 */
+ 		ld.HEADR = 32 + 8
+ 		if *ld.FlagRound == -1 {
+diff --git a/src/cmd/link/internal/arm64/obj.go b/src/cmd/link/internal/arm64/obj.go
+index 3d358155ba..a874af5926 100644
+--- a/src/cmd/link/internal/arm64/obj.go
++++ b/src/cmd/link/internal/arm64/obj.go
+@@ -84,6 +84,9 @@ func archinit(ctxt *ld.Link) {
+ 	default:
+ 		ld.Exitf("unknown -H option: %v", ctxt.HeadType)
+ 
++	case objabi.Hzdos: /* ZDOS .APP */
++		ld.ZappInit()
++
+ 	case objabi.Hplan9: /* plan 9 */
+ 		ld.HEADR = 32
+ 		if *ld.FlagRound == -1 {
+diff --git a/src/cmd/link/internal/ld/asmb.go b/src/cmd/link/internal/ld/asmb.go
+index 2088e13be1..0f1affa6cf 100644
+--- a/src/cmd/link/internal/ld/asmb.go
++++ b/src/cmd/link/internal/ld/asmb.go
+@@ -97,6 +97,10 @@ func asmb2(ctxt *Link) {
+ 	case objabi.Hplan9:
+ 		asmbPlan9(ctxt)
+ 
++	// ZDOS .APP
++	case objabi.Hzdos:
++		asmbZapp(ctxt)
++
+ 	// PE
+ 	case objabi.Hwindows:
+ 		asmbPe(ctxt)
+diff --git a/src/cmd/link/internal/ld/data.go b/src/cmd/link/internal/ld/data.go
+index 4a27db5a42..8864499a63 100644
+--- a/src/cmd/link/internal/ld/data.go
++++ b/src/cmd/link/internal/ld/data.go
+@@ -320,7 +320,7 @@ func (st *relocSymState) relocsym(s loader.Sym, P []byte) {
+ 				// related to the fact that our own TLS storage happens
+ 				// to take up 8 bytes.
+ 				o = 8 + ldr.SymValue(rs)
+-			} else if target.IsElf() || target.IsPlan9() || target.IsDarwin() {
++			} else if target.IsElf() || target.IsPlan9() || target.IsDarwin() || target.IsZdos() {
+ 				o = int64(syms.Tlsoffset) + r.Add()
+ 			} else if target.IsWindows() {
+ 				o = r.Add()
+diff --git a/src/cmd/link/internal/ld/dwarf.go b/src/cmd/link/internal/ld/dwarf.go
+index 1c51a73652..0c65c6b801 100644
+--- a/src/cmd/link/internal/ld/dwarf.go
++++ b/src/cmd/link/internal/ld/dwarf.go
+@@ -1721,7 +1721,7 @@ func dwarfEnabled(ctxt *Link) bool {
+ 	if *FlagW { // disable dwarf
+ 		return false
+ 	}
+-	if ctxt.HeadType == objabi.Hplan9 || ctxt.HeadType == objabi.Hjs || ctxt.HeadType == objabi.Hwasip1 {
++	if ctxt.HeadType == objabi.Hplan9 || ctxt.HeadType == objabi.Hzdos || ctxt.HeadType == objabi.Hjs || ctxt.HeadType == objabi.Hwasip1 {
+ 		return false
+ 	}
+ 
+diff --git a/src/cmd/link/internal/ld/execarchive.go b/src/cmd/link/internal/ld/execarchive.go
+index 7a19567a6c..9331e67acb 100644
+--- a/src/cmd/link/internal/ld/execarchive.go
++++ b/src/cmd/link/internal/ld/execarchive.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !wasm && !windows
++//go:build !wasm && !windows && !zdos
+ 
+ package ld
+ 
+diff --git a/src/cmd/link/internal/ld/execarchive_noexec.go b/src/cmd/link/internal/ld/execarchive_noexec.go
+index ada3e9f74a..37d7ab026b 100644
+--- a/src/cmd/link/internal/ld/execarchive_noexec.go
++++ b/src/cmd/link/internal/ld/execarchive_noexec.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build wasm || windows
++//go:build wasm || windows || zdos
+ 
+ package ld
+ 
+diff --git a/src/cmd/link/internal/ld/sym.go b/src/cmd/link/internal/ld/sym.go
+index 6ae110602e..506e62cbe8 100644
+--- a/src/cmd/link/internal/ld/sym.go
++++ b/src/cmd/link/internal/ld/sym.go
+@@ -79,6 +79,7 @@ func (ctxt *Link) computeTLSOffset() {
+ 		break
+ 
+ 	case objabi.Hlinux,
++		objabi.Hzdos,
+ 		objabi.Hfreebsd,
+ 		objabi.Hnetbsd,
+ 		objabi.Hopenbsd,
+diff --git a/src/cmd/link/internal/ld/target.go b/src/cmd/link/internal/ld/target.go
+index d0ce99f3e9..89c5d745a8 100644
+--- a/src/cmd/link/internal/ld/target.go
++++ b/src/cmd/link/internal/ld/target.go
+@@ -151,6 +151,10 @@ func (t *Target) IsWindows() bool {
+ 	return t.HeadType == objabi.Hwindows
+ }
+ 
++func (t *Target) IsZdos() bool {
++	return t.HeadType == objabi.Hzdos
++}
++
+ func (t *Target) IsPlan9() bool {
+ 	t.mustSetHeadType()
+ 	return t.HeadType == objabi.Hplan9
+diff --git a/src/cmd/link/internal/riscv64/obj.go b/src/cmd/link/internal/riscv64/obj.go
+index 87f4986823..4bf5608ce4 100644
+--- a/src/cmd/link/internal/riscv64/obj.go
++++ b/src/cmd/link/internal/riscv64/obj.go
+@@ -67,6 +67,9 @@ func archinit(ctxt *ld.Link) {
+ 		if *ld.FlagTextAddr == -1 {
+ 			*ld.FlagTextAddr = ld.Rnd(0x10000, *ld.FlagRound) + int64(ld.HEADR)
+ 		}
++	case objabi.Hzdos: /* ZDOS .APP */
++		ld.ZappInit()
++
+ 	default:
+ 		ld.Exitf("unknown -H option: %v", ctxt.HeadType)
+ 	}
+diff --git a/src/cmd/link/internal/x86/obj.go b/src/cmd/link/internal/x86/obj.go
+index 4336f01ea3..21e8e0298e 100644
+--- a/src/cmd/link/internal/x86/obj.go
++++ b/src/cmd/link/internal/x86/obj.go
+@@ -80,6 +80,9 @@ func archinit(ctxt *ld.Link) {
+ 	default:
+ 		ld.Exitf("unknown -H option: %v", ctxt.HeadType)
+ 
++	case objabi.Hzdos: /* ZDOS .APP */
++		ld.ZappInit()
++
+ 	case objabi.Hplan9: /* plan 9 */
+ 		ld.HEADR = 32
+ 		if *ld.FlagRound == -1 {
+diff --git a/src/cmd/test2json/signal_unix.go b/src/cmd/test2json/signal_unix.go
+index 2b4e44cb91..273575dc65 100644
+--- a/src/cmd/test2json/signal_unix.go
++++ b/src/cmd/test2json/signal_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || js || wasip1
++//go:build unix || js || wasip1 || zdos
+ 
+ package main
+ 
+diff --git a/src/cmd/vendor/golang.org/x/telemetry/internal/mmap/mmap_other.go b/src/cmd/vendor/golang.org/x/telemetry/internal/mmap/mmap_other.go
+index 610ab1a15b..634c38eab1 100644
+--- a/src/cmd/vendor/golang.org/x/telemetry/internal/mmap/mmap_other.go
++++ b/src/cmd/vendor/golang.org/x/telemetry/internal/mmap/mmap_other.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build (js && wasm) || wasip1 || plan9
++//go:build (js && wasm) || wasip1 || plan9 || zdos
+ 
+ package mmap
+ 
+diff --git a/src/crypto/internal/fips140/drbg/entropy_fips140.go b/src/crypto/internal/fips140/drbg/entropy_fips140.go
+index 9f936a37b8..d55763a115 100644
+--- a/src/crypto/internal/fips140/drbg/entropy_fips140.go
++++ b/src/crypto/internal/fips140/drbg/entropy_fips140.go
+@@ -15,21 +15,9 @@ package drbg
+ 
+ import entropy "crypto/internal/entropy/v1.0.0"
+ 
+-// memory is a scratch buffer that is accessed between samples by the entropy
+-// source to expose it to memory access timings.
+-//
+-// We reuse it and share it between Seed calls to avoid the significant (~500µs)
+-// cost of zeroing a new allocation every time. The entropy source accesses it
+-// using atomics (and doesn't care about its contents).
+-//
+-// It should end up in the .noptrbss section, and become backed by physical pages
+-// at first use. This ensures that programs that do not use the FIPS 140-3 module
+-// do not incur any memory use or initialization penalties.
+-var memory entropy.ScratchBuffer
+-
+ func getEntropy() *[SeedSize]byte {
+ 	var retries int
+-	seed, err := entropy.Seed(&memory)
++	seed, err := entropy.Seed(scratch())
+ 	for err != nil {
+ 		// The CPU jitter-based SP 800-90B entropy source has a non-negligible
+ 		// chance of failing the startup health tests.
+@@ -40,7 +28,7 @@ func getEntropy() *[SeedSize]byte {
+ 		if retries++; retries > 100 {
+ 			panic("fips140/drbg: failed to obtain initial entropy")
+ 		}
+-		seed, err = entropy.Seed(&memory)
++		seed, err = entropy.Seed(scratch())
+ 	}
+ 	return &seed
+ }
+diff --git a/src/crypto/x509/root_unix.go b/src/crypto/x509/root_unix.go
+index 3f84b55f9f..902ac487a5 100644
+--- a/src/crypto/x509/root_unix.go
++++ b/src/crypto/x509/root_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || dragonfly || freebsd || (js && wasm) || linux || netbsd || openbsd || solaris || wasip1
++//go:build aix || dragonfly || freebsd || (js && wasm) || linux || netbsd || openbsd || solaris || wasip1 || zdos
+ 
+ package x509
+ 
+diff --git a/src/debug/buildinfo/buildinfo.go b/src/debug/buildinfo/buildinfo.go
+index d943d0abe2..558532dda1 100644
+--- a/src/debug/buildinfo/buildinfo.go
++++ b/src/debug/buildinfo/buildinfo.go
+@@ -152,6 +152,13 @@ func readRawBuildInfo(r io.ReaderAt) (vers, mod string, err error) {
+ 			return "", "", errUnrecognizedFormat
+ 		}
+ 		x = &xcoffExe{f}
++	case isZapp(ident):
++		// size: __app_end at byte 24:
++		var end [8]byte
++		if n, err := r.ReadAt(end[:], 24); n < len(end) || err != nil {
++			return "", "", errUnrecognizedFormat
++		}
++		x = &zappExe{r, binary.LittleEndian.Uint64(end[:])}
+ 	case hasPlan9Magic(ident):
+ 		f, err := plan9obj.NewFile(r)
+ 		if err != nil {
+@@ -584,3 +591,26 @@ func (x *plan9objExe) DataReader(addr uint64) (io.ReaderAt, error) {
+ 	}
+ 	return nil, errors.New("address not mapped")
+ }
++
++// zappExe is a ZDOS .APP file: a flat image whose header starts with
++// "ZAP" and a CPU letter (cmd/link/internal/ld/zapp.go).
++// Addresses are file offsets up to __app_end.
++type zappExe struct {
++	r   io.ReaderAt
++	end uint64
++}
++
++func isZapp(ident []byte) bool {
++	return bytes.HasPrefix(ident, []byte("ZAP")) && bytes.IndexByte([]byte("36AR"), ident[3]) >= 0
++}
++
++func (x *zappExe) DataStart() (uint64, uint64) {
++	return 0, x.end
++}
++
++func (x *zappExe) DataReader(addr uint64) (io.ReaderAt, error) {
++	if addr >= x.end {
++		return nil, errUnrecognizedFormat
++	}
++	return io.NewSectionReader(x.r, int64(addr), int64(x.end-addr)), nil
++}
+diff --git a/src/internal/filepathlite/path_nonwindows.go b/src/internal/filepathlite/path_nonwindows.go
+index c9c4c02a3d..65cbf6571a 100644
+--- a/src/internal/filepathlite/path_nonwindows.go
++++ b/src/internal/filepathlite/path_nonwindows.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !windows
++//go:build !windows && !zdos
+ 
+ package filepathlite
+ 
+diff --git a/src/internal/goos/zgoos_aix.go b/src/internal/goos/zgoos_aix.go
+index 24e05c933e..f73234d8a9 100644
+--- a/src/internal/goos/zgoos_aix.go
++++ b/src/internal/goos/zgoos_aix.go
+@@ -23,4 +23,5 @@ const IsPlan9 = 0
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 0
++const IsZdos = 0
+ const IsZos = 0
+diff --git a/src/internal/goos/zgoos_android.go b/src/internal/goos/zgoos_android.go
+index 3c4a318590..67af1d2776 100644
+--- a/src/internal/goos/zgoos_android.go
++++ b/src/internal/goos/zgoos_android.go
+@@ -23,4 +23,5 @@ const IsPlan9 = 0
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 0
++const IsZdos = 0
+ const IsZos = 0
+diff --git a/src/internal/goos/zgoos_darwin.go b/src/internal/goos/zgoos_darwin.go
+index 10b1499895..cafd66926b 100644
+--- a/src/internal/goos/zgoos_darwin.go
++++ b/src/internal/goos/zgoos_darwin.go
+@@ -23,4 +23,5 @@ const IsPlan9 = 0
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 0
++const IsZdos = 0
+ const IsZos = 0
+diff --git a/src/internal/goos/zgoos_dragonfly.go b/src/internal/goos/zgoos_dragonfly.go
+index b92d1269f1..360229167c 100644
+--- a/src/internal/goos/zgoos_dragonfly.go
++++ b/src/internal/goos/zgoos_dragonfly.go
+@@ -23,4 +23,5 @@ const IsPlan9 = 0
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 0
++const IsZdos = 0
+ const IsZos = 0
+diff --git a/src/internal/goos/zgoos_freebsd.go b/src/internal/goos/zgoos_freebsd.go
+index f547591ab1..7610470a15 100644
+--- a/src/internal/goos/zgoos_freebsd.go
++++ b/src/internal/goos/zgoos_freebsd.go
+@@ -23,4 +23,5 @@ const IsPlan9 = 0
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 0
++const IsZdos = 0
+ const IsZos = 0
+diff --git a/src/internal/goos/zgoos_hurd.go b/src/internal/goos/zgoos_hurd.go
+index 1189d65d74..bb7176b98d 100644
+--- a/src/internal/goos/zgoos_hurd.go
++++ b/src/internal/goos/zgoos_hurd.go
+@@ -23,4 +23,5 @@ const IsPlan9 = 0
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 0
++const IsZdos = 0
+ const IsZos = 0
+diff --git a/src/internal/goos/zgoos_illumos.go b/src/internal/goos/zgoos_illumos.go
+index 4f0254081c..1527c12b0a 100644
+--- a/src/internal/goos/zgoos_illumos.go
++++ b/src/internal/goos/zgoos_illumos.go
+@@ -23,4 +23,5 @@ const IsPlan9 = 0
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 0
++const IsZdos = 0
+ const IsZos = 0
+diff --git a/src/internal/goos/zgoos_ios.go b/src/internal/goos/zgoos_ios.go
+index 02f3586fa4..9547f3e895 100644
+--- a/src/internal/goos/zgoos_ios.go
++++ b/src/internal/goos/zgoos_ios.go
+@@ -23,4 +23,5 @@ const IsPlan9 = 0
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 0
++const IsZdos = 0
+ const IsZos = 0
+diff --git a/src/internal/goos/zgoos_js.go b/src/internal/goos/zgoos_js.go
+index 4818741891..2c4b037aaa 100644
+--- a/src/internal/goos/zgoos_js.go
++++ b/src/internal/goos/zgoos_js.go
+@@ -23,4 +23,5 @@ const IsPlan9 = 0
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 0
++const IsZdos = 0
+ const IsZos = 0
+diff --git a/src/internal/goos/zgoos_linux.go b/src/internal/goos/zgoos_linux.go
+index 6f4d4e0753..7f0e9dfc86 100644
+--- a/src/internal/goos/zgoos_linux.go
++++ b/src/internal/goos/zgoos_linux.go
+@@ -23,4 +23,5 @@ const IsPlan9 = 0
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 0
++const IsZdos = 0
+ const IsZos = 0
+diff --git a/src/internal/goos/zgoos_netbsd.go b/src/internal/goos/zgoos_netbsd.go
+index 948603df0d..ca21c2664e 100644
+--- a/src/internal/goos/zgoos_netbsd.go
++++ b/src/internal/goos/zgoos_netbsd.go
+@@ -23,4 +23,5 @@ const IsPlan9 = 0
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 0
++const IsZdos = 0
+ const IsZos = 0
+diff --git a/src/internal/goos/zgoos_openbsd.go b/src/internal/goos/zgoos_openbsd.go
+index f4b201457b..12ff562084 100644
+--- a/src/internal/goos/zgoos_openbsd.go
++++ b/src/internal/goos/zgoos_openbsd.go
+@@ -23,4 +23,5 @@ const IsPlan9 = 0
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 0
++const IsZdos = 0
+ const IsZos = 0
+diff --git a/src/internal/goos/zgoos_plan9.go b/src/internal/goos/zgoos_plan9.go
+index 95572dff37..59f1c79fa2 100644
+--- a/src/internal/goos/zgoos_plan9.go
++++ b/src/internal/goos/zgoos_plan9.go
+@@ -23,4 +23,5 @@ const IsPlan9 = 1
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 0
++const IsZdos = 0
+ const IsZos = 0
+diff --git a/src/internal/goos/zgoos_solaris.go b/src/internal/goos/zgoos_solaris.go
+index c7058260f8..8bff9d5f30 100644
+--- a/src/internal/goos/zgoos_solaris.go
++++ b/src/internal/goos/zgoos_solaris.go
+@@ -23,4 +23,5 @@ const IsPlan9 = 0
+ const IsSolaris = 1
+ const IsWasip1 = 0
+ const IsWindows = 0
++const IsZdos = 0
+ const IsZos = 0
+diff --git a/src/internal/goos/zgoos_wasip1.go b/src/internal/goos/zgoos_wasip1.go
+index ae35eebac6..5fb3ee3da5 100644
+--- a/src/internal/goos/zgoos_wasip1.go
++++ b/src/internal/goos/zgoos_wasip1.go
+@@ -23,4 +23,5 @@ const IsPlan9 = 0
+ const IsSolaris = 0
+ const IsWasip1 = 1
+ const IsWindows = 0
++const IsZdos = 0
+ const IsZos = 0
+diff --git a/src/internal/goos/zgoos_windows.go b/src/internal/goos/zgoos_windows.go
+index f89f4cf829..d32ec8952a 100644
+--- a/src/internal/goos/zgoos_windows.go
++++ b/src/internal/goos/zgoos_windows.go
+@@ -23,4 +23,5 @@ const IsPlan9 = 0
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 1
++const IsZdos = 0
+ const IsZos = 0
+diff --git a/src/internal/goos/zgoos_zos.go b/src/internal/goos/zgoos_zos.go
+index 29fb0f8bab..e40798b89d 100644
+--- a/src/internal/goos/zgoos_zos.go
++++ b/src/internal/goos/zgoos_zos.go
+@@ -23,4 +23,5 @@ const IsPlan9 = 0
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 0
++const IsZdos = 0
+ const IsZos = 1
+diff --git a/src/internal/platform/supported.go b/src/internal/platform/supported.go
+index 321733a403..3336274cdd 100644
+--- a/src/internal/platform/supported.go
++++ b/src/internal/platform/supported.go
+@@ -265,7 +265,7 @@ func DefaultPIE(goos, goarch string, isRace bool) bool {
+ // symbols on goos/goarch.
+ func ExecutableHasDWARF(goos, goarch string) bool {
+ 	switch goos {
+-	case "plan9", "ios":
++	case "plan9", "ios", "zdos":
+ 		return false
+ 	}
+ 	return true
+diff --git a/src/internal/platform/zosarch.go b/src/internal/platform/zosarch.go
+index ec6368e8b0..53024aa840 100644
+--- a/src/internal/platform/zosarch.go
++++ b/src/internal/platform/zosarch.go
+@@ -57,6 +57,10 @@ var List = []OSArch{
+ 	{"windows", "386"},
+ 	{"windows", "amd64"},
+ 	{"windows", "arm64"},
++	{"zdos", "386"},
++	{"zdos", "amd64"},
++	{"zdos", "arm64"},
++	{"zdos", "riscv64"},
+ }
+ 
+ var distInfo = map[OSArch]osArchInfo{
+@@ -109,4 +113,8 @@ var distInfo = map[OSArch]osArchInfo{
+ 	{"windows", "386"}:     {CgoSupported: true, FirstClass: true},
+ 	{"windows", "amd64"}:   {CgoSupported: true, FirstClass: true},
+ 	{"windows", "arm64"}:   {CgoSupported: true},
++	{"zdos", "386"}:        {},
++	{"zdos", "amd64"}:      {},
++	{"zdos", "arm64"}:      {},
++	{"zdos", "riscv64"}:    {},
+ }
+diff --git a/src/internal/poll/errno_unix.go b/src/internal/poll/errno_unix.go
+index d1a18abda4..3bae7c4088 100644
+--- a/src/internal/poll/errno_unix.go
++++ b/src/internal/poll/errno_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || wasip1
++//go:build unix || wasip1 || zdos
+ 
+ package poll
+ 
+diff --git a/src/internal/poll/fd_fsync_posix.go b/src/internal/poll/fd_fsync_posix.go
+index 469ca75b62..87c2640dd8 100644
+--- a/src/internal/poll/fd_fsync_posix.go
++++ b/src/internal/poll/fd_fsync_posix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || dragonfly || freebsd || (js && wasm) || linux || netbsd || openbsd || solaris || wasip1
++//go:build aix || dragonfly || freebsd || (js && wasm) || linux || netbsd || openbsd || solaris || wasip1 || zdos
+ 
+ package poll
+ 
+diff --git a/src/internal/poll/fd_poll_runtime.go b/src/internal/poll/fd_poll_runtime.go
+index 2aef11243a..0397c122a3 100644
+--- a/src/internal/poll/fd_poll_runtime.go
++++ b/src/internal/poll/fd_poll_runtime.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || windows || wasip1
++//go:build unix || windows || wasip1 || zdos
+ 
+ package poll
+ 
+diff --git a/src/internal/poll/fd_posix.go b/src/internal/poll/fd_posix.go
+index 12f138644b..12c9662b69 100644
+--- a/src/internal/poll/fd_posix.go
++++ b/src/internal/poll/fd_posix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || (js && wasm) || wasip1 || windows
++//go:build unix || (js && wasm) || wasip1 || windows || zdos
+ 
+ package poll
+ 
+diff --git a/src/internal/poll/fd_unix.go b/src/internal/poll/fd_unix.go
+index bebf01a863..d6c3e9aef1 100644
+--- a/src/internal/poll/fd_unix.go
++++ b/src/internal/poll/fd_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || (js && wasm) || wasip1
++//go:build unix || (js && wasm) || wasip1 || zdos
+ 
+ package poll
+ 
+diff --git a/src/internal/poll/hook_unix.go b/src/internal/poll/hook_unix.go
+index b3f4f9eb17..91c9c721d0 100644
+--- a/src/internal/poll/hook_unix.go
++++ b/src/internal/poll/hook_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || (js && wasm) || wasip1
++//go:build unix || (js && wasm) || wasip1 || zdos
+ 
+ package poll
+ 
+diff --git a/src/internal/poll/sockopt.go b/src/internal/poll/sockopt.go
+index a87a9e6413..ef7e876837 100644
+--- a/src/internal/poll/sockopt.go
++++ b/src/internal/poll/sockopt.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || windows
++//go:build unix || windows || zdos
+ 
+ package poll
+ 
+diff --git a/src/internal/poll/sockopt_unix.go b/src/internal/poll/sockopt_unix.go
+index 9cba44da9d..ce513a8de5 100644
+--- a/src/internal/poll/sockopt_unix.go
++++ b/src/internal/poll/sockopt_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix
++//go:build unix || zdos
+ 
+ package poll
+ 
+diff --git a/src/internal/poll/sockoptip.go b/src/internal/poll/sockoptip.go
+index 41955e1fda..c6ec411786 100644
+--- a/src/internal/poll/sockoptip.go
++++ b/src/internal/poll/sockoptip.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || windows
++//go:build unix || windows || zdos
+ 
+ package poll
+ 
+diff --git a/src/internal/poll/sys_cloexec.go b/src/internal/poll/sys_cloexec.go
+index 2c5da7d3fe..1aa4dfb882 100644
+--- a/src/internal/poll/sys_cloexec.go
++++ b/src/internal/poll/sys_cloexec.go
+@@ -5,7 +5,7 @@
+ // This file implements accept for platforms that do not provide a fast path for
+ // setting SetNonblock and CloseOnExec.
+ 
+-//go:build aix || darwin || (js && wasm) || wasip1
++//go:build aix || darwin || (js && wasm) || wasip1 || zdos
+ 
+ package poll
+ 
+diff --git a/src/internal/syslist/syslist.go b/src/internal/syslist/syslist.go
+index 2349b6ea64..2d262bf7c4 100644
+--- a/src/internal/syslist/syslist.go
++++ b/src/internal/syslist/syslist.go
+@@ -32,6 +32,7 @@ var KnownOS = map[string]bool{
+ 	"solaris":   true,
+ 	"wasip1":    true,
+ 	"windows":   true,
++	"zdos":      true,
+ 	"zos":       true,
+ }
+ 
+diff --git a/src/internal/testenv/testenv_unix.go b/src/internal/testenv/testenv_unix.go
+index 22eeca220d..86ad97d3b3 100644
+--- a/src/internal/testenv/testenv_unix.go
++++ b/src/internal/testenv/testenv_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix
++//go:build unix || zdos
+ 
+ package testenv
+ 
+diff --git a/src/net/cgo_stub.go b/src/net/cgo_stub.go
+index 640f5a4fd6..ab2eb4bc38 100644
+--- a/src/net/cgo_stub.go
++++ b/src/net/cgo_stub.go
+@@ -9,7 +9,7 @@
+ //   (Darwin always provides the cgo functions, in cgo_unix_syscall.go)
+ // - on wasip1, where cgo is never available
+ 
+-//go:build (netgo && unix) || (unix && !cgo && !darwin) || js || wasip1
++//go:build (netgo && unix) || (unix && !cgo && !darwin) || js || wasip1 || zdos
+ 
+ package net
+ 
+diff --git a/src/net/conf.go b/src/net/conf.go
+index 92c5618d1e..2f631a6273 100644
+--- a/src/net/conf.go
++++ b/src/net/conf.go
+@@ -272,7 +272,7 @@ func (c *conf) lookupOrder(r *Resolver, hostname string) (ret hostLookupOrder, d
+ 
+ 	// On systems that don't use /etc/resolv.conf or /etc/nsswitch.conf, we are done.
+ 	switch c.goos {
+-	case "windows", "plan9", "android", "ios":
++	case "windows", "plan9", "android", "ios", "zdos":
+ 		return fallbackOrder, nil
+ 	}
+ 
+diff --git a/src/net/dnsconfig_unix.go b/src/net/dnsconfig_unix.go
+index 0fcf2c6cc3..48ca6cb1d0 100644
+--- a/src/net/dnsconfig_unix.go
++++ b/src/net/dnsconfig_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !windows
++//go:build !windows && !zdos
+ 
+ // Read system DNS config from /etc/resolv.conf
+ 
+diff --git a/src/net/error_posix.go b/src/net/error_posix.go
+index 84f8044045..596cd0558a 100644
+--- a/src/net/error_posix.go
++++ b/src/net/error_posix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || js || wasip1 || windows
++//go:build unix || js || wasip1 || windows || zdos
+ 
+ package net
+ 
+diff --git a/src/net/error_unix.go b/src/net/error_unix.go
+index d6948670b6..0d8aad97d2 100644
+--- a/src/net/error_unix.go
++++ b/src/net/error_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || js || wasip1
++//go:build unix || js || wasip1 || zdos
+ 
+ package net
+ 
+diff --git a/src/net/fd_posix.go b/src/net/fd_posix.go
+index 023cd534e4..8d822e5a45 100644
+--- a/src/net/fd_posix.go
++++ b/src/net/fd_posix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || windows
++//go:build unix || windows || zdos
+ 
+ package net
+ 
+diff --git a/src/net/fd_unix.go b/src/net/fd_unix.go
+index e16eeabb61..4068805393 100644
+--- a/src/net/fd_unix.go
++++ b/src/net/fd_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix
++//go:build unix || zdos
+ 
+ package net
+ 
+diff --git a/src/net/file_posix.go b/src/net/file_posix.go
+index de71ca15ec..f97fea4563 100644
+--- a/src/net/file_posix.go
++++ b/src/net/file_posix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || windows
++//go:build unix || windows || zdos
+ 
+ package net
+ 
+diff --git a/src/net/file_unix.go b/src/net/file_unix.go
+index d56da90037..95defc8793 100644
+--- a/src/net/file_unix.go
++++ b/src/net/file_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix
++//go:build unix || zdos
+ 
+ package net
+ 
+diff --git a/src/net/hook_unix.go b/src/net/hook_unix.go
+index 69b375598d..b7a5b677ba 100644
+--- a/src/net/hook_unix.go
++++ b/src/net/hook_unix.go
+@@ -2,16 +2,26 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || js || wasip1
++//go:build unix || js || wasip1 || zdos
+ 
+ package net
+ 
+-import "syscall"
++import (
++	"runtime"
++	"syscall"
++)
++
++func defaultHostsFile() string {
++	if runtime.GOOS == "zdos" {
++		return `C:\CONF\HOSTS.CFG`
++	}
++	return "/etc/hosts"
++}
+ 
+ var (
+ 	testHookCanceledDial = func() {} // for golang.org/issue/16523
+ 
+-	hostsFilePath = "/etc/hosts"
++	hostsFilePath = defaultHostsFile()
+ 
+ 	// Placeholders for socket system calls.
+ 	socketFunc        func(int, int, int) (int, error)  = syscall.Socket
+diff --git a/src/net/internal/socktest/switch_unix.go b/src/net/internal/socktest/switch_unix.go
+index ff92877648..38c8a64137 100644
+--- a/src/net/internal/socktest/switch_unix.go
++++ b/src/net/internal/socktest/switch_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || (js && wasm) || wasip1
++//go:build unix || (js && wasm) || wasip1 || zdos
+ 
+ package socktest
+ 
+diff --git a/src/net/internal/socktest/sys_unix.go b/src/net/internal/socktest/sys_unix.go
+index 3eef26c70b..ab72d06842 100644
+--- a/src/net/internal/socktest/sys_unix.go
++++ b/src/net/internal/socktest/sys_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || (js && wasm) || wasip1
++//go:build unix || (js && wasm) || wasip1 || zdos
+ 
+ package socktest
+ 
+diff --git a/src/net/iprawsock_posix.go b/src/net/iprawsock_posix.go
+index b25cb648c3..089dc93c99 100644
+--- a/src/net/iprawsock_posix.go
++++ b/src/net/iprawsock_posix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || js || wasip1 || windows
++//go:build unix || js || wasip1 || windows || zdos
+ 
+ package net
+ 
+diff --git a/src/net/ipsock_posix.go b/src/net/ipsock_posix.go
+index 1d5e8ef226..33bc66068f 100644
+--- a/src/net/ipsock_posix.go
++++ b/src/net/ipsock_posix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || js || wasip1 || windows
++//go:build unix || js || wasip1 || windows || zdos
+ 
+ package net
+ 
+diff --git a/src/net/lookup_unix.go b/src/net/lookup_unix.go
+index 86108939cd..19608ccf96 100644
+--- a/src/net/lookup_unix.go
++++ b/src/net/lookup_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || js || wasip1
++//go:build unix || js || wasip1 || zdos
+ 
+ package net
+ 
+diff --git a/src/net/port_unix.go b/src/net/port_unix.go
+index df73dbabb3..29b8cb131c 100644
+--- a/src/net/port_unix.go
++++ b/src/net/port_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || js || wasip1
++//go:build unix || js || wasip1 || zdos
+ 
+ // Read system port mappings from /etc/services
+ 
+diff --git a/src/net/sock_posix.go b/src/net/sock_posix.go
+index cc812e3137..6246b5f323 100644
+--- a/src/net/sock_posix.go
++++ b/src/net/sock_posix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || windows
++//go:build unix || windows || zdos
+ 
+ package net
+ 
+diff --git a/src/net/sock_stub.go b/src/net/sock_stub.go
+index fd86fa92dc..7c20105389 100644
+--- a/src/net/sock_stub.go
++++ b/src/net/sock_stub.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || js || solaris || wasip1
++//go:build aix || js || solaris || wasip1 || zdos
+ 
+ package net
+ 
+diff --git a/src/net/sockaddr_posix.go b/src/net/sockaddr_posix.go
+index c5604fca35..7906e3e61a 100644
+--- a/src/net/sockaddr_posix.go
++++ b/src/net/sockaddr_posix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || js || wasip1 || windows
++//go:build unix || js || wasip1 || windows || zdos
+ 
+ package net
+ 
+diff --git a/src/net/sockopt_posix.go b/src/net/sockopt_posix.go
+index 2452f06b0a..33ec20fb3b 100644
+--- a/src/net/sockopt_posix.go
++++ b/src/net/sockopt_posix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || windows
++//go:build unix || windows || zdos
+ 
+ package net
+ 
+diff --git a/src/net/sockoptip_stub.go b/src/net/sockoptip_stub.go
+index 23891a865f..9e2dc5a918 100644
+--- a/src/net/sockoptip_stub.go
++++ b/src/net/sockoptip_stub.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build js || wasip1
++//go:build js || wasip1 || zdos
+ 
+ package net
+ 
+diff --git a/src/net/sys_cloexec.go b/src/net/sys_cloexec.go
+index 6e61d40c19..2957c940d6 100644
+--- a/src/net/sys_cloexec.go
++++ b/src/net/sys_cloexec.go
+@@ -5,7 +5,7 @@
+ // This file implements sysSocket for platforms that do not provide a fast path
+ // for setting SetNonblock and CloseOnExec.
+ 
+-//go:build aix || darwin
++//go:build aix || darwin || zdos
+ 
+ package net
+ 
+diff --git a/src/net/tcpsock_posix.go b/src/net/tcpsock_posix.go
+index 7bca8dca55..6968185599 100644
+--- a/src/net/tcpsock_posix.go
++++ b/src/net/tcpsock_posix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || js || wasip1 || windows
++//go:build unix || js || wasip1 || windows || zdos
+ 
+ package net
+ 
+diff --git a/src/net/tcpsockopt_posix.go b/src/net/tcpsockopt_posix.go
+index d708f04875..24eee6ee1a 100644
+--- a/src/net/tcpsockopt_posix.go
++++ b/src/net/tcpsockopt_posix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || windows
++//go:build unix || windows || zdos
+ 
+ package net
+ 
+diff --git a/src/net/udpsock_posix.go b/src/net/udpsock_posix.go
+index 99e4359e71..37bbb64793 100644
+--- a/src/net/udpsock_posix.go
++++ b/src/net/udpsock_posix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || js || wasip1 || windows
++//go:build unix || js || wasip1 || windows || zdos
+ 
+ package net
+ 
+diff --git a/src/net/unixsock_posix.go b/src/net/unixsock_posix.go
+index dc01b3874a..2d5fdfca75 100644
+--- a/src/net/unixsock_posix.go
++++ b/src/net/unixsock_posix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || js || wasip1 || windows
++//go:build unix || js || wasip1 || windows || zdos
+ 
+ package net
+ 
+diff --git a/src/net/unixsock_readmsg_other.go b/src/net/unixsock_readmsg_other.go
+index 4bef3ee71d..b35c415645 100644
+--- a/src/net/unixsock_readmsg_other.go
++++ b/src/net/unixsock_readmsg_other.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build js || wasip1 || windows
++//go:build js || wasip1 || windows || zdos
+ 
+ package net
+ 
+diff --git a/src/os/exec/exec.go b/src/os/exec/exec.go
+index fb1a8d53ad..61397b6b59 100644
+--- a/src/os/exec/exec.go
++++ b/src/os/exec/exec.go
+@@ -465,7 +465,7 @@ func Command(name string, arg ...string) *Cmd {
+ 		if err != nil {
+ 			cmd.Err = err
+ 		}
+-	} else if runtime.GOOS == "windows" && filepath.IsAbs(name) {
++	} else if (runtime.GOOS == "windows" || runtime.GOOS == "zdos") && filepath.IsAbs(name) {
+ 		// We may need to add a filename extension from PATHEXT
+ 		// or verify an extension that is already present.
+ 		// Since the path is absolute, its extension should be unambiguous
+@@ -679,7 +679,7 @@ func (c *Cmd) Start() error {
+ 		return c.Err
+ 	}
+ 	lp := c.Path
+-	if runtime.GOOS == "windows" {
++	if runtime.GOOS == "windows" || runtime.GOOS == "zdos" {
+ 		if c.Path == c.cachedLookExtensions.in {
+ 			// If Command was called with an absolute path, we already resolved
+ 			// its extension and shouldn't need to do so again (provided c.Path
+@@ -1221,7 +1221,7 @@ func (c *Cmd) environ() ([]string, error) {
+ 
+ 		if c.Dir != "" {
+ 			switch runtime.GOOS {
+-			case "windows", "plan9":
++			case "windows", "zdos", "plan9":
+ 				// Windows and Plan 9 do not use the PWD variable, so we don't need to
+ 				// keep it accurate.
+ 			default:
+@@ -1263,7 +1263,7 @@ func (c *Cmd) Environ() []string {
+ // Except on Plan 9, items containing NUL characters are removed, and
+ // an error is returned along with the remaining values.
+ func dedupEnv(env []string) ([]string, error) {
+-	return dedupEnvCase(runtime.GOOS == "windows", runtime.GOOS == "plan9", env)
++	return dedupEnvCase(runtime.GOOS == "windows" || runtime.GOOS == "zdos", runtime.GOOS == "plan9", env)
+ }
+ 
+ // dedupEnvCase is dedupEnv with a case option for testing.
+diff --git a/src/os/exec_posix.go b/src/os/exec_posix.go
+index 9f83db1555..f0b269248b 100644
+--- a/src/os/exec_posix.go
++++ b/src/os/exec_posix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || (js && wasm) || wasip1 || windows
++//go:build unix || (js && wasm) || wasip1 || windows || zdos
+ 
+ package os
+ 
+diff --git a/src/os/exec_unix.go b/src/os/exec_unix.go
+index d2ceb0ceb5..16663e168c 100644
+--- a/src/os/exec_unix.go
++++ b/src/os/exec_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || (js && wasm) || wasip1
++//go:build unix || (js && wasm) || wasip1 || zdos
+ 
+ package os
+ 
+diff --git a/src/os/file.go b/src/os/file.go
+index 764ce12c0e..e8c17e6557 100644
+--- a/src/os/file.go
++++ b/src/os/file.go
+@@ -532,7 +532,7 @@ func UserCacheDir() (string, error) {
+ 			if dir == "" {
+ 				return "", errors.New("neither $XDG_CACHE_HOME nor $HOME are defined")
+ 			}
+-			dir += "/.cache"
++			dir += string(PathSeparator) + ".cache"
+ 		} else if !filepathlite.IsAbs(dir) {
+ 			return "", errors.New("path in $XDG_CACHE_HOME is relative")
+ 		}
+@@ -585,7 +585,7 @@ func UserConfigDir() (string, error) {
+ 			if dir == "" {
+ 				return "", errors.New("neither $XDG_CONFIG_HOME nor $HOME are defined")
+ 			}
+-			dir += "/.config"
++			dir += string(PathSeparator) + ".config"
+ 		} else if !filepathlite.IsAbs(dir) {
+ 			return "", errors.New("path in $XDG_CONFIG_HOME is relative")
+ 		}
+diff --git a/src/os/file_open_unix.go b/src/os/file_open_unix.go
+index a3336eac81..4dc1cf408e 100644
+--- a/src/os/file_open_unix.go
++++ b/src/os/file_open_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || (js && wasm)
++//go:build unix || (js && wasm) || zdos
+ 
+ package os
+ 
+diff --git a/src/os/file_posix.go b/src/os/file_posix.go
+index 12fc523f84..fd95461d90 100644
+--- a/src/os/file_posix.go
++++ b/src/os/file_posix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || (js && wasm) || wasip1 || windows
++//go:build unix || (js && wasm) || wasip1 || windows || zdos
+ 
+ package os
+ 
+diff --git a/src/os/file_unix.go b/src/os/file_unix.go
+index 6f9cab788b..ace0d3ed67 100644
+--- a/src/os/file_unix.go
++++ b/src/os/file_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || (js && wasm) || wasip1
++//go:build unix || (js && wasm) || wasip1 || zdos
+ 
+ package os
+ 
+@@ -388,6 +388,17 @@ func Remove(name string) error {
+ }
+ 
+ func tempDir() string {
++	if runtime.GOOS == "zdos" {
++		for _, v := range []string{"TEMP", "TMP"} {
++			if dir := Getenv(v); dir != "" {
++				if IsPathSeparator(dir[0]) {
++					dir = "C:" + dir // on the boot drive
++				}
++				return dir
++			}
++		}
++		return `C:\TEMP`
++	}
+ 	dir := Getenv("TMPDIR")
+ 	if dir == "" {
+ 		if runtime.GOOS == "android" {
+diff --git a/src/os/getwd.go b/src/os/getwd.go
+index 5ce948faf5..089ca27e64 100644
+--- a/src/os/getwd.go
++++ b/src/os/getwd.go
+@@ -24,7 +24,7 @@ var getwdCache struct {
+ // provides an absolute name, and it is a name of the
+ // current directory, it is returned.
+ func Getwd() (dir string, err error) {
+-	if runtime.GOOS == "windows" || runtime.GOOS == "plan9" {
++	if runtime.GOOS == "windows" || runtime.GOOS == "zdos" || runtime.GOOS == "plan9" {
+ 		// Use syscall.Getwd directly for
+ 		//   - plan9: see reasons in CL 89575;
+ 		//   - windows: syscall implementation is sufficient,
+diff --git a/src/os/pidfd_other.go b/src/os/pidfd_other.go
+index 7a282307db..0a0676d21d 100644
+--- a/src/os/pidfd_other.go
++++ b/src/os/pidfd_other.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build (unix && !linux) || (js && wasm) || wasip1 || windows
++//go:build (unix && !linux) || (js && wasm) || wasip1 || windows || zdos
+ 
+ package os
+ 
+diff --git a/src/os/removeall_noat.go b/src/os/removeall_noat.go
+index 8e23df94af..8824b13bb1 100644
+--- a/src/os/removeall_noat.go
++++ b/src/os/removeall_noat.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build (js && wasm) || plan9
++//go:build (js && wasm) || plan9 || zdos
+ 
+ package os
+ 
+diff --git a/src/os/root.go b/src/os/root.go
+index 80e655e4fb..5489879875 100644
+--- a/src/os/root.go
++++ b/src/os/root.go
+@@ -440,7 +440,7 @@ func isValidRootFSPath(name string) bool {
+ 	if !fs.ValidPath(name) {
+ 		return false
+ 	}
+-	if runtime.GOOS == "windows" {
++	if runtime.GOOS == "windows" || runtime.GOOS == "zdos" {
+ 		// fs.FS paths are /-separated.
+ 		// On Windows, reject the path if it contains any \ separators.
+ 		// Other forms of invalid path (for example, "NUL") are handled by
+diff --git a/src/os/root_noopenat.go b/src/os/root_noopenat.go
+index f2513182f6..a17dfbdfa6 100644
+--- a/src/os/root_noopenat.go
++++ b/src/os/root_noopenat.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build (js && wasm) || plan9
++//go:build (js && wasm) || plan9 || zdos
+ 
+ package os
+ 
+diff --git a/src/os/signal/signal_unix.go b/src/os/signal/signal_unix.go
+index 21dfa41691..15ed8f798c 100644
+--- a/src/os/signal/signal_unix.go
++++ b/src/os/signal/signal_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || (js && wasm) || wasip1 || windows
++//go:build unix || (js && wasm) || wasip1 || windows || zdos
+ 
+ package signal
+ 
+diff --git a/src/os/stat_unix.go b/src/os/stat_unix.go
+index 9a1f21211c..d31ea047c3 100644
+--- a/src/os/stat_unix.go
++++ b/src/os/stat_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || (js && wasm) || wasip1
++//go:build unix || (js && wasm) || wasip1 || zdos
+ 
+ package os
+ 
+diff --git a/src/os/statat_other.go b/src/os/statat_other.go
+index 673ae21ac1..8a2abd636b 100644
+--- a/src/os/statat_other.go
++++ b/src/os/statat_other.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build (js && wasm) || plan9
++//go:build (js && wasm) || plan9 || zdos
+ 
+ package os
+ 
+diff --git a/src/os/wait_unimp.go b/src/os/wait_unimp.go
+index 810e35da63..af39d312dd 100644
+--- a/src/os/wait_unimp.go
++++ b/src/os/wait_unimp.go
+@@ -5,7 +5,7 @@
+ // aix, darwin, js/wasm, openbsd, solaris and wasip1/wasm don't implement
+ // waitid/wait6.
+ 
+-//go:build aix || darwin || (js && wasm) || openbsd || solaris || wasip1
++//go:build aix || darwin || (js && wasm) || openbsd || solaris || wasip1 || zdos
+ 
+ package os
+ 
+diff --git a/src/os/zero_copy_posix.go b/src/os/zero_copy_posix.go
+index 161144fe23..529e22154d 100644
+--- a/src/os/zero_copy_posix.go
++++ b/src/os/zero_copy_posix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || js || wasip1 || windows
++//go:build unix || js || wasip1 || windows || zdos
+ 
+ package os
+ 
+diff --git a/src/path/filepath/match.go b/src/path/filepath/match.go
+index 3c1c22bb8a..914063e6ee 100644
+--- a/src/path/filepath/match.go
++++ b/src/path/filepath/match.go
+@@ -100,7 +100,7 @@ func scanChunk(pattern string) (star bool, chunk, rest string) {
+ 		switch pattern[i] {
+ 		case '\\':
+ 			// error check handled in matchChunk: bad pattern.
+-			if runtime.GOOS != "windows" && i+1 < len(pattern) {
++			if runtime.GOOS != "windows" && runtime.GOOS != "zdos" && i+1 < len(pattern) {
+ 				i++
+ 			}
+ 		case '[':
+@@ -174,7 +174,7 @@ func matchChunk(chunk, s string) (rest string, ok bool, err error) {
+ 			chunk = chunk[1:]
+ 
+ 		case '\\':
+-			if runtime.GOOS != "windows" {
++			if runtime.GOOS != "windows" && runtime.GOOS != "zdos" {
+ 				chunk = chunk[1:]
+ 				if len(chunk) == 0 {
+ 					return "", false, ErrBadPattern
+@@ -202,7 +202,7 @@ func getEsc(chunk string) (r rune, nchunk string, err error) {
+ 		err = ErrBadPattern
+ 		return
+ 	}
+-	if chunk[0] == '\\' && runtime.GOOS != "windows" {
++	if chunk[0] == '\\' && runtime.GOOS != "windows" && runtime.GOOS != "zdos" {
+ 		chunk = chunk[1:]
+ 		if len(chunk) == 0 {
+ 			err = ErrBadPattern
+@@ -252,7 +252,7 @@ func globWithLimit(pattern string, depth int) (matches []string, err error) {
+ 
+ 	dir, file := Split(pattern)
+ 	volumeLen := 0
+-	if runtime.GOOS == "windows" {
++	if runtime.GOOS == "windows" || runtime.GOOS == "zdos" {
+ 		volumeLen, dir = cleanGlobPathWindows(dir)
+ 	} else {
+ 		dir = cleanGlobPath(dir)
+@@ -351,7 +351,7 @@ func glob(dir, pattern string, matches []string) (m []string, e error) {
+ // recognized by Match.
+ func hasMeta(path string) bool {
+ 	magicChars := `*?[`
+-	if runtime.GOOS != "windows" {
++	if runtime.GOOS != "windows" && runtime.GOOS != "zdos" {
+ 		magicChars = `*?[\`
+ 	}
+ 	return strings.ContainsAny(path, magicChars)
+diff --git a/src/path/filepath/symlink_unix.go b/src/path/filepath/symlink_unix.go
+index 4cac063be0..4587a40a08 100644
+--- a/src/path/filepath/symlink_unix.go
++++ b/src/path/filepath/symlink_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !windows && !plan9
++//go:build !windows && !plan9 && !zdos
+ 
+ package filepath
+ 
+diff --git a/src/runtime/cgocall.go b/src/runtime/cgocall.go
+index 626f7edf01..463cfb87be 100644
+--- a/src/runtime/cgocall.go
++++ b/src/runtime/cgocall.go
+@@ -132,7 +132,7 @@ var ncgocall uint64 // number of cgo calls in total for dead m
+ //go:linkname cgocall
+ //go:nosplit
+ func cgocall(fn, arg unsafe.Pointer) int32 {
+-	if !iscgo && GOOS != "solaris" && GOOS != "illumos" && GOOS != "windows" {
++	if !iscgo && GOOS != "solaris" && GOOS != "illumos" && GOOS != "windows" && GOOS != "zdos" {
+ 		throw("cgocall unavailable")
+ 	}
+ 
+diff --git a/src/runtime/lock_futex.go b/src/runtime/lock_futex.go
+index 1cf146b43c..d3a5776a02 100644
+--- a/src/runtime/lock_futex.go
++++ b/src/runtime/lock_futex.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build dragonfly || freebsd || linux
++//go:build dragonfly || freebsd || linux || zdos
+ 
+ package runtime
+ 
+diff --git a/src/runtime/malloc.go b/src/runtime/malloc.go
+index 8c5ec383f7..faa3244949 100644
+--- a/src/runtime/malloc.go
++++ b/src/runtime/malloc.go
+@@ -210,7 +210,7 @@ const (
+ 	// to a 48-bit address space like every other arm64 platform.
+ 	//
+ 	// WebAssembly currently has a limit of 4GB linear memory.
+-	heapAddrBits = (_64bit*(1-goarch.IsWasm)*(1-goos.IsIos*goarch.IsArm64))*48 + (1-_64bit+goarch.IsWasm)*(32-(goarch.IsMips+goarch.IsMipsle)) + 40*goos.IsIos*goarch.IsArm64
++	heapAddrBits = (_64bit*(1-goarch.IsWasm)*(1-goos.IsIos*goarch.IsArm64)*(1-goos.IsZdos))*48 + 40*_64bit*goos.IsZdos + (1-_64bit+goarch.IsWasm)*(32-(goarch.IsMips+goarch.IsMipsle)) + 40*goos.IsIos*goarch.IsArm64
+ 
+ 	// maxAlloc is the maximum size of an allocation. On 64-bit,
+ 	// it's theoretically possible to allocate 1<<heapAddrBits bytes. On
+@@ -256,7 +256,7 @@ const (
+ 	// logHeapArenaBytes is log_2 of heapArenaBytes. For clarity,
+ 	// prefer using heapArenaBytes where possible (we need the
+ 	// constant to compute some other constants).
+-	logHeapArenaBytes = (6+20)*(_64bit*(1-goos.IsWindows)*(1-goarch.IsWasm)*(1-goos.IsIos*goarch.IsArm64)) + (2+20)*(_64bit*goos.IsWindows) + (2+20)*(1-_64bit) + (9+10)*goarch.IsWasm + (2+20)*goos.IsIos*goarch.IsArm64
++	logHeapArenaBytes = (2+20)*(_64bit*goos.IsZdos) + (6+20)*(_64bit*(1-goos.IsWindows)*(1-goos.IsZdos)*(1-goarch.IsWasm)*(1-goos.IsIos*goarch.IsArm64)) + (2+20)*(_64bit*goos.IsWindows) + (2+20)*(1-_64bit) + (9+10)*goarch.IsWasm + (2+20)*goos.IsIos*goarch.IsArm64
+ 
+ 	// heapArenaBitmapWords is the size of each heap arena's bitmap in uintptrs.
+ 	heapArenaBitmapWords = heapArenaWords / (8 * goarch.PtrSize)
+@@ -276,7 +276,7 @@ const (
+ 	// We use the L1 map on 64-bit Windows because the arena size
+ 	// is small, but the address space is still 48 bits, and
+ 	// there's a high cost to having a large L2.
+-	arenaL1Bits = 6 * (_64bit * goos.IsWindows)
++	arenaL1Bits = 6 * (_64bit * (goos.IsWindows + goos.IsZdos))
+ 
+ 	// arenaL2Bits is the number of bits of the arena number
+ 	// covered by the second level arena index.
+@@ -311,7 +311,7 @@ const (
+ 	//
+ 	// On other platforms, the user address space is contiguous
+ 	// and starts at 0, so no offset is necessary.
+-	arenaBaseOffset = 0xffff800000000000*goarch.IsAmd64 + 0x0a00000000000000*goos.IsAix
++	arenaBaseOffset = 0xffff800000000000*goarch.IsAmd64*(1-goos.IsZdos) + 0x0a00000000000000*goos.IsAix
+ 	// A typed version of this constant that will make it into DWARF (for viewcore).
+ 	arenaBaseOffsetUintptr = uintptr(arenaBaseOffset)
+ 
+diff --git a/src/runtime/mpagealloc_32bit.go b/src/runtime/mpagealloc_32bit.go
+index 44c7beecbc..6bcf76180c 100644
+--- a/src/runtime/mpagealloc_32bit.go
++++ b/src/runtime/mpagealloc_32bit.go
+@@ -2,16 +2,20 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build 386 || arm || mips || mipsle || wasm || (gccgo && (ppc || s390))
++//go:build 386 || arm || mips || mipsle || wasm || zdos || (gccgo && (ppc || s390))
+ 
+ // wasm is a treated as a 32-bit architecture for the purposes of the page
+ // allocator, even though it has 64-bit pointers. This is because any wasm
+ // pointer always has its top 32 bits as zero, so the effective heap address
+ // space is only 2^32 bytes in size (see heapAddrBits).
++//
++// zdos has no reservations, which the 64-bit way needs: there the heap is in
++// the first 2^40 bytes, and the tables, a few MB, are allocated whole.
+ 
+ package runtime
+ 
+ import (
++	"internal/goos"
+ 	"unsafe"
+ )
+ 
+@@ -28,7 +32,9 @@ const (
+ 	//
+ 	// See (*pageAlloc).chunks for more details. Update the documentation
+ 	// there should this number change.
+-	pallocChunksL1Bits = 0
++	pallocChunksL1Bits = 9 * zdos64
++
++	zdos64 = goos.IsZdos * _64bit
+ )
+ 
+ // See comment in mpagealloc_64bit.go.
+@@ -57,7 +63,7 @@ var levelLogPages = [summaryLevels]uint{
+ 
+ // scavengeIndexArray is the backing store for p.scav.index.chunks.
+ // On 32-bit platforms, it's small enough to just be a global.
+-var scavengeIndexArray [(1 << heapAddrBits) / pallocChunkBytes]atomicScavChunkData
++var scavengeIndexArray [(1 << heapAddrBits) / pallocChunkBytes * (1 - zdos64)]atomicScavChunkData
+ 
+ // See mpagealloc_64bit.go for details.
+ func (p *pageAlloc) sysInit(test bool) {
+@@ -120,9 +126,9 @@ func (p *pageAlloc) sysGrow(base, limit uintptr) {
+ //
+ // Returns the amount of memory added to sysStat.
+ func (s *scavengeIndex) sysInit(test bool, sysStat *sysMemStat) (mappedReady uintptr) {
+-	if test {
++	if test || zdos64 != 0 {
+ 		// Set up the scavenge index via sysAlloc so the test can free it later.
+-		scavIndexSize := uintptr(len(scavengeIndexArray)) * unsafe.Sizeof(atomicScavChunkData{})
++		scavIndexSize := uintptr((1<<heapAddrBits)/pallocChunkBytes) * unsafe.Sizeof(atomicScavChunkData{})
+ 		s.chunks = ((*[(1 << heapAddrBits) / pallocChunkBytes]atomicScavChunkData)(sysAlloc(scavIndexSize, sysStat, vmaNamePageAllocIndex)))[:]
+ 		mappedReady = scavIndexSize
+ 	} else {
+diff --git a/src/runtime/mpagealloc_64bit.go b/src/runtime/mpagealloc_64bit.go
+index 2e3643004b..d92d0416bf 100644
+--- a/src/runtime/mpagealloc_64bit.go
++++ b/src/runtime/mpagealloc_64bit.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build amd64 || arm64 || loong64 || mips64 || mips64le || ppc64 || ppc64le || riscv64 || s390x
++//go:build (amd64 || arm64 || loong64 || mips64 || mips64le || ppc64 || ppc64le || riscv64 || s390x) && !zdos
+ 
+ package runtime
+ 
+diff --git a/src/runtime/netpoll.go b/src/runtime/netpoll.go
+index fab921e2d3..d7ed95882a 100644
+--- a/src/runtime/netpoll.go
++++ b/src/runtime/netpoll.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || (js && wasm) || wasip1 || windows
++//go:build unix || (js && wasm) || wasip1 || windows || zdos
+ 
+ package runtime
+ 
+diff --git a/src/runtime/proc.go b/src/runtime/proc.go
+index b8d4d15041..494fcd3c82 100644
+--- a/src/runtime/proc.go
++++ b/src/runtime/proc.go
+@@ -1043,7 +1043,7 @@ func mcommoninit(mp *m, id int64) {
+ 	unlock(&sched.lock)
+ 
+ 	// Allocate memory to hold a cgo traceback if the cgo call crashes.
+-	if iscgo || GOOS == "solaris" || GOOS == "illumos" || GOOS == "windows" {
++	if iscgo || GOOS == "solaris" || GOOS == "illumos" || GOOS == "windows" || GOOS == "zdos" {
+ 		mp.cgoCallers = new(cgoCallers)
+ 	}
+ 	mProfStackInit(mp)
+@@ -1853,7 +1853,7 @@ func usesLibcall() bool {
+ // system-allocated stack.
+ func mStackIsSystemAllocated() bool {
+ 	switch GOOS {
+-	case "aix", "darwin", "plan9", "illumos", "ios", "openbsd", "solaris", "windows":
++	case "aix", "darwin", "plan9", "illumos", "ios", "openbsd", "solaris", "windows", "zdos":
+ 		return true
+ 	}
+ 	return false
+diff --git a/src/runtime/runtime2.go b/src/runtime/runtime2.go
+index 9e0e0dfd2e..649d6fe8c5 100644
+--- a/src/runtime/runtime2.go
++++ b/src/runtime/runtime2.go
+@@ -1505,12 +1505,19 @@ var (
+ // Must agree with internal/buildcfg.FramePointerEnabled.
+ const framepointer_enabled = GOARCH == "amd64" || GOARCH == "arm64"
+ 
++// On arm64 frame pointers are saved below the stack pointer, where ZDOS's
++// interrupts write: they have their place in the frames, but may be wrong.
++const framepointer_unsafe = GOARCH == "arm64" && GOOS == "zdos"
++
+ // getcallerfp returns the frame pointer of the caller of the caller
+ // of this function.
+ //
+ //go:nosplit
+ //go:noinline
+ func getcallerfp() uintptr {
++	if framepointer_unsafe {
++		return 0
++	}
+ 	fp := getfp() // This frame's FP.
+ 	if fp != 0 {
+ 		fp = *(*uintptr)(unsafe.Pointer(fp)) // The caller's FP.
+diff --git a/src/runtime/sigqueue.go b/src/runtime/sigqueue.go
+index 62a8e8a702..bb603a2a35 100644
+--- a/src/runtime/sigqueue.go
++++ b/src/runtime/sigqueue.go
+@@ -28,7 +28,7 @@
+ // unnecessary rechecks of sig.mask, but it cannot lead to missed signals
+ // nor deadlocks.
+ 
+-//go:build !plan9
++//go:build !plan9 && !zdos
+ 
+ package runtime
+ 
+diff --git a/src/runtime/stack.go b/src/runtime/stack.go
+index 838090067a..20f753eae7 100644
+--- a/src/runtime/stack.go
++++ b/src/runtime/stack.go
+@@ -72,7 +72,7 @@ const (
+ 	// to each stack below the usual guard area for OS-specific
+ 	// purposes like signal handling. Used on Windows, Plan 9,
+ 	// and iOS because they do not use a separate stack.
+-	stackSystem = goos.IsWindows*4096 + goos.IsPlan9*512 + goos.IsIos*goarch.IsArm64*1024
++	stackSystem = goos.IsWindows*4096 + goos.IsZdos*4096 + goos.IsPlan9*512 + goos.IsIos*goarch.IsArm64*1024
+ 
+ 	// The minimum size of stack used by Go code
+ 	stackMin = 2048
+diff --git a/src/runtime/stubs2.go b/src/runtime/stubs2.go
+index 39bde15b1c..18918a0b48 100644
+--- a/src/runtime/stubs2.go
++++ b/src/runtime/stubs2.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !js && !openbsd && !plan9 && !solaris && !wasip1 && !windows
++//go:build !aix && !darwin && !js && !openbsd && !plan9 && !solaris && !wasip1 && !windows && !zdos
+ 
+ package runtime
+ 
+diff --git a/src/runtime/stubs3.go b/src/runtime/stubs3.go
+index c3749f34ed..0a7db26da5 100644
+--- a/src/runtime/stubs3.go
++++ b/src/runtime/stubs3.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !freebsd && !openbsd && !plan9 && !solaris && !wasip1
++//go:build !aix && !darwin && !freebsd && !openbsd && !plan9 && !solaris && !wasip1 && !zdos
+ 
+ package runtime
+ 
+diff --git a/src/runtime/timestub2.go b/src/runtime/timestub2.go
+index 336bac4b98..3b09697647 100644
+--- a/src/runtime/timestub2.go
++++ b/src/runtime/timestub2.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !freebsd && !openbsd && !solaris && !wasip1 && !windows && !(linux && amd64) && !plan9
++//go:build !aix && !darwin && !freebsd && !openbsd && !solaris && !wasip1 && !windows && !(linux && amd64) && !plan9 && !zdos
+ 
+ package runtime
+ 
+diff --git a/src/runtime/tls_arm64.h b/src/runtime/tls_arm64.h
+index 3aa8c63d39..0bf56b6e6d 100644
+--- a/src/runtime/tls_arm64.h
++++ b/src/runtime/tls_arm64.h
+@@ -28,6 +28,10 @@
+ #define MRS_TPIDR_R0 WORD $0xd53bd040 // MRS TPIDR_EL0, R0
+ #endif
+ 
++#ifdef GOOS_zdos
++#define MRS_TPIDR_R0 WORD $0xd53bd040 // MRS TPIDR_EL0, R0
++#endif
++
+ #ifdef GOOS_netbsd
+ #define MRS_TPIDR_R0 WORD $0xd53bd040 // MRS TPIDRRO_EL0, R0
+ #endif
+diff --git a/src/runtime/tracestack.go b/src/runtime/tracestack.go
+index d3f217bbac..1f7bba489f 100644
+--- a/src/runtime/tracestack.go
++++ b/src/runtime/tracestack.go
+@@ -257,7 +257,7 @@ func makeTraceFrame(gen uintptr, f Frame) traceFrame {
+ // tracefpunwindoff returns true if frame pointer unwinding for the tracer is
+ // disabled via GODEBUG or not supported by the architecture.
+ func tracefpunwindoff() bool {
+-	return debug.tracefpunwindoff != 0 || (goarch.ArchFamily != goarch.AMD64 && goarch.ArchFamily != goarch.ARM64)
++	return framepointer_unsafe || debug.tracefpunwindoff != 0 || (goarch.ArchFamily != goarch.AMD64 && goarch.ArchFamily != goarch.ARM64)
+ }
+ 
+ // fpTracebackPCs populates pcBuf with the return addresses for each frame and
+diff --git a/src/syscall/env_unix.go b/src/syscall/env_unix.go
+index e1d7e213f7..523ad332f7 100644
+--- a/src/syscall/env_unix.go
++++ b/src/syscall/env_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || (js && wasm) || plan9 || wasip1
++//go:build unix || (js && wasm) || plan9 || wasip1 || zdos
+ 
+ // Unix environment variables.
+ 
+@@ -33,7 +33,7 @@ var copyenv = sync.OnceFunc(func() {
+ 	for i, s := range envs {
+ 		for j := 0; j < len(s); j++ {
+ 			if s[j] == '=' {
+-				key := s[:j]
++				key := envKey(s[:j])
+ 				if _, ok := env[key]; !ok {
+ 					env[key] = i // first mention of key
+ 				} else {
+@@ -49,15 +49,34 @@ var copyenv = sync.OnceFunc(func() {
+ 	}
+ })
+ 
++// envKey is key's name in env: ZDOS's variables have no case.
++func envKey(key string) string {
++	if runtime.GOOS != "zdos" {
++		return key
++	}
++	for i := 0; i < len(key); i++ {
++		if 'a' <= key[i] && key[i] <= 'z' {
++			b := []byte(key)
++			for j, c := range b {
++				if 'a' <= c && c <= 'z' {
++					b[j] = c - 32
++				}
++			}
++			return string(b)
++		}
++	}
++	return key
++}
++
+ func Unsetenv(key string) error {
+ 	copyenv()
+ 
+ 	envLock.Lock()
+ 	defer envLock.Unlock()
+ 
+-	if i, ok := env[key]; ok {
++	if i, ok := env[envKey(key)]; ok {
+ 		envs[i] = ""
+-		delete(env, key)
++		delete(env, envKey(key))
+ 	}
+ 	runtimeUnsetenv(key)
+ 	return nil
+@@ -72,7 +91,7 @@ func Getenv(key string) (value string, found bool) {
+ 	envLock.RLock()
+ 	defer envLock.RUnlock()
+ 
+-	i, ok := env[key]
++	i, ok := env[envKey(key)]
+ 	if !ok {
+ 		return "", false
+ 	}
+@@ -107,7 +126,7 @@ func Setenv(key, value string) error {
+ 	envLock.Lock()
+ 	defer envLock.Unlock()
+ 
+-	i, ok := env[key]
++	i, ok := env[envKey(key)]
+ 	kv := key + "=" + value
+ 	if ok {
+ 		envs[i] = kv
+@@ -115,7 +134,7 @@ func Setenv(key, value string) error {
+ 		i = len(envs)
+ 		envs = append(envs, kv)
+ 	}
+-	env[key] = i
++	env[envKey(key)] = i
+ 	runtimeSetenv(key, value)
+ 	return nil
+ }
+diff --git a/src/syscall/timestruct.go b/src/syscall/timestruct.go
+index b1d03ef25c..7cf0b477aa 100644
+--- a/src/syscall/timestruct.go
++++ b/src/syscall/timestruct.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || (js && wasm) || wasip1
++//go:build unix || (js && wasm) || wasip1 || zdos
+ 
+ package syscall
+ 
+diff --git a/src/testing/example.go b/src/testing/example.go
+index 58c36f2edb..7e1a6a0b75 100644
+--- a/src/testing/example.go
++++ b/src/testing/example.go
+@@ -61,7 +61,7 @@ func (eg *InternalExample) processRunResult(stdout string, timeSpent time.Durati
+ 	var fail string
+ 	got := strings.TrimSpace(stdout)
+ 	want := strings.TrimSpace(eg.Output)
+-	if runtime.GOOS == "windows" {
++	if runtime.GOOS == "windows" || runtime.GOOS == "zdos" {
+ 		got = strings.ReplaceAll(got, "\r\n", "\n")
+ 		want = strings.ReplaceAll(want, "\r\n", "\n")
+ 	}
+diff --git a/src/testing/testing.go b/src/testing/testing.go
+index c7431e5c35..cf8e3bb172 100644
+--- a/src/testing/testing.go
++++ b/src/testing/testing.go
+@@ -1713,7 +1713,7 @@ func (c *common) Chdir(dir string) {
+ 	// current working directory.” Since we are changing the working
+ 	// directory, we should also set or update PWD to reflect that.
+ 	switch runtime.GOOS {
+-	case "windows", "plan9":
++	case "windows", "zdos", "plan9":
+ 		// Windows and Plan 9 do not use the PWD variable.
+ 	default:
+ 		if !filepath.IsAbs(dir) {
+@@ -2924,7 +2924,7 @@ func toOutputDir(path string) string {
+ 	// what to do, but even then path/filepath doesn't help.
+ 	// TODO: Worth doing better? Probably not, because we're here only
+ 	// under the management of go test.
+-	if runtime.GOOS == "windows" && len(path) >= 2 {
++	if (runtime.GOOS == "windows" || runtime.GOOS == "zdos") && len(path) >= 2 {
+ 		letter, colon := path[0], path[1]
+ 		if ('a' <= letter && letter <= 'z' || 'A' <= letter && letter <= 'Z') && colon == ':' {
+ 			// If path starts with a drive letter we're stuck with it regardless.
+diff --git a/src/time/sys_unix.go b/src/time/sys_unix.go
+index 63634ace7c..15943b7223 100644
+--- a/src/time/sys_unix.go
++++ b/src/time/sys_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix || (js && wasm) || wasip1
++//go:build unix || (js && wasm) || wasip1 || zdos
+ 
+ package time
+ 

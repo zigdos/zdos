@@ -275,17 +275,16 @@ objcopy -O binary build/uefi-x86_64/prog.elf build/uefi-x86_64/PROG.APP
 
 ### Other languages
 
-A language works if it can produce freestanding code without a runtime.
-
 - [x] Zig, C, C++ (above).
-- [x] Lua and MicroPython, as interpreters for scripts ([ports](../ports/README.md)).
+- [x] Lua, MicroPython, Python, and JavaScript, as interpreters for scripts ([ports](../ports/README.md)).
+- [x] Go, with `GOOS=zdos` ([its port](../ports/coding/golang/README.md)).
 - [x] Rust, with the full `std`: `sdk/bin/zdos-cargo` and the `zdos` crate ([Rust in the SDK](../sdk/README.md#rust)).
 - [ ] Assembly: possible, not tested. Write the header by hand and call the table with the edition's convention.
-- Go, Java, C#, JavaScript: no; they need a garbage collector, threads and virtual memory.
+- [ ] Java, C#: not ported.
 
 ### Where programs and their data go
 
-The build folders and what goes onto drive C: are listed in the README's [Building](../README.md#building). Programs built with their own scripts (`ports/`) put their `.APP` into `build/<edition>/APPS_3RD/` or `GAMES/`, and their data into `build/DATA/<NAME>/`.
+The build folders and what goes onto drive C: are listed in the README's [Building](../README.md#building). Programs built with their own scripts (`ports/`) put their `.APP` into `build/<edition>/APPS_3RD/` or `GAMES/`, programs with many files of their own a folder in `PROGRAMS/`, and their data into `build/DATA/<NAME>/`.
 
 A program finds its data in `..\DATA\<NAME>` seen from its own folder (`program_path`: `C:\GAMES\DOOM.APP` -> `C:\DATA\DOOM`). Data that can't be kept apart goes next to the program.
 

@@ -10,7 +10,7 @@ The original sources stay outside this tree, each in a folder of its own in `$ZD
 
 ```sh
 ports/<kind>/<port>/build.sh                 # all CPUs
-ports/<kind>/<port>/build.sh x86 arm64       # some of them: x86, x86_64, arm64
+ports/<kind>/<port>/build.sh x86 arm64       # some of them: x86, x86_64, arm64, riscv64
 zig build                                    # puts the results onto drive C:
 ```
 
@@ -29,6 +29,7 @@ Tools a port's build runs on the build machine (code generators and the like) ar
 | -------------------- | --------------------------- | ---------------- |
 | programs             | `build/<edition>/APPS_3RD/` | `C:\APPS`        |
 | games                | `build/<edition>/GAMES/`    | `C:\GAMES`       |
+| program folders      | `build/<edition>/PROGRAMS/` | `C:\PROGRAMS`    |
 | libraries (`.ZDL`)   | `build/<edition>/LIBS_3RD/` | `C:\LIBS`        |
 | data                 | `build/DATA/<NAME>/`        | `C:\DATA\<NAME>` |
 | settings             | `build/<edition>/CONF_3RD/` | `C:\CONF`        |

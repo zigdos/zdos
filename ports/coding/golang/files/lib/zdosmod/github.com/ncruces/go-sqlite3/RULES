@@ -1,0 +1,2 @@
+# Locks by lock files: shared memory maps are not there
+as sqlite3_dotlk

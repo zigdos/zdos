@@ -63,7 +63,7 @@ fn fillSystem(drive: []const u8, e: []const u8, floppy: bool) void {
         put(drive, "/APPS", inFolder(fmt("build/{s}/APPS", .{e}), ""));
         put(drive, "/APPS", inFolder(fmt("build/{s}/APPS_3RD", .{e}), ""));
         put(drive, "/GAMES", inFolder(fmt("build/{s}/GAMES", .{e}), ""));
-        // Win32 programs, each in its folder:
+        // Multi-file programs, each in its folder:
         put(drive, "/PROGRAMS", inFolder(fmt("build/{s}/PROGRAMS", .{e}), ""));
         put(drive, "/LIBS", inFolder(fmt("build/{s}/LIBS", .{e}), ""));
         put(drive, "/LIBS", inFolder(fmt("build/{s}/LIBS_3RD", .{e}), ""));

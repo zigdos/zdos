@@ -1,0 +1,2 @@
+# Its version for systems without a routing table
+edit netroute_stub.go "//go:build (js && wasm) || (wasip1 && wasm)" "//go:build zdos"

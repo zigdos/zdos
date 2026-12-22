@@ -1,0 +1,3 @@
+# Its compiler makes machine code: the plain Go way
+without amd64
+without arm64
