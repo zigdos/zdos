@@ -1,0 +1,66 @@
+--- a/git-compat-util.h
++++ b/git-compat-util.h
+@@ -151,9 +151,16 @@
+ 	return c == '/' || c == '\\';
+ }
+ 
+-#if defined(__CYGWIN__)
++#if defined(__CYGWIN__) || defined(__zdos__)
+ #include "compat/win32/path-utils.h"
+ #endif
++#if defined(__zdos__)
++/* ZDOS: PATH as on Windows (C:\APPS;C:\SCRIPTS);
++ * the shell is ash, found in PATH */
++#define PATH_SEP ';'
++#undef SHELL_PATH
++#define SHELL_PATH "ash"
++#endif
+ #if defined(__MINGW32__)
+ /* pull in Windows compatibility stuff */
+ #include "compat/win32/path-utils.h"
+--- a/run-command.c
++++ b/run-command.c
+@@ -136,6 +136,12 @@
+ 	    !S_ISREG(st.st_mode))
+ 		return 0;
+ 
++#if defined(__zdos__)
++	/* ZDOS runs .app files; FAT has no executable bits */
++	if (ends_with(name, ".app") || ends_with(name, ".APP"))
++		return S_IXUSR;
++#endif
++
+ #if defined(GIT_WINDOWS_NATIVE)
+ 	/*
+ 	 * On Windows there is no executable bit. The file extension
+@@ -197,7 +203,7 @@
+ 		return NULL;
+ 
+ 	while (1) {
+-		const char *end = strchrnul(p, ':');
++		const char *end = strchrnul(p, PATH_SEP);
+ 
+ 		strbuf_reset(&buf);
+ 
+@@ -210,6 +216,21 @@
+ 
+ 		if (is_executable(buf.buf))
+ 			return strbuf_detach(&buf, NULL);
++#if defined(__zdos__)
++		/* NAME runs NAME.app, or NAME.APP for ZDOS programs
++		 * (names are case-sensitive on Minix and ext2)
++		 */
++		strbuf_addstr(&buf, ".app");
++		if (is_executable(buf.buf))
++			return strbuf_detach(&buf, NULL);
++		{
++			size_t at = buf.len - strlen(file) - 4;
++			for (size_t i = at; i < buf.len; i++)
++				buf.buf[i] = toupper(buf.buf[i]);
++			if (is_executable(buf.buf))
++				return strbuf_detach(&buf, NULL);
++		}
++#endif
+ 
+ 		if (!*end)
+ 			break;
