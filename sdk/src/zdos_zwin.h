@@ -39,8 +39,8 @@ enum {
        alpha), screen pixels at every scale; x, y its point; w 0:
        none. Shape 8 from then on */
     ZWIN_OP_POINTER_IMAGE = 25,
-    /* flags 1: ZWIN_RAW_MOUSE events while a window of the client's is
-       active; 0: no more */
+    /* flags 1: ZWIN_RAW_MOUSE events while a client window is active;
+       2: the pointer stays in it meanwhile; 0: no more */
     ZWIN_OP_RAW_INPUT = 26,
     /* the window's shape: ptr, len its rectangles (zwin_rect: left, top,
        right, bottom) from the frame's top left, in the window's units;

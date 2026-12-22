@@ -159,6 +159,7 @@ const Picture = struct { px: []u32, w: i32, h: i32, hot_x: i32, hot_y: i32 };
 var pointer_picture: [zwin.max_clients]?Picture = @splat(null);
 // Clients that asked for the mouse's own movement (Op.raw_input)
 var raw_mouse: [zwin.max_clients]bool = @splat(false);
+var held_mouse: [zwin.max_clients]bool = @splat(false); // pointer confined
 var shell_dirty = false; // windows_changed to send
 var logo_alone = false; // Win pressed, no other key since
 var session_user: [64]u8 = undefined; // logged on (LOGON.APP)
@@ -993,6 +994,7 @@ fn dropClient(i: usize) void {
     pointer_shape[i] = 1;
     dropPicture(i);
     raw_mouse[i] = false;
+    held_mouse[i] = false;
     var k = wins.items.len;
     while (k > 0) {
         k -= 1;
@@ -1152,6 +1154,7 @@ fn handle(i: usize, r: *const zwin.Request) zwin.Reply {
     }
     if (r.op == zwin.Op.raw_input) {
         raw_mouse[i] = r.flags & 1 != 0;
+        held_mouse[i] = r.flags & 2 != 0;
         return .{};
     }
     // the client's own picture (the client waits: its memory read here):
@@ -1833,6 +1836,12 @@ fn mouse() void {
         // the pointer alone moves: no window composed for it:
         px = std.math.clamp(px + m.dx, 0, screen.width - 1);
         py = std.math.clamp(py + m.dy, 0, screen.height - 1);
+        // held_mouse: the pointer stays in the client area:
+        if (active) |w| if (held_mouse[w.slot] and !switching and secureShown() == null) {
+            const in = clientOf(w);
+            px = std.math.clamp(px, in.left, @max(in.left, in.right - 1));
+            py = std.math.clamp(py, in.top, @max(in.top, in.bottom - 1));
+        };
         pointer_moved = true;
         moved();
     }

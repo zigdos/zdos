@@ -6,6 +6,7 @@ SECTIONS
     . = 0;
 
     .header : {
+        __app_start = .;
         LONG(0x4150415A)    /* magic "ZAPA" */
         LONG(DEFINED(zdos_api_version) ? zdos_api_version : 1)  /* API version needed */
         LONG(DEFINED(zdos_file_version) ? zdos_file_version : 0)  /* major.minor.patch.build */

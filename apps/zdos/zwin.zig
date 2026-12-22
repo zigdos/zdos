@@ -65,7 +65,8 @@ pub const Op = struct {
     // scale; x, y its point; w 0: none. Shape 8 (Pointer.picture) from then on
     pub const pointer_image: u32 = 25;
     // flags 1: raw_mouse events (the mouse's own movement) while one
-    // of the client's windows is active; 0: no more
+    // of the client windows is active; 2: the pointer stays in that
+    // window meanwhile; 0: no more
     pub const raw_input: u32 = 26;
     // The window's shape (Win32's window regions): ptr, len the
     // rectangles shown of its frame (Rect: left, top, right, bottom),
@@ -557,6 +558,11 @@ pub const Client = struct {
 
     pub fn setPointer(self: *Client, shape: Pointer) Error!void {
         _ = try self.call(.{ .op = Op.pointer, .flags = @intFromEnum(shape) });
+    }
+
+    // raw_mouse events, and the pointer held in the active window
+    pub fn holdMouse(self: *Client) Error!void {
+        _ = try self.call(.{ .op = Op.raw_input, .flags = 3 });
     }
 
     // raw_mouse events from now (true) or no more
