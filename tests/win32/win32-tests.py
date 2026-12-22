@@ -3,7 +3,7 @@
 # cases, a line each), as programs use them:
 #   text programs, typed at the prompt, results on the serial console:
 #     KERNEL ADVAPI OLE SHELL SHLWAPI GDI GDIPLUS WINMM WS2 WININET
-#     VERSION LEGACY DSOUND DDRAW DINPUT XINPUT
+#     VERSION LEGACY DSOUND DDRAW D3D7 D3DXOF DINPUT XINPUT
 #   window suites under ZWIN (\SYSTEM\ZWIN D:\GUIRUN runs them; their
 #   results in the test disk's RESULTS.TXT): USER COMCTL COMDLG
 # The libraries' pure parts are zig build test's (libs/*/tests.zig).
@@ -31,7 +31,7 @@ PART_START, PART_SECTORS = 2048, 32 * MIB
 TEXT = [("KERNEL", "kernel.c", []), ("ADVAPI", "advapi.c", []), ("OLE", "ole.c", []), ("SHELL", "shell.c", []),
         ("SHLWAPI", "shlwapi.c", []), ("GDI", "gdi.c", []), ("GDIPLUS", "gdiplus.cpp", []), ("WINMM", "winmm.c", []),
         ("WS2", "ws2.c", ["-lws2"]), ("WININET", "wininet.c", ["-lws2"]), ("VERSION", "version.c", []),
-        ("LEGACY", "legacy.c", []), ("DSOUND", "dsound.c", ["-ldsound"]), ("DDRAW", "ddraw.c", ["-lddraw"]),
+        ("LEGACY", "legacy.c", []), ("DSOUND", "dsound.c", ["-ldsound"]), ("DDRAW", "ddraw.c", ["-lddraw"]), ("D3D7", "d3d7.c", ["-lddraw"]), ("D3DXOF", "d3dxof.c", ["-ld3dxof"]),
         ("DINPUT", "dinput.c", ["-ldinput"]), ("XINPUT", "xinput.c", ["-lxinput"])]
 WINDOWS = [("USER", "user.c", []), ("COMCTL", "comctl.c", []), ("COMDLG", "comdlg.c", [])]
 RUNNER = ("GUIRUN", "guirun.c", [])
@@ -107,6 +107,9 @@ def main():
                 with open(console, errors="replace") as f:
                     if summary(name, f.read()):
                         break
+                # UEFI: results are not on the serial console:
+                if h.EDITION == "uefi" and summary(name, results_file()):
+                    break
         if windows:
             type_line(mon, f"\\SYSTEM\\ZWIN {h.TEST_LETTER}:\\GUIRUN")
             deadline = time.time() + (len(windows) * LIMIT + 1) * 60 * h.SLOW

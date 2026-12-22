@@ -227,7 +227,7 @@ cxx_libraries() {
 win32_libs=(KERNEL:kernel USER:user GDI:gdi COMCTL:comctl OLE:ole ADVAPI:advapi SHELL:shell COMDLG:comdlg
     UXTHEME:uxtheme VERSION:version SHLWAPI:shlwapi WINMM:winmm LEGACY:legacy OLEAUT:oleaut
     WININET:wininet GDIPLUS:gdiplus)
-win32_more=(WS2:ws2 DSOUND:dsound DINPUT:dinput XINPUT:xinput DDRAW:ddraw) # on request: sockets' names are the C library's too
+win32_more=(WS2:ws2 DSOUND:dsound DINPUT:dinput XINPUT:xinput DDRAW:ddraw D3DXOF:d3dxof) # on request: socket function names clash with the C library
 win32_aliases=(iphlpapi:ws2 dnsapi:ws2 userenv:advapi wtsapi32:advapi netapi32:advapi crypt32:advapi)
 win32_runtime() {
     local dir=$1 l name def out tmp part

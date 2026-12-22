@@ -1,0 +1,7 @@
+# D3DXOF.ZDL export table: a section per Windows DLL it stands for,
+# in Windows 11 export order; P: only for Windows programs (no stub).
+
+# D3DXOF
+X(DirectXFileCreate)
+X(DllCanUnloadNow)
+X(DllGetClassObject)

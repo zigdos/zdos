@@ -8,6 +8,7 @@ const core = @import("../ddraw.zig");
 const draw = @import("draw.zig");
 const small = @import("small.zig");
 const pixels = @import("pixels.zig");
+const tx = @import("../d3d/texture.zig");
 const d = core.d;
 const cc = core.cc;
 const a = core.a;
@@ -42,6 +43,9 @@ pub const DDSCAPS_ZBUFFER = 0x20000;
 pub const DDSCAPS_OWNDC = 0x40000;
 pub const DDSCAPS_MIPMAP = 0x400000;
 pub const DDSCAPS_LOCALVIDMEM = 0x10000000;
+pub const DDSCAPS2_CUBEMAP = 0x200;
+pub const cube_faces: DWORD = 0xFC00; // +x, -x, +y, -y, +z, -z: bits 10-15
+const DDSCAPS2_MIPMAPSUBLEVEL = 0x10000;
 
 const DDSD_CAPS = 0x1;
 const DDSD_HEIGHT = 0x2;
@@ -51,6 +55,8 @@ const DDSD_BACKBUFFERCOUNT = 0x20;
 const DDSD_ZBUFFERBITDEPTH = 0x40;
 const DDSD_LPSURFACE = 0x800;
 const DDSD_PIXELFORMAT = 0x1000;
+const DDSD_MIPMAPCOUNT = 0x20000;
+const DDSD_LINEARSIZE = 0x80000;
 const DDSD_CKDESTOVERLAY = 0x2000;
 const DDSD_CKDESTBLT = 0x4000;
 const DDSD_CKSRCOVERLAY = 0x8000;
@@ -79,6 +85,7 @@ const DDBLTFX_ROTATE90 = 0x40;
 const DDBLTFAST_SRCCOLORKEY = 0x1;
 const DDBLTFAST_DESTCOLORKEY = 0x2;
 const DDFLIP_NOVSYNC = 0x8;
+const DDLOCK_READONLY = 0x10;
 const DDSPD_IUNKNOWNPOINTER = 0x1;
 const DDENUMRET_CANCEL = 0;
 
@@ -116,7 +123,12 @@ pub const Surface = struct {
     // the flip chain: its next buffer; the front a back buffer has:
     next: ?*Surface = null,
     front: ?*Surface = null,
-    attached: [4]?*Surface = @splat(null),
+    attached: [8]?*Surface = @splat(null),
+    // mipmap level or cube face: freed with the whole
+    part_of: ?*Surface = null,
+    // texels as Direct3D reads them, and the stamp they match
+    texture: ?*tx.Texture = null,
+    texture_of: u64 = 0,
     dup_of: ?*Surface = null,
     locks: u32 = 0,
     dirty: ?RECT = null,
@@ -221,6 +233,16 @@ fn describe(s: *const Surface, out: *align(1) d.DescHead, mem: ?*anyopaque) HRES
         out.dwFlags |= DDSD_BACKBUFFERCOUNT;
         out.dwBackBufferCount = backCount(s);
     }
+    if (s.f.kind == .dxt) {
+        out.dwFlags = out.dwFlags & ~@as(DWORD, DDSD_PITCH) | DDSD_LINEARSIZE;
+        out.lPitch = @intCast(s.pitch * s.f.rowsOf(@intCast(s.h)));
+    }
+    if (s.caps & DDSCAPS_MIPMAP != 0) {
+        out.dwFlags |= DDSD_MIPMAPCOUNT;
+        out.dwRefreshRate = 1;
+        var l = smaller(s);
+        while (l) |x| : (l = smaller(x)) out.dwRefreshRate += 1;
+    }
     out.ddpfPixelFormat = pixels.toPf(s.f);
     if (s.keys.dest) |_| out.dwFlags |= DDSD_CKDESTBLT;
     if (s.keys.src) |_| out.dwFlags |= DDSD_CKSRCBLT;
@@ -244,9 +266,8 @@ fn describe(s: *const Surface, out: *align(1) d.DescHead, mem: ?*anyopaque) HRES
 
 fn alloc(x: *DDraw, wd: i32, ht: i32, f: Format) Failure!struct { mem: []align(16) u8, pitch: usize } {
     if (wd <= 0 or ht <= 0 or wd > 16384 or ht > 16384) return error.Invalid;
-    // rows of whole 8 bytes:
-    const pitch = (@as(usize, @intCast(wd)) * f.bytes() + 7) & ~@as(usize, 7);
-    const mem = a.alignedAlloc(u8, 16, pitch * @as(usize, @intCast(ht))) catch return error.OutOfMemory;
+    const pitch = f.pitchOf(@intCast(wd));
+    const mem = a.alignedAlloc(u8, 16, pitch * f.rowsOf(@intCast(ht))) catch return error.OutOfMemory;
     @memset(mem, 0);
     x.used += mem.len;
     return .{ .mem = mem, .pitch = pitch };
@@ -300,11 +321,9 @@ pub fn create(x: *DDraw, desc: *align(1) const d.DescHead, v7: bool) Failure!*Su
         if (flags & DDSD_PIXELFORMAT != 0) {
             f = pixels.fromPf(&desc.ddpfPixelFormat) orelse return error.Format;
         } else if (caps & DDSCAPS_ZBUFFER != 0) {
-            const depth = if (flags & DDSD_ZBUFFERBITDEPTH != 0) desc.dwRefreshRate else 16;
-            if (depth != 16 and depth != 24 and depth != 32) return error.Format;
-            f = .{ .bpp = @intCast(depth), .zbuffer = true };
+            f = pixels.depth(if (flags & DDSD_ZBUFFERBITDEPTH != 0) desc.dwRefreshRate else 16, 0, false) orelse return error.Format;
         } else f = pixels.ofDepth(mode.bpp).?;
-        if (caps & DDSCAPS_ZBUFFER != 0) f.zbuffer = true;
+        if (caps & DDSCAPS_ZBUFFER != 0 and !f.zbuffer) return error.Format;
     }
     if (flipping) caps |= DDSCAPS_FRONTBUFFER;
     const s = try newSurface(x, v7, wd, ht, f, caps);
@@ -313,6 +332,26 @@ pub fn create(x: *DDraw, desc: *align(1) const d.DescHead, v7: bool) Failure!*Su
     if (flags & DDSD_LPSURFACE != 0 and desc.lpSurface != null and caps & DDSCAPS_PRIMARYSURFACE == 0) useMemory(s, desc);
     if (flags & DDSD_CKSRCBLT != 0) s.keys.src = .{ .low = desc.ddckCKSrcBlt.low, .high = desc.ddckCKSrcBlt.high };
     if (flags & DDSD_CKDESTBLT != 0) s.keys.dest = .{ .low = desc.ddckCKDestBlt.low, .high = desc.ddckCKDestBlt.high };
+    // other cube faces, and the smaller levels of each:
+    var levels: u32 = 1;
+    if (caps & (DDSCAPS_MIPMAP | DDSCAPS_COMPLEX) == DDSCAPS_MIPMAP | DDSCAPS_COMPLEX) {
+        const full = 32 - @clz(@as(u32, @intCast(@max(wd, ht))));
+        levels = if (flags & DDSD_MIPMAPCOUNT != 0 and desc.dwRefreshRate > 0) @min(desc.dwRefreshRate, full) else full;
+    }
+    if (s.caps2 & DDSCAPS2_CUBEMAP != 0) {
+        if (wd != ht or caps & (DDSCAPS_TEXTURE | DDSCAPS_COMPLEX) != DDSCAPS_TEXTURE | DDSCAPS_COMPLEX) return error.Invalid;
+        const wanted = if (s.caps2 & cube_faces != 0) s.caps2 & cube_faces else cube_faces;
+        s.caps2 &= ~cube_faces;
+        var first = true;
+        for (0..6) |i| {
+            const bit = @as(DWORD, 0x400) << @intCast(i);
+            if (wanted & bit == 0) continue;
+            const face = if (first) s else try part(x, s, wd, ht, f, caps, s.caps2 & ~cube_faces);
+            first = false;
+            face.caps2 |= bit;
+            try makeLevels(x, face, levels);
+        }
+    } else try makeLevels(x, s, levels);
     // its back buffers, the first one BACKBUFFER:
     var last = s;
     var i: u32 = 0;
@@ -330,6 +369,45 @@ pub fn create(x: *DDraw, desc: *align(1) const d.DescHead, v7: bool) Failure!*Su
         show(s, null);
     }
     return s;
+}
+
+// A mipmap level or cube face attached to its whole
+fn part(x: *DDraw, of: *Surface, wd: i32, ht: i32, f: Format, caps: DWORD, caps2: DWORD) Failure!*Surface {
+    const n = try newSurface(x, false, wd, ht, f, caps);
+    n.caps2 = caps2;
+    n.refs = 0;
+    n.part_of = of;
+    n.keys = of.keys;
+    for (&of.attached) |*t| if (t.* == null) {
+        t.* = n;
+        break;
+    };
+    return n;
+}
+
+fn makeLevels(x: *DDraw, top: *Surface, levels: u32) Failure!void {
+    var of = top;
+    for (1..levels) |_| of = try part(x, of, @max(1, @divTrunc(of.w, 2)), @max(1, @divTrunc(of.h, 2)), of.f, of.caps, of.caps2 | DDSCAPS2_MIPMAPSUBLEVEL);
+}
+
+fn isFace(s: *const Surface) bool {
+    return s.caps2 & cube_faces != 0 and s.caps2 & DDSCAPS2_MIPMAPSUBLEVEL == 0;
+}
+
+// The next smaller level of a texture
+pub fn smaller(s: *const Surface) ?*Surface {
+    for (s.attached) |x| if (x) |t| {
+        if (t.caps & DDSCAPS_MIPMAP != 0 and t.caps & DDSCAPS_TEXTURE != 0 and !isFace(t)) return t;
+    };
+    return null;
+}
+
+// Cube face 0 to 5, given the first face
+pub fn faceOf(s: *Surface, i: usize) ?*Surface {
+    const bit = @as(DWORD, 0x400) << @intCast(i);
+    if (s.caps2 & bit != 0) return s;
+    for (s.attached) |x| if (x) |t| if (isFace(t) and t.caps2 & bit != 0) return t;
+    return null;
 }
 
 // The program's own memory for the picture (DDSD_LPSURFACE)
@@ -384,8 +462,8 @@ pub fn addRef(s: *Surface) u32 {
 
 pub fn release(s: *Surface) u32 {
     if (s.refs > 0) s.refs -= 1;
-    // a back buffer goes with its front:
-    if (s.refs > 0 or s.front != null) return s.refs;
+    // a back buffer goes with its front, a part with the whole:
+    if (s.refs > 0 or s.front != null or s.part_of != null) return s.refs;
     destroy(s);
     return 0;
 }
@@ -399,12 +477,17 @@ fn unlink(s: *Surface) void {
 }
 
 fn destroy(s: *Surface) void {
+    core.finish();
     endDc(s, false);
+    if (s.texture) |t| {
+        t.deinit(a);
+        a.destroy(t);
+    }
     if (s.palette) |p| _ = p.release();
     if (s.clipper) |c| _ = c.release();
     for (&s.attached) |*t| if (t.*) |x| {
         t.* = null;
-        _ = release(x);
+        if (x.part_of == s) destroy(x) else _ = release(x);
     };
     var b = s.next;
     while (b) |x| {
@@ -432,7 +515,7 @@ pub fn dropAll(x: *DDraw) void {
     while (true) {
         var it = surfaces;
         const s = while (it) |t| : (it = t.link) {
-            if (t.dd == x and t.front == null and !t.holds_dd) break t;
+            if (t.dd == x and t.front == null and t.part_of == null and !t.holds_dd) break t;
         } else return;
         destroy(s);
     }
@@ -447,7 +530,7 @@ pub fn fromDc(hdc: HDC) ?*Surface {
 
 pub fn paletteChanged(p: *Palette) void {
     var it = surfaces;
-    while (it) |s| : (it = s.link) if (s.palette == p and s.isPrimary()) show(s, null);
+    while (it) |s| : (it = s.link) if (s.palette == p) changed(s, null);
 }
 
 pub const EnumCallback = *const fn (P, *anyopaque, P) callconv(cc) HRESULT;
@@ -537,7 +620,7 @@ fn toPicture(s: *const Surface, r: RECT, out: [*]u32, stride: usize, gamma: ?d.D
     }
 }
 
-fn changed(s: *Surface, r: ?RECT) void {
+pub fn changed(s: *Surface, r: ?RECT) void {
     s.unique +%= 1;
     show(s, r);
 }
@@ -547,7 +630,8 @@ fn changed(s: *Surface, r: ?RECT) void {
 
 fn beginDc(s: *Surface) HRESULT {
     if (s.dc != 0) return core.DDERR_DCALREADYCREATED;
-    if (s.f.zbuffer) return DDERR_CANTCREATEDC;
+    if (s.f.zbuffer or s.f.kind != .rgb) return DDERR_CANTCREATEDC;
+    core.finish();
     const g = core.G() orelse return DDERR_CANTCREATEDC;
     const info: zdos.gdi_api.BITMAPINFOHEADER = .{ .biSize = 40, .biWidth = s.w, .biHeight = -s.h, .biPlanes = 1, .biBitCount = 32, .biCompression = 0, .biSizeImage = 0, .biXPelsPerMeter = 0, .biYPelsPerMeter = 0, .biClrUsed = 0, .biClrImportant = 0 };
     var bits: ?*anyopaque = null;
@@ -616,6 +700,8 @@ fn clips(s: *const Surface, dr: RECT, buf: *[1]RECT) ?[]const RECT {
 }
 
 fn fillRect(s: *Surface, dr: RECT, value: u32) HRESULT {
+    if (s.f.kind == .dxt) return core.DDERR_UNSUPPORTED;
+    core.finish();
     var buf: [1]RECT = undefined;
     const list = clips(s, dr, &buf) orelse return core.DDERR_INVALIDRECT;
     const v = s.view();
@@ -669,13 +755,30 @@ fn blt(s: *Surface, dst_rect: ?*const RECT, src_iface: P, src_rect: ?*const RECT
 
 // The blit, from a copy when the source overlaps a stretched or
 // keyed destination of the same memory
-fn run(s: *Surface, list: []const RECT, src: *Surface, b0: pixels.Blit) HRESULT {
+pub fn run(s: *Surface, list: []const RECT, src: *Surface, b0: pixels.Blit) HRESULT {
+    core.finish();
     var b = b0;
     var sv = src.view();
     var copy: ?[]align(16) u8 = null;
     defer if (copy) |m| a.free(m);
-    const plain = b.dst_full.width() == b.src.width() and b.dst_full.height() == b.src.height() and !b.mirror_x and !b.mirror_y and b.key_src == null and b.key_dst == null and s.f.same(src.f);
-    if (src.mem == s.mem and !plain and b.src.overlaps(b.dst_full)) {
+    if (s.f.kind == .dxt) {
+        // DXT only to the same format and size:
+        if (!s.f.same(src.f) or s.w != src.w or s.h != src.h) return core.DDERR_UNSUPPORTED;
+        const n = s.pitch * s.f.rowsOf(@intCast(s.h));
+        if (s.mem != src.mem) @memcpy(s.mem[0..n], src.mem[0..n]);
+        changed(s, null);
+        return core.DD_OK;
+    }
+    if (src.f.kind == .dxt) {
+        const n: usize = @intCast(src.w * src.h);
+        const m = a.alignedAlloc(u8, 16, n * 4) catch return core.DDERR_OUTOFMEMORY;
+        copy = m;
+        const texels: [*]u32 = @ptrCast(m.ptr);
+        tx.convert(texels[0..n], src.w, src.h, src.mem, src.pitch, .{ .dxt = src.f.dxt }, null);
+        sv = .{ .mem = m.ptr, .pitch = @as(usize, @intCast(src.w)) * 4, .w = src.w, .h = src.h, .f = .{ .bpp = 32, .r = 0xFF0000, .g = 0xFF00, .b = 0xFF, .alpha = 0xFF000000 }, .lut = sv.lut };
+    }
+    const plain = src.f.kind != .dxt and b.dst_full.width() == b.src.width() and b.dst_full.height() == b.src.height() and !b.mirror_x and !b.mirror_y and b.key_src == null and b.key_dst == null and s.f.same(src.f);
+    if (copy == null and src.mem == s.mem and !plain and b.src.overlaps(b.dst_full)) {
         const bytes = src.f.bytes();
         const pitch = @as(usize, @intCast(b.src.width())) * bytes;
         const m = a.alignedAlloc(u8, 16, pitch * @as(usize, @intCast(b.src.height()))) catch return core.DDERR_OUTOFMEMORY;
@@ -725,6 +828,7 @@ fn swap(p: *Surface, q: *Surface) void {
 fn flip(s: *Surface, target: P, flags: DWORD) HRESULT {
     if (s.front != null or s.next == null) return core.DDERR_NOTFLIPPABLE;
     if (s.locks > 0 or s.dc != 0) return core.DDERR_SURFACEBUSY;
+    core.finish();
     if (core.objOf(Surface, target)) |t| {
         if (t.front != s) return core.DDERR_INVALIDPARAMS;
         swap(s, t);
@@ -824,14 +928,14 @@ const Calls = struct {
     pub fn DeleteAttachedSurface(f: *Self, _: DWORD, other: P) callconv(cc) HRESULT {
         const s = f.obj;
         if (other == null) {
-            for (&s.attached) |*x| if (x.*) |t| {
+            for (&s.attached) |*x| if (x.*) |t| if (t.part_of != s) {
                 x.* = null;
                 _ = release(t);
             };
             return core.DD_OK;
         }
         const t = core.objOf(Surface, other) orelse return core.DDERR_INVALIDPARAMS;
-        if (t.front == s) return core.DDERR_CANNOTDETACHSURFACE;
+        if (t.front == s or t.part_of == s) return core.DDERR_CANNOTDETACHSURFACE;
         for (&s.attached) |*x| if (x.* == t) {
             x.* = null;
             _ = release(t);
@@ -909,16 +1013,20 @@ const Calls = struct {
     pub fn IsLost(_: *Self) callconv(cc) HRESULT {
         return core.DD_OK;
     }
-    pub fn Lock(f: *Self, rect: ?*const RECT, out: ?*align(1) d.DescHead, _: DWORD, _: usize) callconv(cc) HRESULT {
+    pub fn Lock(f: *Self, rect: ?*const RECT, out: ?*align(1) d.DescHead, flags: DWORD, _: usize) callconv(cc) HRESULT {
         const s = f.obj;
         const o = out orelse return core.DDERR_INVALIDPARAMS;
         const r = if (rect) |p| p.* else s.bounds();
         if (!rectIn(r, s.bounds())) return core.DDERR_INVALIDRECT;
-        const at = s.view().at(r.left, r.top);
+        core.finish();
+        const at = if (s.f.kind == .dxt)
+            s.mem + @as(usize, @intCast(@divTrunc(r.top, 4))) * s.pitch + @as(usize, @intCast(@divTrunc(r.left, 4))) * @as(usize, if (s.f.dxt == 1) 8 else 16)
+        else
+            s.view().at(r.left, r.top);
         const res = describe(s, o, at);
         if (res != core.DD_OK) return res;
         s.locks += 1;
-        s.dirty = if (s.dirty) |x| x.hull(r) else r;
+        if (flags & DDLOCK_READONLY == 0) s.dirty = if (s.dirty) |x| x.hull(r) else r;
         return core.DD_OK;
     }
     pub fn ReleaseDC(f: *Self, hdc: HDC) callconv(cc) HRESULT {
@@ -944,7 +1052,10 @@ const Calls = struct {
         const k: ?pixels.Key = if (key) |p| .{ .low = p.low, .high = if (flags & DDCKEY_COLORSPACE != 0) @max(p.low, p.high) else p.low } else null;
         switch (flags & ~@as(DWORD, DDCKEY_COLORSPACE)) {
             DDCKEY_DESTBLT => s.keys.dest = k,
-            DDCKEY_SRCBLT => s.keys.src = k,
+            DDCKEY_SRCBLT => {
+                s.keys.src = k;
+                s.unique +%= 1;
+            },
             DDCKEY_DESTOVERLAY => s.keys.dest_overlay = k,
             DDCKEY_SRCOVERLAY => s.keys.src_overlay = k,
             else => return core.DDERR_INVALIDPARAMS,
@@ -961,7 +1072,7 @@ const Calls = struct {
         if (n) |x| x.addRef();
         if (s.palette) |old| _ = old.release();
         s.palette = n;
-        show(s, null);
+        changed(s, null);
         return core.DD_OK;
     }
     pub fn Unlock(f: *Self, _: P) callconv(cc) HRESULT {
@@ -969,9 +1080,8 @@ const Calls = struct {
         if (s.locks == 0) return core.DDERR_NOTLOCKED;
         s.locks -= 1;
         if (s.locks > 0) return core.DD_OK;
-        const r = s.dirty;
+        if (s.dirty) |r| changed(s, r);
         s.dirty = null;
-        changed(s, r);
         return core.DD_OK;
     }
     pub fn UpdateOverlay(_: *Self, _: ?*const RECT, _: P, _: ?*const RECT, _: DWORD, _: ?*const anyopaque) callconv(cc) HRESULT {
@@ -1073,16 +1183,20 @@ const Calls = struct {
 fn Ver(comptime v: u8) type {
     const two = v >= 4;
     return struct {
-        pub fn GetAttachedSurface(f: *Self, caps: ?*const DWORD, out: ?*P) callconv(cc) HRESULT {
+        pub fn GetAttachedSurface(f: *Self, caps: ?*align(4) const anyopaque, out: ?*P) callconv(cc) HRESULT {
             const o = out orelse return core.DDERR_INVALIDPARAMS;
             o.* = null;
-            const want = (caps orelse return core.DDERR_INVALIDPARAMS).*;
+            const words: [*]const DWORD = @ptrCast(caps orelse return core.DDERR_INVALIDPARAMS);
+            const want = words[0];
+            const want2 = if (two) words[1] & (cube_faces | DDSCAPS2_CUBEMAP) else 0;
             const s = f.obj;
             const found = blk: {
                 if (s.next) |n| if (n.caps & want == want) break :blk n;
                 // the last back buffer's next: the front:
                 if (s.front) |fr| if (s.next == null and fr.caps & want == want) break :blk fr;
-                for (s.attached) |x| if (x) |t| if (t.caps & want == want) break :blk t;
+                for (s.attached) |x| if (x) |t| if (t.caps & want == want and t.caps2 & want2 == want2) {
+                    if (want2 & cube_faces != 0 or !isFace(t)) break :blk t;
+                };
                 return core.DDERR_NOTFOUND;
             };
             _ = addRef(found);

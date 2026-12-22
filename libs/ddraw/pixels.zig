@@ -16,6 +16,15 @@ pub const DDPF_YUV = 0x200;
 pub const DDPF_ZBUFFER = 0x400;
 pub const DDPF_PALETTEINDEXED1 = 0x800;
 pub const DDPF_PALETTEINDEXED2 = 0x1000;
+pub const DDPF_ALPHA = 0x2;
+pub const DDPF_STENCILBUFFER = 0x4000;
+pub const DDPF_LUMINANCE = 0x20000;
+pub const DDPF_BUMPLUMINANCE = 0x40000;
+pub const DDPF_BUMPDUDV = 0x80000;
+
+// Texture kinds: RGB, luminance (in all three masks), alpha only,
+// bump (du, dv, luminance), DXT blocks
+pub const Kind = enum(u8) { rgb, luminance, alpha, bump, dxt };
 
 pub const Format = struct {
     bpp: u8,
@@ -24,17 +33,32 @@ pub const Format = struct {
     b: u32 = 0,
     alpha: u32 = 0,
     zbuffer: bool = false,
+    kind: Kind = .rgb,
+    dxt: u8 = 0, // 1 to 5
+    stencil: bool = false, // upper 8 of 32 bits
+    z_mask: u32 = 0,
+
+    // Row size and count; a compressed row is 4x4 blocks
+    pub fn pitchOf(f: Format, wd: usize) usize {
+        if (f.kind == .dxt) return @max(1, (wd + 3) / 4) * @as(usize, if (f.dxt == 1) 8 else 16);
+        // rows of whole 8 bytes:
+        return (wd * f.bytes() + 7) & ~@as(usize, 7);
+    }
+
+    pub fn rowsOf(f: Format, ht: usize) usize {
+        return if (f.kind == .dxt) @max(1, (ht + 3) / 4) else ht;
+    }
 
     pub fn bytes(f: Format) usize {
         return f.bpp / 8;
     }
 
     pub fn same(f: Format, o: Format) bool {
-        return f.bpp == o.bpp and f.r == o.r and f.g == o.g and f.b == o.b;
+        return f.bpp == o.bpp and f.r == o.r and f.g == o.g and f.b == o.b and f.kind == o.kind and f.dxt == o.dxt and f.zbuffer == o.zbuffer;
     }
 
     pub fn paletted(f: Format) bool {
-        return f.bpp == 8 and !f.zbuffer;
+        return f.bpp == 8 and !f.zbuffer and f.kind == .rgb;
     }
 };
 
@@ -50,30 +74,68 @@ pub fn ofDepth(bpp: u32) ?Format {
     };
 }
 
+fn fourCc(n: u8) u32 {
+    return std.mem.readInt(u32, &.{ 'D', 'X', 'T', '0' + n }, .little);
+}
+
+pub const compressed = [5]u32{ fourCc(1), fourCc(2), fourCc(3), fourCc(4), fourCc(5) };
+
+pub fn depth(bits: u32, mask: u32, stencil: bool) ?Format {
+    if (bits == 16) return if (stencil) null else .{ .bpp = 16, .zbuffer = true, .z_mask = 0xFFFF };
+    if (bits != 24 and bits != 32) return null;
+    // 24-bit depth, a partial mask, or stencil: 24 of 32 bits:
+    const top: u32 = if (stencil or bits == 24 or (mask != 0 and mask != 0xFFFFFFFF)) 0xFFFFFF else 0xFFFFFFFF;
+    return .{ .bpp = 32, .zbuffer = true, .stencil = stencil, .z_mask = top };
+}
+
 pub fn fromPf(pf: *align(1) const d.DDPIXELFORMAT) ?Format {
-    if (pf.dwFlags & (DDPF_FOURCC | DDPF_YUV | DDPF_PALETTEINDEXED1 | DDPF_PALETTEINDEXED2 | DDPF_PALETTEINDEXED4 | DDPF_PALETTEINDEXEDTO8) != 0) return null;
+    const flags = pf.dwFlags;
+    if (flags & DDPF_FOURCC != 0) {
+        for (compressed, 1..) |c, n| if (c == pf.dwFourCC) return .{ .bpp = if (n == 1) 4 else 8, .kind = .dxt, .dxt = @intCast(n), .alpha = 1 };
+        return null;
+    }
+    if (flags & (DDPF_YUV | DDPF_PALETTEINDEXED1 | DDPF_PALETTEINDEXED2 | DDPF_PALETTEINDEXED4 | DDPF_PALETTEINDEXEDTO8) != 0) return null;
     const bpp = pf.dwRGBBitCount;
+    // dwRBitMask is dwStencilBitDepth, dwGBitMask dwZBitMask:
+    if (flags & DDPF_ZBUFFER != 0) return depth(bpp, pf.dwGBitMask, flags & DDPF_STENCILBUFFER != 0 and pf.dwRBitMask != 0);
     if (bpp != 8 and bpp != 16 and bpp != 24 and bpp != 32) return null;
-    if (pf.dwFlags & DDPF_ZBUFFER != 0) return .{ .bpp = @intCast(bpp), .zbuffer = true };
-    if (pf.dwFlags & DDPF_PALETTEINDEXED8 != 0) return if (bpp == 8) .{ .bpp = 8 } else null;
-    if (pf.dwFlags & DDPF_RGB == 0 or bpp == 8) return null;
-    var f: Format = .{ .bpp = @intCast(bpp), .r = pf.dwRBitMask, .g = pf.dwGBitMask, .b = pf.dwBBitMask };
-    if (pf.dwFlags & DDPF_ALPHAPIXELS != 0) f.alpha = pf.dwRGBAlphaBitMask;
+    if (flags & DDPF_PALETTEINDEXED8 != 0) return if (bpp == 8) .{ .bpp = 8 } else null;
+    const alpha = if (flags & DDPF_ALPHAPIXELS != 0) pf.dwRGBAlphaBitMask else 0;
+    if (flags & DDPF_ALPHA != 0) return if (bpp == 8) .{ .bpp = 8, .kind = .alpha, .alpha = 0xFF } else null;
+    if (flags & DDPF_LUMINANCE != 0) {
+        const m = pf.dwRBitMask;
+        return if (m == 0) null else .{ .bpp = @intCast(bpp), .kind = .luminance, .r = m, .g = m, .b = m, .alpha = alpha };
+    }
+    if (flags & DDPF_BUMPDUDV != 0) return .{ .bpp = @intCast(bpp), .kind = .bump, .r = pf.dwRBitMask, .g = pf.dwGBitMask, .b = if (flags & DDPF_BUMPLUMINANCE != 0) pf.dwBBitMask else 0 };
+    if (flags & DDPF_RGB == 0 or bpp == 8) return null;
+    var f: Format = .{ .bpp = @intCast(bpp), .r = pf.dwRBitMask, .g = pf.dwGBitMask, .b = pf.dwBBitMask, .alpha = alpha };
     if (f.r == 0 and f.g == 0 and f.b == 0) f = ofDepth(bpp).?;
     return f;
 }
 
 pub fn toPf(f: Format) d.DDPIXELFORMAT {
-    if (f.zbuffer) return .{ .dwFlags = DDPF_ZBUFFER, .dwRGBBitCount = f.bpp, .dwBBitMask = if (f.bpp == 32) 0xFFFFFFFF else (@as(u32, 1) << @intCast(f.bpp)) - 1 };
-    if (f.bpp == 8) return .{ .dwFlags = DDPF_PALETTEINDEXED8 | DDPF_RGB, .dwRGBBitCount = 8 };
-    return .{
-        .dwFlags = DDPF_RGB | @as(u32, if (f.alpha != 0) DDPF_ALPHAPIXELS else 0),
+    if (f.zbuffer) return .{
+        .dwFlags = DDPF_ZBUFFER | @as(u32, if (f.stencil) DDPF_STENCILBUFFER else 0),
         .dwRGBBitCount = f.bpp,
-        .dwRBitMask = f.r,
-        .dwGBitMask = f.g,
-        .dwBBitMask = f.b,
-        .dwRGBAlphaBitMask = f.alpha,
+        .dwRBitMask = if (f.stencil) 8 else 0,
+        .dwGBitMask = f.z_mask,
+        .dwBBitMask = if (f.stencil) 0xFF000000 else 0,
     };
+    if (f.kind == .dxt) return .{ .dwFlags = DDPF_FOURCC, .dwFourCC = compressed[f.dxt - 1] };
+    if (f.paletted()) return .{ .dwFlags = DDPF_PALETTEINDEXED8 | DDPF_RGB, .dwRGBBitCount = 8 };
+    var o: d.DDPIXELFORMAT = .{ .dwRGBBitCount = f.bpp, .dwRBitMask = f.r, .dwGBitMask = f.g, .dwBBitMask = f.b, .dwRGBAlphaBitMask = f.alpha };
+    const with: u32 = if (f.alpha != 0) DDPF_ALPHAPIXELS else 0;
+    switch (f.kind) {
+        .alpha => o.dwFlags = DDPF_ALPHA,
+        .luminance => {
+            o.dwFlags = DDPF_LUMINANCE | with;
+            o.dwGBitMask = 0;
+            o.dwBBitMask = 0;
+        },
+        .bump => o.dwFlags = DDPF_BUMPDUDV | @as(u32, if (f.b != 0) DDPF_BUMPLUMINANCE else 0),
+        else => o.dwFlags = DDPF_RGB | with,
+    }
+    return o;
 }
 
 // ONE PIXEL
@@ -121,13 +183,14 @@ fn into(c: u32, mask: u32) u32 {
 
 // A pixel as 0x00RRGGBB (8 bpp: through lut, the palette's)
 pub inline fn toRgb(f: Format, lut: *const [256]u32, v: u32) u32 {
-    if (f.bpp == 8) return lut[v & 0xFF];
+    if (f.paletted()) return lut[v & 0xFF];
     if (f.bpp == 32 and f.r == 0xFF0000 and f.g == 0xFF00 and f.b == 0xFF) return v & 0xFFFFFF;
     return channel(v, f.r) << 16 | channel(v, f.g) << 8 | channel(v, f.b);
 }
 
 pub fn fromRgb(f: Format, lut: *const [256]u32, c: u32) u32 {
-    if (f.bpp == 8) return nearest(lut, c);
+    if (f.paletted()) return nearest(lut, c);
+    if (f.kind == .luminance) return into(((c >> 16 & 0xFF) * 77 + (c >> 8 & 0xFF) * 150 + (c & 0xFF) * 29) >> 8, f.r) | f.alpha;
     return into(c >> 16 & 0xFF, f.r) | into(c >> 8 & 0xFF, f.g) | into(c & 0xFF, f.b) | f.alpha;
 }
 

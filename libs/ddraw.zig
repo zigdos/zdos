@@ -3,7 +3,8 @@
 // clippers and flipping, the primary surface shown in the
 // cooperative window through GDI, scaled to it in full-screen mode
 // (the display mode is the game's, the screen's stays).
-// IDirectDraw 1-7, no Direct3D, no overlays. One copy per program.
+// IDirectDraw 1-7 and Direct3D 7 (ddraw/d3d7.zig, drawn by
+// libs/d3d), no overlays. One copy per program.
 const std = @import("std");
 const zdos = @import("zdos");
 const abi = @import("abi");
@@ -13,13 +14,14 @@ const Api = d.Api;
 const draw = @import("ddraw/draw.zig");
 const surface = @import("ddraw/surface.zig");
 const small = @import("ddraw/small.zig");
+pub const d3d7 = @import("ddraw/d3d7.zig");
 
 comptime {
     _ = zdos;
     w.checkExports(Api, @embedFile("ddraw/exports.def"));
 }
 
-pub const zdos_file_version = [4]u8{ 0, 1, 0, 0 };
+pub const zdos_file_version = [4]u8{ 0, 2, 0, 0 };
 
 pub const cc = w.cc;
 pub const a = zdos.allocator;
@@ -55,12 +57,17 @@ pub fn G() ?*const zdos.gdi_api.Api {
     return gdi_t;
 }
 
+// Draws queued Direct3D work before a surface is read or written
+pub fn finish() void {
+    d3d7.finishAll();
+}
+
 // RESULTS: COM's, DirectDraw's (MAKE_DDHRESULT: 0x8876 and a code)
 
 pub fn hr(x: u32) HRESULT {
     return @bitCast(x);
 }
-fn dd(code: u32) HRESULT {
+pub fn dd(code: u32) HRESULT {
     return hr(0x88760000 | code);
 }
 pub const DD_OK: HRESULT = 0;

@@ -51,7 +51,7 @@ ZDOS kernel: the program API
       │ UXTHEME, KERNEL, OLE, ADVAPI, WS2,
       │ SHLWAPI, VERSION, WINMM, LEGACY,
       │ OLEAUT, WININET, DSOUND, DDRAW,
-      │ DINPUT, XINPUT, GDIPLUS
+      │ D3DXOF, DINPUT, XINPUT, GDIPLUS
       │
       └─ Win32 programs
 ```
@@ -85,7 +85,7 @@ Each is a ZDL in `C:\LIBS`, made from `libs/NAME.zig` (and `libs/NAME/`, its C f
 - `GDIPLUS.ZDL`: GDI+'s flat API (C++ programs use `gdiplus.h`'s classes over it): anti-aliased paths, pens, brushes and gradients, regions, matrices, text, bitmaps in any pixel format; PNG, JPEG, BMP, GIF and ICO read, PNG and BMP written; no metafiles or effects.
 - `WININET.ZDL`: HTTP and HTTPS (TLS by `ZCRYPT.ZDL`), URLs, cookies for the program's run; no FTP, no URL cache.
 - `SHLWAPI.ZDL` (SHLWAPI, SHCORE's DPI calls), `UXTHEME.ZDL` (UXTHEME with themes off, DWMAPI), `VERSION.ZDL`, `WINMM.ZDL` (also MSACM32, converting PCM only; MIDI out and the MCI sequencer on `MIDI.ZDL`): the basic calls of the Windows DLLs with these names.
-- `DSOUND.ZDL`, `DDRAW.ZDL`, `DINPUT.ZDL` (DINPUT, DINPUT8), `XINPUT.ZDL` (all its versions): DirectSound with 3D sound, DirectDraw 1-7 (display modes emulated, scaled to the screen), DirectInput keyboard, mouse, and gamepads (no rumble); no Direct3D yet.
+- `DSOUND.ZDL`, `DDRAW.ZDL`, `D3DXOF.ZDL`, `DINPUT.ZDL` (DINPUT, DINPUT8), `XINPUT.ZDL` (all its versions): DirectSound with 3D sound, DirectDraw 1-7 (display modes emulated, scaled to the screen), Direct3D 7 drawn by the CPU on all its cores, `.x` files, DirectInput keyboard, mouse, and gamepads (no rumble).
 - `LEGACY.ZDL`: rarely used and outdated calls, loaded only by the programs that use them: TAPI32 (no telephone lines, as a PC without a modem), DDE and WinHelp, the 16-bit era file calls (`OpenFile`, `_lopen` ...) and the old metafiles. Windows programs find them under USER32, KERNEL32 and GDI32 as on Windows.
 
 ## Starting
@@ -175,7 +175,7 @@ The shell lists the windows and spaces, focuses, minimizes or closes one, subscr
 
 ## USER and GDI
 
-C programs include `windows.h` (and `commctrl.h`) and call the functions by name through import stubs; `zdos-cc --win32` builds them. That means `-fshort-wchar` (`WCHAR` and `L"..."` 16-bit; the wide functions of the C library keep its 32-bit `wchar_t`, so not for `WCHAR` strings) and `zdos_winmain.c` (`main` calling `WinMain` or `wWinMain`). The types, constants and layouts are those of Windows, the calling convention `WINAPI` (Windows x64 on x86-64, `stdcall` on x86, AAPCS on ARM64, LP64D on RISC-V). The libraries check their tables against `libs/*/exports.def` at compile time. Linked by default: KERNEL, USER, GDI, COMCTL, OLE, OLEAUT, ADVAPI, SHELL, COMDLG, UXTHEME, VERSION, SHLWAPI, WINMM, WININET, GDIPLUS, LEGACY; on request `-lws2` (also as `-liphlpapi`, `-ldnsapi`), `-ldsound`, `-lddraw`, `-ldinput`, `-lxinput` (their names are the C library's too, or few programs use them). Windows' names of the ADVAPI parts (`-luserenv`, `-lcrypt32` ...) link `ADVAPI.ZDL`.
+C programs include `windows.h` (and `commctrl.h`) and call the functions by name through import stubs; `zdos-cc --win32` builds them. That means `-fshort-wchar` (`WCHAR` and `L"..."` 16-bit; the wide functions of the C library keep its 32-bit `wchar_t`, so not for `WCHAR` strings) and `zdos_winmain.c` (`main` calling `WinMain` or `wWinMain`). The types, constants and layouts are those of Windows, the calling convention `WINAPI` (Windows x64 on x86-64, `stdcall` on x86, AAPCS on ARM64, LP64D on RISC-V). The libraries check their tables against `libs/*/exports.def` at compile time. Linked by default: KERNEL, USER, GDI, COMCTL, OLE, OLEAUT, ADVAPI, SHELL, COMDLG, UXTHEME, VERSION, SHLWAPI, WINMM, WININET, GDIPLUS, LEGACY; on request `-lws2` (also as `-liphlpapi`, `-ldnsapi`), `-ldsound`, `-lddraw` (Direct3D too), `-ld3dxof`, `-ldinput`, `-lxinput` (their names clash with the C library, or few programs use them). The Windows names of ADVAPI parts (`-luserenv`, `-lcrypt32` ...) link `ADVAPI.ZDL`.
 
 ### Windows and messages
 

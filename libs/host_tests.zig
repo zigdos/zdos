@@ -14,6 +14,8 @@ test {
     _ = @import("gdi/tests.zig");
     _ = @import("gdiplus/tests.zig");
     _ = @import("shell/tests.zig");
+    _ = @import("d3d/tests.zig");
+    _ = @import("d3dxof/tests.zig");
     _ = @import("xinput.zig");
     _ = @import("dinput/pads.zig");
 }

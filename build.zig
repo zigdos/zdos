@@ -255,7 +255,8 @@ fn compile(b: *std.Build, e: Edition, binutils: []const u8) *std.Build.Step {
             const mod = b.createModule(.{
                 .root_source_file = b.path(source),
                 .target = target,
-                .optimize = .ReleaseSmall,
+                // DDRAW rasterizes Direct3D; speed over size:
+                .optimize = if (std.mem.eql(u8, stem, "ddraw")) .ReleaseFast else .ReleaseSmall,
                 .red_zone = if (e.arch == .x86_64) false else null,
                 .single_threaded = if (is_lib and std.mem.eql(u8, stem, "zcrypt")) true else null,
             });

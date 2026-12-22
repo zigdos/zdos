@@ -47,6 +47,7 @@ pub const Mode = struct { w: u32, h: u32, bpp: u32, hz: u32 = 60 };
 
 pub const DDraw = struct {
     faces: [5]core.Face(DDraw) = undefined,
+    d3d_face: core.Face(DDraw) = undefined, // IDirect3D7, same object
     refs: u32 = 1,
     inited: bool,
     hwnd: HWND = 0,
@@ -69,7 +70,7 @@ pub const DDraw = struct {
     // bytes its surfaces have, counted against the video memory:
     used: usize = 0,
 
-    pub const vtbls = [5]*const anyopaque{ &vt1, &vt2, &vt3, &vt4, &vt7 };
+    pub const vtbls = [6]*const anyopaque{ &vt1, &vt2, &vt3, &vt4, &vt7, &core.d3d7.vt_d3d };
 
     pub fn face(x: *DDraw, v: u8) P {
         return &x.faces[slot(v)];
@@ -100,12 +101,18 @@ pub fn create(inited: bool) ?*DDraw {
     const x = a.create(DDraw) catch return null;
     x.* = .{ .inited = inited };
     for (&x.faces, 0..) |*f, i| f.* = .{ .vtbl = DDraw.vtbls[i], .obj = x };
+    x.d3d_face = .{ .vtbl = DDraw.vtbls[5], .obj = x };
     return x;
 }
 
 pub fn queryInterface(x: *DDraw, iid: ?*const GUID, out: ?*P) HRESULT {
     const o = out orelse return core.E_POINTER;
     o.* = null;
+    if (core.eq(iid, core.d3d7.IID_IDirect3D7)) {
+        x.refs += 1;
+        o.* = &x.d3d_face;
+        return core.DD_OK;
+    }
     const v: u8 = if (core.eq(iid, core.IID_IUnknown) or core.eq(iid, core.IID_IDirectDraw)) 1 else if (core.eq(iid, core.IID_IDirectDraw2)) 2 else if (core.eq(iid, core.IID_IDirectDraw3)) 3 else if (core.eq(iid, core.IID_IDirectDraw4)) 4 else if (core.eq(iid, core.IID_IDirectDraw7)) 7 else return core.E_NOINTERFACE;
     x.refs += 1;
     o.* = x.face(v);
@@ -247,6 +254,7 @@ fn phase() u64 {
 
 // CAPABILITIES: the emulation's, the same for "hardware" and it
 
+const DDCAPS_3D = 0x1;
 const DDCAPS_BLT = 0x40;
 const DDCAPS_BLTSTRETCH = 0x200;
 const DDCAPS_GDI = 0x400;
@@ -289,11 +297,12 @@ fn fillCaps(x: *DDraw, out: ?*align(1) d.DDCAPS) HRESULT {
     if (size < 8) return core.DDERR_INVALIDPARAMS;
     var c = std.mem.zeroes(d.DDCAPS);
     const blt = DDCAPS_BLT | DDCAPS_BLTSTRETCH | DDCAPS_COLORKEY | DDCAPS_BLTCOLORFILL | DDCAPS_CANCLIP | DDCAPS_CANCLIPSTRETCHED;
+    const three: DWORD = DDCAPS_3D;
     const ck = DDCKEYCAPS_DESTBLT | DDCKEYCAPS_DESTBLTCLRSPACE | DDCKEYCAPS_SRCBLT | DDCKEYCAPS_SRCBLTCLRSPACE;
     const fx = DDFXCAPS_BLTMIRRORLEFTRIGHT | DDFXCAPS_BLTMIRRORUPDOWN | DDFXCAPS_BLTSHRINKX | DDFXCAPS_BLTSHRINKXN | DDFXCAPS_BLTSHRINKY | DDFXCAPS_BLTSHRINKYN | DDFXCAPS_BLTSTRETCHX | DDFXCAPS_BLTSTRETCHXN | DDFXCAPS_BLTSTRETCHY | DDFXCAPS_BLTSTRETCHYN;
     var rops = [_]u32{0} ** 8;
     rops[0xCC / 32] |= @as(u32, 1) << (0xCC % 32); // SRCCOPY
-    c.dwCaps = blt | DDCAPS_GDI | DDCAPS_PALETTE | DDCAPS_CANBLTSYSMEM;
+    c.dwCaps = three | blt | DDCAPS_GDI | DDCAPS_PALETTE | DDCAPS_CANBLTSYSMEM;
     c.dwCaps2 = DDCAPS2_NOPAGELOCKREQUIRED | DDCAPS2_WIDESURFACES | DDCAPS2_PRIMARYGAMMA | DDCAPS2_CANRENDERWINDOWED | DDCAPS2_FLIPINTERVAL | DDCAPS2_FLIPNOVSYNC;
     c.dwCKeyCaps = ck;
     c.dwFXCaps = fx;
@@ -301,7 +310,9 @@ fn fillCaps(x: *DDraw, out: ?*align(1) d.DDCAPS) HRESULT {
     c.dwVidMemTotal = video_memory;
     c.dwVidMemFree = @intCast(video_memory -| x.used);
     c.dwRops = rops;
-    const scaps = surface.DDSCAPS_BACKBUFFER | surface.DDSCAPS_COMPLEX | surface.DDSCAPS_FLIP | surface.DDSCAPS_FRONTBUFFER | surface.DDSCAPS_OFFSCREENPLAIN | surface.DDSCAPS_PALETTE | surface.DDSCAPS_PRIMARYSURFACE | surface.DDSCAPS_SYSTEMMEMORY | surface.DDSCAPS_VIDEOMEMORY | surface.DDSCAPS_LOCALVIDMEM | surface.DDSCAPS_VISIBLE;
+    const scaps = surface.DDSCAPS_BACKBUFFER | surface.DDSCAPS_COMPLEX | surface.DDSCAPS_FLIP | surface.DDSCAPS_FRONTBUFFER | surface.DDSCAPS_OFFSCREENPLAIN | surface.DDSCAPS_PALETTE | surface.DDSCAPS_PRIMARYSURFACE | surface.DDSCAPS_SYSTEMMEMORY | surface.DDSCAPS_VIDEOMEMORY | surface.DDSCAPS_LOCALVIDMEM | surface.DDSCAPS_VISIBLE | surface.DDSCAPS_TEXTURE | surface.DDSCAPS_3DDEVICE | surface.DDSCAPS_ZBUFFER | surface.DDSCAPS_MIPMAP;
+    c.dwZBufferBitDepths = 0x400 | 0x200 | 0x100; // 16, 24, 32
+    c.dwNumFourCCCodes = pixels.compressed.len;
     c.ddsOldCaps = scaps;
     c.ddsCaps.dwCaps = scaps;
     // system to video, video to system, system to system:
@@ -431,8 +442,12 @@ const Calls = struct {
         describeMode(o, f.obj.current());
         return core.DD_OK;
     }
-    pub fn GetFourCCCodes(_: *Self, n: ?*DWORD, _: ?[*]DWORD) callconv(cc) HRESULT {
-        (n orelse return core.DDERR_INVALIDPARAMS).* = 0;
+    pub fn GetFourCCCodes(_: *Self, n: ?*DWORD, out: ?[*]DWORD) callconv(cc) HRESULT {
+        const c = n orelse return core.DDERR_INVALIDPARAMS;
+        if (out) |o| for (pixels.compressed[0..@min(c.*, pixels.compressed.len)], 0..) |x, i| {
+            o[i] = x;
+        };
+        c.* = pixels.compressed.len;
         return core.DD_OK;
     }
     pub fn GetMonitorFrequency(f: *Self, out: ?*DWORD) callconv(cc) HRESULT {

@@ -76,6 +76,7 @@ pub const dinput_api = @import("win32/dinput_api.zig");
 pub const xinput_api = @import("win32/xinput_api.zig");
 pub const dsound_api = @import("win32/dsound_api.zig");
 pub const ddraw_api = @import("win32/ddraw_api.zig");
+pub const d3dxof_api = @import("win32/d3dxof_api.zig");
 pub const ws2_api = @import("win32/ws2_api.zig");
 pub const assoc = @import("win32/assoc.zig");
 pub const winexec = @import("win32/exec.zig");

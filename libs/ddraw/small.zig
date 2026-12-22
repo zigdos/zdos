@@ -24,6 +24,7 @@ pub const DDPCAPS_PRIMARYSURFACE = 0x10;
 pub const DDPCAPS_ALLOW256 = 0x40;
 pub const DDPCAPS_1BIT = 0x100;
 pub const DDPCAPS_2BIT = 0x200;
+pub const DDPCAPS_ALPHA = 0x400; // alpha in the entry flags
 
 const Entry = zdos.gdi_api.PALETTEENTRY;
 
@@ -51,6 +52,8 @@ pub const Palette = struct {
     n: u16,
     entries: [256]Entry = @splat(.{ .r = 0, .g = 0, .b = 0, .flags = 0 }),
     lut: [256]u32 = @splat(0),
+    alpha: bool = false,
+    alphas: [256]u8 = @splat(255),
 
     pub const vtbls = [1]*const anyopaque{&vt};
 
@@ -81,6 +84,10 @@ pub const Palette = struct {
 
     fn relut(p: *Palette) void {
         for (&p.lut, p.entries) |*x, e| x.* = @as(u32, e.r) << 16 | @as(u32, e.g) << 8 | e.b;
+        p.alpha = p.caps & DDPCAPS_ALPHA != 0;
+        if (p.alpha) for (&p.alphas, p.entries) |*x, e| {
+            x.* = e.flags;
+        };
     }
 
     pub fn addRef(p: *Palette) void {
