@@ -423,6 +423,7 @@ const keyb_group: abi.KeybApi = .{
     .set_active = keybSetActive,
     .loaded = keybLoaded,
     .set_loaded = keybSetLoaded,
+    .gamepad = keybGamepad,
     .reserved_keyb = @splat(&notSupported),
 };
 
@@ -3818,6 +3819,12 @@ fn keybLoaded(buf: [*]u8, len: usize) callconv(abi.cc) usize {
 
 fn keybSetLoaded(list: [*]const u8, len: usize) callconv(abi.cc) bool {
     return succeeded(keyb.setLoaded(list[0..len]));
+}
+
+fn keybGamepad(index: u32, out: *abi.Gamepad) callconv(abi.cc) bool {
+    const there = platform.gamepad(index, out);
+    errorSlot().* = if (there) .none else .not_found;
+    return there;
 }
 
 fn driveLocation(letter: u8, loc: *abi.Location) callconv(abi.cc) bool {

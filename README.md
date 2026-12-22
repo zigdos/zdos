@@ -42,7 +42,7 @@ ZIG-DOS or ZDOS is an operating system with graphical and command-line interface
 
 The editions share the kernel, the shell and the program API:
 
-- **x86-64, ARM64, and RISC-V Metal**: started by the UEFI firmware, ZDOS then leaves it and drives the hardware itself: NVMe, SATA, virtio-blk, and USB disks, SD cards, network cards, USB (and on x86-64 PS/2) keyboards and mice, the framebuffer. They add preemptive tasks on all CPU cores (UEFI's switch only inside ZDOS) and ZDOS's own page tables.
+- **x86-64, ARM64, and RISC-V Metal**: started by the UEFI firmware, ZDOS then leaves it and drives the hardware itself: NVMe, SATA, virtio-blk, and USB disks, SD cards, network cards, USB (and on x86-64 PS/2) keyboards and mice, USB gamepads, the framebuffer. They add preemptive tasks on all CPU cores (on UEFI, tasks switch only inside ZDOS) and their own page tables.
 - **x86-64, ARM64, and RISC-V UEFI**: runs on top of the firmware, which drives devices, the way MS-DOS used the BIOS. The kernel reaches the machine through a small platform layer.
 - **x86 BIOS**: for old 32-bit PCs, with its own boot loader and drivers ([docs/BIOS.md](docs/BIOS.md)).
 - **RISC-V boards** (Banana Pi F3, Milk-V Jupiter and Mars, VisionFive 2, and others): written, not tested yet ([docs/RISCV64.md](docs/RISCV64.md#boards)).

@@ -1,5 +1,5 @@
-/* ZDOS's partial SDL 1.2 (ports/graphics/sdl12): joysticks; ZDOS has none,
-   so there are none to open */
+/* ZDOS's partial SDL 1.2 (ports/graphics/sdl12): USB gamepads and
+   joysticks */
 #ifndef _SDL_joystick_h
 #define _SDL_joystick_h
 

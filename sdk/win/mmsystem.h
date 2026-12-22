@@ -1,6 +1,6 @@
 /* <mmsystem.h>: multimedia (WINMM.ZDL): timers, wave output on ZDOS's
    audio, PlaySound, MIDI output (MIDI.ZDL's synthesizer), the MCI
-   sequencer; no input, mixer or joystick devices */
+   sequencer, joysticks; no MIDI input or mixer devices */
 #pragma once
 #pragma GCC system_header
 #include "windows.h"
@@ -44,6 +44,9 @@ typedef UINT MCIDEVICEID;
 #define WAVERR_UNPREPARED 34
 #define TIMERR_NOERROR 0
 #define TIMERR_NOCANDO 97
+#define JOYERR_NOERROR 0
+#define JOYERR_PARMS 165
+#define JOYERR_NOCANDO 166
 #define JOYERR_UNPLUGGED 167
 #define MCIERR_DEVICE_NOT_INSTALLED 306
 
@@ -144,10 +147,57 @@ typedef struct tagWAVEINCAPSW { WORD wMid, wPid; MMVERSION vDriverVersion; WCHAR
 #define SND_PURGE 0x0040
 #define SND_APPLICATION 0x0080
 
-/* JOYSTICKS (none here) */
+/* JOYSTICKS */
 #define JOYSTICKID1 0
 #define JOYSTICKID2 1
+#define JOY_RETURNX 0x00000001L
+#define JOY_RETURNY 0x00000002L
+#define JOY_RETURNZ 0x00000004L
+#define JOY_RETURNR 0x00000008L
+#define JOY_RETURNU 0x00000010L
+#define JOY_RETURNV 0x00000020L
+#define JOY_RETURNPOV 0x00000040L
+#define JOY_RETURNBUTTONS 0x00000080L
+#define JOY_RETURNRAWDATA 0x00000100L
+#define JOY_RETURNPOVCTS 0x00000200L
+#define JOY_RETURNCENTERED 0x00000400L
+#define JOY_USEDEADZONE 0x00000800L
 #define JOY_RETURNALL 0x000000FFL
+#define JOY_BUTTON1 0x0001
+#define JOY_BUTTON2 0x0002
+#define JOY_BUTTON3 0x0004
+#define JOY_BUTTON4 0x0008
+#define JOY_POVCENTERED (WORD)-1
+#define JOY_POVFORWARD 0
+#define JOY_POVRIGHT 9000
+#define JOY_POVBACKWARD 18000
+#define JOY_POVLEFT 27000
+#define JOYCAPS_HASZ 0x0001
+#define JOYCAPS_HASR 0x0002
+#define JOYCAPS_HASU 0x0004
+#define JOYCAPS_HASV 0x0008
+#define JOYCAPS_HASPOV 0x0010
+#define JOYCAPS_POV4DIR 0x0020
+#define JOYCAPS_POVCTS 0x0040
+typedef struct tagJOYCAPSA {
+    WORD wMid, wPid;
+    CHAR szPname[32];
+    UINT wXmin, wXmax, wYmin, wYmax, wZmin, wZmax, wNumButtons, wPeriodMin, wPeriodMax, wRmin, wRmax, wUmin, wUmax, wVmin, wVmax;
+    UINT wCaps, wMaxAxes, wNumAxes, wMaxButtons;
+    CHAR szRegKey[32], szOEMVxD[260];
+} JOYCAPSA, *LPJOYCAPSA;
+typedef struct tagJOYCAPSW {
+    WORD wMid, wPid;
+    WCHAR szPname[32];
+    UINT wXmin, wXmax, wYmin, wYmax, wZmin, wZmax, wNumButtons, wPeriodMin, wPeriodMax, wRmin, wRmax, wUmin, wUmax, wVmin, wVmax;
+    UINT wCaps, wMaxAxes, wNumAxes, wMaxButtons;
+    WCHAR szRegKey[32], szOEMVxD[260];
+} JOYCAPSW, *LPJOYCAPSW;
+#ifdef UNICODE
+typedef JOYCAPSW JOYCAPS, *LPJOYCAPS;
+#else
+typedef JOYCAPSA JOYCAPS, *LPJOYCAPS;
+#endif
 typedef struct joyinfo_tag { UINT wXpos, wYpos, wZpos, wButtons; } JOYINFO, *LPJOYINFO;
 typedef struct joyinfoex_tag { DWORD dwSize, dwFlags, dwXpos, dwYpos, dwZpos, dwRpos, dwUpos, dwVpos, dwButtons, dwButtonNumber, dwPOV, dwReserved1, dwReserved2; } JOYINFOEX, *LPJOYINFOEX;
 

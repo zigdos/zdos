@@ -28,11 +28,12 @@ On the SDK's display, input and sound glue (`sdk/src/zdos_media.h`, [sdk/README.
 - `src/audio/zdos/`: SDL's audio thread writes into `sound->write`, then sleeps to its next period (a buffer's time, absolute deadlines, as WASAPI's events), keeping 2 buffers, at least 60 ms, queued, as players such as ffplay expect of SDL; below that the next period comes sooner, so a card whose clock runs faster than ZDOS's doesn't drain it (a full card queue put the sound 0.3 s behind the picture); uneven reads by the card (QEMU's AC'97) and late callbacks stay in that queue: 8-bit unsigned or 16-bit signed, mono or stereo, 8000-192000 Hz (SDL converts the rest). Without a card's driver (`HDA.SYS`, `AC97.SYS`, `SB16.SYS`) SDL's audio fails to start.
 - `src/timer/zdos/`: ticks from `time->millis` (1 ms); `SDL_Delay` is `time->sleep`, which Ctrl+C ends.
 - `src/filesystem/zdos/`: `SDL_GetBasePath` is the program's folder (`C:\GAMES\`), `SDL_GetPrefPath(org, app)` `C:\DATA\org\app\` on the program's drive.
-- `SDL_config_zdos.h`: what the C library has; pthreads (cooperative on UEFI), dummy joystick, haptic, sensor, power, loadso, locale and misc; no dynamic API (`sdl-zdos.patch` turns it off and adds the drivers to SDL's lists); no signal handlers, so Ctrl+C ends an SDL program as any other.
+- `src/joystick/zdos/`: USB gamepads and joysticks, plugged in and pulled out at any time; as game controllers with the Linux mappings, Xbox pads with their own.
+- `SDL_config_zdos.h`: what the C library has; pthreads (cooperative on UEFI), dummy haptic, sensor, power, loadso, locale and misc; no dynamic API (`sdl-zdos.patch` turns it off and adds the drivers to SDL's lists); no signal handlers, so Ctrl+C ends an SDL program as any other.
 
 ## Limits
 
-- One full-screen window (several in ZWIN); no OpenGL, Vulkan, joysticks, message boxes, IME.
+- One full-screen window (several in ZWIN); no OpenGL, Vulkan, rumble, message boxes, IME.
 - UEFI has no key releases: a key counts as pressed while the keyboard repeats it (the first release about 300 ms after a tap), its scancode from the US layout of the character; modifiers come with the keys they are pressed with.
 - Text input comes after the key events it was typed with, not between them.
 

@@ -2,8 +2,8 @@
 // keyboard and mouse from the program's own input as USER.ZDL
 // takes it (keys by scan code, the mouse's own movement past the
 // screen's edges), their state and buffered data in any data format.
-// No game controllers (ZDOS has no drivers for them), no force
-// feedback, no action maps. One copy per program.
+// Gamepads, polled. No force feedback, no action maps.
+// One copy per program.
 const std = @import("std");
 const zdos = @import("zdos");
 const abi = @import("abi");
@@ -18,7 +18,7 @@ comptime {
     w.checkExports(Api, @embedFile("dinput/exports.def"));
 }
 
-pub const zdos_file_version = [4]u8{ 0, 8, 0, 0 };
+pub const zdos_file_version = [4]u8{ 0, 9, 0, 0 };
 
 pub const cc = w.cc;
 pub const a = zdos.allocator;
@@ -66,6 +66,8 @@ pub const DIERR_INPUTLOST = hr(0x8007001E);
 pub const DIERR_ACQUIRED = hr(0x800700AA);
 pub const DIERR_NOTACQUIRED = hr(0x8007000C);
 pub const DIERR_NOTBUFFERED = hr(0x80040207);
+pub const DIERR_UNPLUGGED = hr(0x80040209);
+pub const DI_POLLEDDEVICE = hr(2);
 pub const DIERR_NOAGGREGATION = hr(0x80040110);
 pub const E_POINTER = w.E_POINTER;
 pub const E_HANDLE = hr(0x80070006);
@@ -121,6 +123,7 @@ pub const GUID_Key = g(0x55728220, 0xD33C, 0x11CF, bfc7);
 pub const GUID_POV = g(0xA36D02F2, 0xC9F3, 0x11CF, bfc7);
 // The device classes (DIPROP_GUIDANDPATH)
 pub const GUID_KeyboardClass = g(0x4D36E96B, 0xE325, 0x11CE, .{ 0xBF, 0xC1, 0x08, 0x00, 0x2B, 0xE1, 0x03, 0x18 });
+pub const GUID_HidClass = g(0x745A17A0, 0x74D3, 0x11D0, .{ 0xB6, 0xFE, 0x00, 0xA0, 0xC9, 0x0F, 0x57, 0xDA });
 pub const GUID_MouseClass = g(0x4D36E96F, 0xE325, 0x11CE, .{ 0xBF, 0xC1, 0x08, 0x00, 0x2B, 0xE1, 0x03, 0x18 });
 
 pub const same = w.sameGuid;

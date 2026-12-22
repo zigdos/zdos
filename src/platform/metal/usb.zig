@@ -10,6 +10,7 @@
 const platform = @import("../../platform.zig");
 const msi = @import("msi.zig");
 const std = @import("std");
+const abi = @import("../../kernel/abi.zig");
 const pci = @import("../../drivers/pcie/pci.zig");
 const usb = @import("../../drivers/usb/usbcore.zig");
 const xhci = usb.xhci;
@@ -291,6 +292,32 @@ pub fn hasMouse() bool {
                 if (i == .mouse) return true;
             }
             if (s.device_type == .mouse) return true;
+        }
+    }
+    return false;
+}
+
+// The index-th gamepad; false past the last
+pub fn gamepad(index: u32, out: *abi.Gamepad) bool {
+    enter();
+    defer leave();
+    var left = index;
+    for (controllers[0..controller_count]) |c| {
+        c.drv.pollEvents(c.mgr);
+        for (&c.mgr.slots) |*s| {
+            if (s.device_type == .none) continue;
+            for (s.interfaces[0..@min(s.interface_count, s.interfaces.len)]) |*i| {
+                if (i.* != .gamepad) continue;
+                if (left > 0) {
+                    left -= 1;
+                    continue;
+                }
+                const p = &i.gamepad.state;
+                const has = i.gamepad.parts();
+                out.* = .{ .axes = p.axes, .buttons = p.buttons, .hat = p.hat, .vendor = s.vendor_id, .product = s.product_id, .has_axes = has.axes, .button_count = has.buttons, .has_hat = has.hat, .xbox = i.gamepad.xbox };
+                @memcpy(out.name[0..47], s.product[0..47]);
+                return true;
+            }
         }
     }
     return false;

@@ -1,5 +1,5 @@
-// WINMM.ZDL: multimedia timers, waveOut, waveIn, PlaySound, MMIO, MIDI out
-// and MCI on ZDOS's sound and clock
+// WINMM.ZDL: multimedia timers, waveOut, waveIn, PlaySound, MMIO,
+// MIDI out, MCI, and joysticks on ZDOS sound, clock, and gamepads
 const std = @import("std");
 const zdos = @import("zdos");
 const abi = @import("abi");
@@ -12,7 +12,7 @@ comptime {
     w.checkExports(Api, @embedFile("winmm/exports.def"));
 }
 
-pub const zdos_file_version = [4]u8{ 0, 3, 0, 0 };
+pub const zdos_file_version = [4]u8{ 0, 4, 0, 0 };
 
 pub const cc = w.cc;
 const BOOL = w.BOOL;
@@ -27,6 +27,7 @@ const midi = @import("winmm/midi.zig");
 const mci = @import("winmm/mci.zig");
 const program_volume = @import("winmm/volume.zig");
 const wavein = @import("winmm/wavein.zig");
+const joy = @import("winmm/joy.zig");
 
 pub const zdos_library: Api = blk: {
     @setEvalBranchQuota(10000);
@@ -49,7 +50,6 @@ const WAVERR_BADFORMAT = 32;
 const WAVERR_STILLPLAYING = 33;
 const WAVERR_UNPREPARED = 34;
 const TIMERR_NOCANDO = 97;
-const JOYERR_UNPLUGGED = 167;
 const MCIERR_UNSUPPORTED_FUNCTION = 256 + 18;
 
 var kernel: ?*const zdos.kernel_api.Api = null;
@@ -752,7 +752,7 @@ pub fn sndPlaySoundA(name: ?[*:0]const u8, flags: u32) callconv(cc) BOOL {
 }
 
 // RECORDING (wavein.zig)
-// No MIDI in, mixers, joysticks, or aux devices (absent.zig)
+// No MIDI in, mixers, or aux devices (absent.zig)
 
 pub fn waveInGetErrorTextA(e: MMRESULT, out: ?[*]u8, n: UINT) callconv(cc) MMRESULT {
     return waveOutGetErrorTextA(e, out, n);
@@ -811,25 +811,13 @@ fn mixerSetControlDetails(_: HANDLE, _: ?*anyopaque, _: u32) callconv(cc) MMRESU
     return MMSYSERR_INVALHANDLE;
 }
 
-fn joyGetNumDevs() callconv(cc) UINT {
-    return 0;
-}
+// JOYSTICKS (joy.zig)
 
-fn joyGetDevCapsA(_: usize, _: ?*anyopaque, _: UINT) callconv(cc) MMRESULT {
-    return MMSYSERR_NODRIVER;
-}
-
-fn joyGetDevCapsW(_: usize, _: ?*anyopaque, _: UINT) callconv(cc) MMRESULT {
-    return MMSYSERR_NODRIVER;
-}
-
-fn joyGetPos(_: UINT, _: ?*anyopaque) callconv(cc) MMRESULT {
-    return JOYERR_UNPLUGGED;
-}
-
-fn joyGetPosEx(_: UINT, _: ?*anyopaque) callconv(cc) MMRESULT {
-    return JOYERR_UNPLUGGED;
-}
+pub const joyGetNumDevs = joy.joyGetNumDevs;
+pub const joyGetPos = joy.joyGetPos;
+pub const joyGetPosEx = joy.joyGetPosEx;
+pub const joyGetDevCapsA = joy.joyGetDevCapsA;
+pub const joyGetDevCapsW = joy.joyGetDevCapsW;
 
 fn auxGetNumDevs() callconv(cc) UINT {
     return 0;

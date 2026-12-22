@@ -29,7 +29,7 @@ zdos-cc -O2 -Ibuild/sdk-ports/include/SDL game.c -lSDL -o GAME.APP  # #include "
 - **Audio**: `SDL_OpenAudio` (U8, S8, U16 and S16 in either byte order, mono or stereo; starts paused; `samples` 0 picks about 46 ms as SDL 1.2 does), `SDL_PauseAudio`, `SDL_GetAudioStatus`, `SDL_LockAudio` / `UnlockAudio`, `SDL_CloseAudio`, `SDL_MixAudio`, `SDL_AudioDriverName`. The callback runs on zdos_media.h's sound thread; the card's driver converts the rate (if it refuses one and `obtained` is given, 48000, 44100, 22050 or 11025 Hz is tried and reported).
 - **Threads**: `SDL_CreateThread`, `SDL_WaitThread`, `SDL_ThreadID`, `SDL_GetThreadID`; recursive mutexes (`SDL_CreateMutex`, `SDL_mutexP` / `SDL_LockMutex` ...), semaphores, conditions (also with time-outs). Pthreads: preemptive on the metal editions, cooperative on UEFI and BIOS.
 - **Time**: `SDL_GetTicks`, `SDL_Delay`, `SDL_AddTimer` / `SDL_RemoveTimer` / `SDL_SetTimer` (on one timer thread).
-- **Joysticks**: the functions, with no joysticks (`SDL_NumJoysticks` is 0).
+- **Joysticks**: USB gamepads and joysticks, those plugged in at `SDL_Init`; their state and events.
 - **Stubs** (for DOSBox): CD-ROM audio with no drives (`SDL_CDNumDrives` 0, `SDL_CDOpen` fails; `SDL_cdrom.h`), YUV overlays that fail (`SDL_CreateYUVOverlay` returns NULL), `SDL_GetWMInfo` returning 0 (`SDL_syswm.h`).
 
 Not there: OpenGL (`SDL_OPENGL` modes fail, `SDL_GL_*` fail), YUV overlays and CD-ROM (stubs), `SDL_RWops` and `SDL_LoadBMP` / `SaveBMP`, gamma, alpha blending (`SDL_SetAlpha` is kept, blits copy), `SDL_KillThread` (waits instead), the `SDL_syswm.h` window information.

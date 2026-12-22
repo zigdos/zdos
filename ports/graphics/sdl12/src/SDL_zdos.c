@@ -25,6 +25,7 @@ int SDL_InitSubSystem(Uint32 flags)
 {
     if (!start_ms) start_ms = zdos->time->millis();
     inited |= flags & (SDL_INIT_TIMER | SDL_INIT_AUDIO | SDL_INIT_VIDEO | SDL_INIT_JOYSTICK);
+    if (flags & SDL_INIT_JOYSTICK) SDL_NumJoysticks();
     return 0;
 }
 
@@ -33,6 +34,7 @@ void SDL_QuitSubSystem(Uint32 flags)
     if (flags & inited & SDL_INIT_AUDIO) SDL12_AudioQuit();
     if (flags & inited & SDL_INIT_VIDEO) SDL12_VideoQuit();
     if (flags & inited & SDL_INIT_TIMER) SDL12_TimerQuit();
+    if (flags & inited & SDL_INIT_JOYSTICK) SDL12_JoystickQuit();
     inited &= ~flags;
 }
 
@@ -47,6 +49,7 @@ void SDL_Quit(void)
     SDL12_AudioQuit();
     SDL12_VideoQuit();
     SDL12_TimerQuit();
+    SDL12_JoystickQuit();
     inited = 0;
 }
 
@@ -434,32 +437,6 @@ void SDL12_TimerQuit(void)
     }
     tm.old_id = NULL;
 }
-
-/* JOYSTICKS: NONE */
-
-int SDL_NumJoysticks(void) { return 0; }
-const char *SDL_JoystickName(int i) { (void)i; return NULL; }
-
-SDL_Joystick *SDL_JoystickOpen(int i)
-{
-    SDL_SetError("There are %d joysticks available", 0);
-    (void)i;
-    return NULL;
-}
-
-int SDL_JoystickOpened(int i) { (void)i; return 0; }
-int SDL_JoystickIndex(SDL_Joystick *j) { (void)j; return -1; }
-int SDL_JoystickNumAxes(SDL_Joystick *j) { (void)j; return 0; }
-int SDL_JoystickNumBalls(SDL_Joystick *j) { (void)j; return 0; }
-int SDL_JoystickNumHats(SDL_Joystick *j) { (void)j; return 0; }
-int SDL_JoystickNumButtons(SDL_Joystick *j) { (void)j; return 0; }
-void SDL_JoystickUpdate(void) {}
-int SDL_JoystickEventState(int state) { return state == SDL_QUERY ? SDL_IGNORE : state; }
-Sint16 SDL_JoystickGetAxis(SDL_Joystick *j, int a) { (void)j, (void)a; return 0; }
-Uint8 SDL_JoystickGetHat(SDL_Joystick *j, int h) { (void)j, (void)h; return SDL_HAT_CENTERED; }
-int SDL_JoystickGetBall(SDL_Joystick *j, int b, int *dx, int *dy) { (void)j, (void)b, (void)dx, (void)dy; return -1; }
-Uint8 SDL_JoystickGetButton(SDL_Joystick *j, int b) { (void)j, (void)b; return 0; }
-void SDL_JoystickClose(SDL_Joystick *j) { (void)j; }
 
 /* CD-ROM AUDIO: NO DRIVES */
 

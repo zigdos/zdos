@@ -1,11 +1,11 @@
 // THE DIRECTINPUT OBJECTS: IDirectInput 1, 2 and 7 (dinput's) and
 // IDirectInput8 (dinput8's), A and W; the devices they create and
-// list are the system keyboard and mouse only (ZDOS has no drivers
-// for game controllers)
+// list are the system keyboard and mouse, and the gamepads
 const std = @import("std");
 const core = @import("../dinput.zig");
 const device = @import("device.zig");
 const objects = @import("objects.zig");
+const pads = @import("pads.zig");
 const cc = core.cc;
 const a = core.a;
 const GUID = core.GUID;
@@ -104,7 +104,7 @@ fn CreateDevice(self: *Iface, id: ?*const GUID, out: ?*P, _: P) callconv(cc) HR 
     const x = of(self);
     if (x.version == 0) return core.DIERR_NOTINITIALIZED;
     if (id == null) return core.E_POINTER;
-    const k = device.kindOf(id) orelse return core.DIERR_DEVICENOTREG;
+    const k = device.named(id) orelse return core.DIERR_DEVICENOTREG;
     const d = device.new(k, x.v8, x.version) orelse return core.DIERR_OUTOFMEMORY;
     o.* = if (wide(self)) &d.w else &d.a;
     return core.DI_OK;
@@ -133,11 +133,13 @@ fn fits(v8: bool, k: objects.Kind, t: u32) bool {
     if (v8) return switch (kind) {
         2, 0x12 => k == .mouse,
         3, 0x13 => k == .keyboard,
+        4, 0x15 => k == .joystick,
         else => false,
     };
     return switch (kind) {
         2 => k == .mouse,
         3 => k == .keyboard,
+        4 => k == .joystick,
         else => false,
     };
 }
@@ -148,15 +150,21 @@ fn EnumDevices(self: *Iface, t: u32, cb: ?DevCallback, ref: P, flags: u32) callc
     const f = cb orelse return core.DIERR_INVALIDPARAM;
     if (flags & ~@as(u32, 0x70101) != 0) return core.DIERR_INVALIDPARAM;
     if (flags & DIEDFL_FORCEFEEDBACK != 0) return core.DI_OK;
-    for ([_]objects.Kind{ .mouse, .keyboard }) |k| {
-        if (!fits(x.v8, k, t)) continue;
+    var i: u32 = 0;
+    while (true) : (i += 1) {
+        const k: device.Which = switch (i) {
+            0 => .{ .kind = .mouse },
+            1 => .{ .kind = .keyboard },
+            else => .{ .kind = .joystick, .pad = pads.at(i - 2) orelse break },
+        };
+        if (!fits(x.v8, k.kind, t)) continue;
         const go = if (wide(self)) one(u16, x, k, f, ref) else one(u8, x, k, f, ref);
         if (!go) break;
     }
     return core.DI_OK;
 }
 
-fn one(comptime C: type, x: *const Input, k: objects.Kind, f: DevCallback, ref: P) bool {
+fn one(comptime C: type, x: *const Input, k: device.Which, f: DevCallback, ref: P) bool {
     var i: objects.DeviceInstance(C) = undefined;
     i.dwSize = if (x.version >= 0x500) @sizeOf(@TypeOf(i)) else objects.dx3Size(@TypeOf(i));
     device.instanceOf(C, k, x.v8, &i);
@@ -166,7 +174,7 @@ fn one(comptime C: type, x: *const Input, k: objects.Kind, f: DevCallback, ref: 
 fn GetDeviceStatus(self: *Iface, id: ?*const GUID) callconv(cc) HR {
     if (of(self).version == 0) return core.DIERR_NOTINITIALIZED;
     if (id == null) return core.E_POINTER;
-    return if (device.kindOf(id) != null) core.DI_OK else core.DIERR_DEVICENOTREG;
+    return if (device.named(id) != null) core.DI_OK else core.DIERR_DEVICENOTREG;
 }
 
 fn RunControlPanel(self: *Iface, _: HWND, flags: u32) callconv(cc) HR {

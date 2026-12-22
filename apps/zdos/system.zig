@@ -1,6 +1,7 @@
 // System functions for shells and system tools, and the disk tools' helpers.
 // Ordinary programs need only zdos.zig.
 const std = @import("std");
+const abi = @import("abi");
 const zdos = @import("zdos.zig");
 
 const Error = zdos.Error;
@@ -840,6 +841,16 @@ pub fn serviceStart(name: []const u8) Error!void {
 
 pub fn serviceStop(name: []const u8) Error!void {
     return zdos.check(api().services.stop(name.ptr, name.len));
+}
+
+// GAMEPADS
+
+// The index-th gamepad, current state; null past the last
+pub fn gamepad(index: u32) ?abi.Gamepad {
+    var out: abi.Gamepad = .{};
+    const k = api().keyb;
+    // older kernels: a reserved slot, which fails:
+    return if (k.gamepad(index, &out)) out else null;
 }
 
 // KEYBOARD LAYOUTS

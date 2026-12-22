@@ -85,7 +85,7 @@ Each is a ZDL in `C:\LIBS`, made from `libs/NAME.zig` (and `libs/NAME/`, its C f
 - `GDIPLUS.ZDL`: GDI+'s flat API (C++ programs use `gdiplus.h`'s classes over it): anti-aliased paths, pens, brushes and gradients, regions, matrices, text, bitmaps in any pixel format; PNG, JPEG, BMP, GIF and ICO read, PNG and BMP written; no metafiles or effects.
 - `WININET.ZDL`: HTTP and HTTPS (TLS by `ZCRYPT.ZDL`), URLs, cookies for the program's run; no FTP, no URL cache.
 - `SHLWAPI.ZDL` (SHLWAPI, SHCORE's DPI calls), `UXTHEME.ZDL` (UXTHEME with themes off, DWMAPI), `VERSION.ZDL`, `WINMM.ZDL` (also MSACM32, converting PCM only; MIDI out and the MCI sequencer on `MIDI.ZDL`): the basic calls of the Windows DLLs with these names.
-- `DSOUND.ZDL`, `DDRAW.ZDL`, `DINPUT.ZDL` (DINPUT, DINPUT8), `XINPUT.ZDL` (all its versions): DirectSound with 3D sound, DirectDraw 1-7 (display modes emulated, scaled to the screen), DirectInput's keyboard and mouse; no Direct3D, no game controllers yet.
+- `DSOUND.ZDL`, `DDRAW.ZDL`, `DINPUT.ZDL` (DINPUT, DINPUT8), `XINPUT.ZDL` (all its versions): DirectSound with 3D sound, DirectDraw 1-7 (display modes emulated, scaled to the screen), DirectInput keyboard, mouse, and gamepads (no rumble); no Direct3D yet.
 - `LEGACY.ZDL`: rarely used and outdated calls, loaded only by the programs that use them: TAPI32 (no telephone lines, as a PC without a modem), DDE and WinHelp, the 16-bit era file calls (`OpenFile`, `_lopen` ...) and the old metafiles. Windows programs find them under USER32, KERNEL32 and GDI32 as on Windows.
 
 ## Starting

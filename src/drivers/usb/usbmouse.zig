@@ -184,8 +184,8 @@ fn scanDescriptor(desc: []const u8, want: ?u8, out: ?*Layout) ?u8 {
     return null;
 }
 
-/// A field's value from a report
-fn read(report: []const u8, f: Field) i32 {
+/// Field value from a report
+pub fn read(report: []const u8, f: Field) i32 {
     if (f.size == 0) return 0;
     const size: u32 = @min(f.size, 32);
     var v: u64 = 0;

@@ -93,6 +93,7 @@
 - [x] BIOS booting from Minix V3 filesystem.
 - [x] Sound: mixing, selection of output and headphone jacks, recording.
 - [x] USB audio.
+- [x] USB gamepads.
 - [x] FreeType rewritten in Zig.
 - [x] `.ZDL` libraries export names.
 - [x] Groups: `GROUPADD`, `GROUPDEL`, main groups; sticky bit and setgid.

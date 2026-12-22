@@ -1046,7 +1046,30 @@ pub const KeybApi = extern struct {
     // The first becomes active unless the active one stays loaded.
     // invalid_argument for an unknown name or an empty list.
     set_loaded: *const fn (list: [*]const u8, len: usize) callconv(cc) bool,
-    reserved_keyb: [2]Reserved,
+
+    // GAMEPADS AND JOYSTICKS (metal: USB)
+
+    // The index-th pad, current state; false with not_found
+    // past the last
+    gamepad: *const fn (index: u32, out: *Gamepad) callconv(cc) bool,
+    reserved_keyb: [1]Reserved,
+};
+
+// Axes from -32767 to 32767.
+// HID pads: X, Y, Z, RX, RY, RZ, slider, dial.
+// Xbox pads: left X, Y, trigger; right X, Y, trigger.
+pub const Gamepad = extern struct {
+    axes: [8]i16 = @splat(0),
+    buttons: u32 = 0,
+    hat: i32 = -1, // 1/100 degree clockwise from up; -1: none
+    vendor: u16 = 0, // USB IDs
+    product: u16 = 0,
+    has_axes: u8 = 0, // bit i: axes[i] present
+    button_count: u8 = 0,
+    has_hat: bool = false,
+    // Xbox: buttons A, B, X, Y, LB, RB, Back, Start, Guide, LS, RS
+    xbox: bool = false,
+    name: [48]u8 = @splat(0), // 0-terminated
 };
 
 // A task, as tasks.info describes it

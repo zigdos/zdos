@@ -1,7 +1,7 @@
-/* <dinput.h>: DirectInput 3-8 (DINPUT.ZDL): the system keyboard
-   and mouse, their state and buffered data; no game controllers,
-   no force feedback effects, no action maps. The data formats
-   (c_dfDIKeyboard ...) in -ldinput, as in dinput8.lib. */
+/* <dinput.h>: DirectInput 3-8 (DINPUT.ZDL): the system keyboard,
+   mouse, and gamepads, their state and buffered data; no force
+   feedback, no action maps. The data formats (c_dfDIKeyboard ...)
+   in -ldinput, as in dinput8.lib. */
 #pragma once
 #pragma GCC system_header
 #include "windows.h"

@@ -140,6 +140,8 @@ static int push(const SDL_Event *e)
     return 1;
 }
 
+void SDL12_Push(SDL_Event *e) { push(e); }
+
 /* Whether a key press types a character (the glue's text events come after
    the key events read with them, one per such press, repeats included) */
 static int types_text(const zdos_input_event *z)
@@ -247,6 +249,7 @@ void SDL_PumpEvents(void)
             break;
         }
     }
+    SDL_JoystickUpdate();
 }
 
 int SDL_PeepEvents(SDL_Event *events, int numevents, SDL_eventaction action, Uint32 mask)

@@ -1,11 +1,13 @@
 // THE DEVICES: IDirectInputDevice 1, 2, 7 and 8 (A and W) for the
-// system keyboard and mouse: data formats, cooperative levels,
-// acquiring, state, buffered data, properties. USER.ZDL's sink
-// feeds them every key and the mouse's own movement.
+// system keyboard and mouse, and the gamepads: data formats,
+// cooperative levels, acquiring, state, buffered data, properties.
+// Keyboard and mouse input comes from the USER.ZDL sink (every key,
+// raw mouse movement); gamepads are polled.
 const std = @import("std");
 const zdos = @import("zdos");
 const core = @import("../dinput.zig");
 const objects = @import("objects.zig");
+const pads = @import("pads.zig");
 const cc = core.cc;
 const a = core.a;
 const GUID = core.GUID;
@@ -29,6 +31,8 @@ const DIPH_BYOFFSET = 1;
 const DIPH_BYID = 2;
 const DIPH_BYUSAGE = 3;
 const DIDC_ATTACHED = 1;
+const DIDC_POLLEDDEVICE = 2;
+const DIDEVTYPE_HID = 0x10000;
 const GA_ROOT = 2;
 const unmapped = std.math.maxInt(u32);
 const max_buffer = 16384;
@@ -61,7 +65,22 @@ pub const Device = struct {
     overflow: bool = false,
     event: HANDLE = 0,
     next: ?*Device = null,
+    // gamepads: objects, values at the last poll and, for relative
+    // axes, at the last GetDeviceState; axis properties
+    pad: pads.Id = .{},
+    parts: []Obj = &.{},
+    values: [pads.max_objects]u32 = @splat(0),
+    told: [pads.max_objects]u32 = @splat(0),
+    axes: [8]pads.Axis = @splat(.{}),
+    mode: u32 = 0, // DIPROP_CALIBRATIONMODE
+
+    fn list(d: *const Device) []const Obj {
+        return if (d.kind.? == .joystick) d.parts else objects.list(d.kind.?);
+    }
 };
+
+// What a GUID names
+pub const Which = struct { kind: Kind, pad: pads.Id = .{} };
 
 // Every device, for the sink
 var devices: ?*Device = null;
@@ -80,19 +99,27 @@ fn wide(self: *Iface) bool {
     return self == &of(self).w;
 }
 
-pub fn new(kind: ?Kind, v8: bool, version: u32) ?*Device {
+pub fn new(which: ?Which, v8: bool, version: u32) ?*Device {
     const d = a.create(Device) catch return null;
-    d.* = .{ .a = .{ .vtbl = &vtbl, .owner = d }, .w = .{ .vtbl = &vtbl, .owner = d }, .kind = kind, .v8 = v8, .version = version };
-    if (kind) |k| if (!setUp(d, k)) {
+    d.* = .{ .a = .{ .vtbl = &vtbl, .owner = d }, .w = .{ .vtbl = &vtbl, .owner = d }, .kind = null, .v8 = v8, .version = version };
+    if (which) |k| if (!setUp(d, k)) {
         a.destroy(d);
         return null;
     };
     return d;
 }
 
-// A kind's tables, the device among the sink's
-fn setUp(d: *Device, k: Kind) bool {
-    const n = objects.list(k).len;
+// Object tables, the device added to the sink list
+fn setUp(d: *Device, which: Which) bool {
+    const k = which.kind;
+    if (k == .joystick) {
+        const p = pads.find(which.pad) orelse return false;
+        var l: [pads.max_objects]Obj = undefined;
+        d.parts = a.dupe(Obj, pads.objectsOf(&p.pad, &l)) catch return false;
+        d.pad = which.pad;
+        d.abs = true;
+    }
+    const n = if (k == .joystick) d.parts.len else objects.list(k).len;
     d.map = a.alloc(u32, n) catch return false;
     d.app = a.alloc(usize, n) catch {
         a.free(d.map);
@@ -222,6 +249,7 @@ fn Release(self: *Iface) callconv(cc) u32 {
         break;
     };
     core.unlock();
+    if (d.parts.len > 0) a.free(d.parts);
     if (d.map.len > 0) a.free(d.map);
     if (d.app.len > 0) a.free(d.app);
     if (d.buf.len > 0) a.free(d.buf);
@@ -236,26 +264,50 @@ fn devType(d: *const Device) u32 {
     return switch (d.kind.?) {
         .keyboard => if (d.v8) 0x413 else 0x403,
         .mouse => if (d.v8) 0x212 else 0x202,
+        .joystick => DIDEVTYPE_HID | @as(u32, if (d.v8) 0x215 else 0x404),
     };
 }
 
-pub fn instanceOf(comptime C: type, k: Kind, v8: bool, out: *objects.DeviceInstance(C)) void {
-    const d = Device{ .a = undefined, .w = undefined, .kind = k, .v8 = v8, .version = 0 };
+pub fn instanceOf(comptime C: type, which: Which, v8: bool, out: *objects.DeviceInstance(C)) void {
+    const k = which.kind;
+    const d = Device{ .a = undefined, .w = undefined, .kind = k, .v8 = v8, .version = 0, .pad = which.pad };
     const size = out.dwSize;
     out.* = std.mem.zeroes(objects.DeviceInstance(C));
     out.dwSize = size;
-    out.guidInstance = if (k == .mouse) core.GUID_SysMouse else core.GUID_SysKeyboard;
-    out.guidProduct = out.guidInstance;
+    out.guidInstance = switch (k) {
+        .mouse => core.GUID_SysMouse,
+        .keyboard => core.GUID_SysKeyboard,
+        .joystick => pads.instance(which.pad),
+    };
+    out.guidProduct = if (k == .joystick) pads.product(which.pad) else out.guidInstance;
     out.dwDevType = devType(&d);
-    const name = if (k == .mouse) "Mouse" else "Keyboard";
+    var text: [48]u8 = undefined;
+    const name = nameOf(&d, &text);
     objects.putName(C, &out.tszInstanceName, name);
     objects.putName(C, &out.tszProductName, name);
     out.wUsagePage = 1;
-    out.wUsage = if (k == .mouse) 2 else 6;
+    out.wUsage = switch (k) {
+        .mouse => 2,
+        .keyboard => 6,
+        .joystick => 5,
+    };
+}
+
+fn nameOf(d: *const Device, text: *[48]u8) []const u8 {
+    switch (d.kind.?) {
+        .mouse => return "Mouse",
+        .keyboard => return "Keyboard",
+        .joystick => {
+            const p = pads.find(d.pad) orelse return "Gamepad";
+            const s = zdos.win32_pad.name(&p.pad);
+            @memcpy(text[0..s.len], s);
+            return text[0..s.len];
+        },
+    }
 }
 
 fn objInstance(comptime C: type, d: *const Device, i: usize, out: *objects.ObjectInstance(C)) void {
-    const o = objects.list(d.kind.?)[i];
+    const o = d.list()[i];
     const size = out.dwSize;
     out.* = std.mem.zeroes(objects.ObjectInstance(C));
     out.dwSize = size;
@@ -278,7 +330,7 @@ fn sized(comptime T: type, p: *const anyopaque) bool {
 const Found = union(enum) { device, obj: usize, none };
 
 fn find(d: *const Device, obj: u32, how: u32) Found {
-    const l = objects.list(d.kind.?);
+    const l = d.list();
     switch (how) {
         DIPH_DEVICE => return if (obj == 0) .device else .none,
         DIPH_BYOFFSET => for (l, 0..) |o, i| {
@@ -309,8 +361,11 @@ fn GetCapabilities(self: *Iface, caps: ?*anyopaque) callconv(cc) HR {
     @memset(c[1..n], 0);
     c[1] = DIDC_ATTACHED;
     c[2] = devType(d);
-    c[3] = if (d.kind == .mouse) 3 else 0;
-    c[4] = if (d.kind == .mouse) objects.mouse_buttons else objects.keyboard.len;
+    if (d.kind == .joystick) c[1] = DIDC_POLLEDDEVICE | @as(u32, @intFromBool(pads.find(d.pad) != null));
+    for (d.list()) |o| {
+        const i: usize = if (o.isAxis()) 3 else if (o.kind & objects.DIDFT_BUTTON != 0) 4 else 5;
+        c[i] += 1;
+    }
     return core.DI_OK;
 }
 
@@ -323,7 +378,7 @@ fn EnumObjects(self: *Iface, cb: ?ObjCallback, ref: P, flags: u32) callconv(cc) 
     // force feedback, output, collections: none of these:
     if (flags & 0x1F000040 != 0) return core.DI_OK;
     const t = flags & 0xFF;
-    for (objects.list(d.kind.?), 0..) |o, i| {
+    for (d.list(), 0..) |o, i| {
         if (t != 0 and o.kind & t == 0) continue;
         const go = if (wide(self)) each(u16, d, i, f, ref) else each(u8, d, i, f, ref);
         if (!go) break;
@@ -376,7 +431,7 @@ fn devInfo(comptime C: type, d: *const Device, p: *anyopaque) HR {
     var x: T = undefined;
     const want = @as(*align(1) const u32, @ptrCast(p)).*;
     x.dwSize = want;
-    instanceOf(C, d.kind.?, d.v8, &x);
+    instanceOf(C, .{ .kind = d.kind.?, .pad = d.pad }, d.v8, &x);
     @memcpy(@as([*]u8, @ptrCast(p))[0..want], std.mem.asBytes(&x)[0..want]);
     return core.DI_OK;
 }
@@ -404,7 +459,7 @@ fn SetDataFormat(self: *Iface, fmt: ?*const objects.DIDATAFORMAT) callconv(cc) H
     if (d.acquired) return core.DIERR_ACQUIRED;
     if (f.dwSize != @sizeOf(objects.DIDATAFORMAT) or f.dwObjSize != @sizeOf(objects.DIOBJECTDATAFORMAT)) return core.DIERR_INVALIDPARAM;
     if (f.dwDataSize % 4 != 0 or f.dwDataSize > 65536) return core.DIERR_INVALIDPARAM;
-    const l = objects.list(d.kind.?);
+    const l = d.list();
     var map: [objects.keyboard.len]u32 = undefined;
     @memset(map[0..l.len], unmapped);
     const objs = if (f.dwNumObjs > 0) (f.rgodf orelse return core.DIERR_INVALIDPARAM)[0..f.dwNumObjs] else &[_]objects.DIOBJECTDATAFORMAT{};
@@ -420,7 +475,7 @@ fn SetDataFormat(self: *Iface, fmt: ?*const objects.DIDATAFORMAT) callconv(cc) H
             if (x.dwType & objects.DIDFT_OPTIONAL != 0) continue;
             return core.DIERR_INVALIDPARAM;
         };
-        const width: u32 = if (l[i].isAxis()) 4 else 1;
+        const width: u32 = if (l[i].kind & objects.DIDFT_BUTTON == 0) 4 else 1;
         if (x.dwOfs + width > f.dwDataSize or (width == 4 and x.dwOfs % 4 != 0)) return core.DIERR_INVALIDPARAM;
         map[i] = x.dwOfs;
     }
@@ -445,7 +500,7 @@ fn SetCooperativeLevel(self: *Iface, hwnd: HWND, level: u32) callconv(cc) HR {
     if (fg == 0 or fg == DISCL_FOREGROUND | DISCL_BACKGROUND) return core.DIERR_INVALIDPARAM;
     if (level & ~@as(u32, 0x1F) != 0) return core.DIERR_INVALIDPARAM;
     // background exclusive: Windows' keyboard and mouse refuse it:
-    if (ex == DISCL_EXCLUSIVE and fg == DISCL_BACKGROUND) return core.DIERR_UNSUPPORTED;
+    if (d.kind != .joystick and ex == DISCL_EXCLUSIVE and fg == DISCL_BACKGROUND) return core.DIERR_UNSUPPORTED;
     if (d.acquired) return core.DIERR_ACQUIRED;
     // a window of the program's for the foreground and exclusive;
     // background nonexclusive takes any, none too:
@@ -476,13 +531,18 @@ fn Acquire(self: *Iface) callconv(cc) HR {
     if (!d.formatted) return core.DIERR_INVALIDPARAM;
     if (d.acquired) return core.DI_NOEFFECT;
     if (!foreground(d)) return core.DIERR_OTHERAPPHASPRIO;
+    const p = if (d.kind == .joystick) (pads.find(d.pad) orelse return core.DIERR_UNPLUGGED).pad else null;
     core.lock();
     // one exclusive device of a kind at a time:
     var it = devices;
-    while (it) |x| : (it = x.next) if (x != d and x.kind == d.kind and x.acquired and exclusive(x) and exclusive(d)) {
+    while (it) |x| : (it = x.next) if (x != d and x.kind == d.kind and std.meta.eql(x.pad, d.pad) and x.acquired and exclusive(x) and exclusive(d)) {
         core.unlock();
         return core.DIERR_OTHERAPPHASPRIO;
     };
+    if (p) |*now| {
+        for (d.parts, d.values[0..d.parts.len]) |o, *v| v.* = pads.value(now, o, &d.axes);
+        d.told = d.values;
+    }
     d.acquired = true;
     d.delta = .{ 0, 0, 0 };
     d.head = 0;
@@ -530,6 +590,30 @@ fn check(self: *Iface) HR {
     return core.DI_OK;
 }
 
+// Polls a gamepad: each changed value becomes an event
+fn look(self: *Iface) HR {
+    const d = of(self);
+    if (d.kind != .joystick) return core.DI_OK;
+    const p = pads.find(d.pad) orelse {
+        _ = Unacquire(self);
+        return core.DIERR_INPUTLOST;
+    };
+    const now: u32 = @truncate(zdos.millis());
+    core.lock();
+    defer core.unlock();
+    sequence +%= 1;
+    var changed = false;
+    for (d.parts, d.values[0..d.parts.len], 0..) |o, *was, i| {
+        const v = pads.value(&p.pad, o, &d.axes);
+        if (v == was.*) continue;
+        push(d, i, if (o.isAxis() and !d.abs) v -% was.* else v, now);
+        was.* = v;
+        changed = true;
+    }
+    if (changed) notify(d);
+    return core.DI_OK;
+}
+
 // THE DATA
 
 fn GetDeviceState(self: *Iface, n: u32, data: P) callconv(cc) HR {
@@ -538,14 +622,21 @@ fn GetDeviceState(self: *Iface, n: u32, data: P) callconv(cc) HR {
     const d = of(self);
     const out: [*]u8 = @ptrCast(data orelse return core.E_POINTER);
     if (n != d.size) return core.DIERR_INVALIDPARAM;
+    const seen = look(self);
+    if (seen != core.DI_OK) return seen;
     @memset(out[0..n], 0);
+    // missing hats read centered:
+    if (d.kind == .joystick and n >= 80) @memset(out[32..48], 0xFF);
     core.lock();
     defer core.unlock();
-    const l = objects.list(d.kind.?);
+    const l = d.list();
     for (l, 0..) |o, i| {
         const at = d.map[i];
         if (at == unmapped) continue;
-        if (d.kind == .keyboard) {
+        if (d.kind == .joystick) {
+            const v = if (o.isAxis() and !d.abs) d.values[i] -% d.told[i] else d.values[i];
+            if (o.kind & objects.DIDFT_BUTTON != 0) out[at] = @truncate(v) else std.mem.writeInt(u32, out[at..][0..4], v, .little);
+        } else if (d.kind == .keyboard) {
             out[at] = if (keys_down[i]) 0x80 else 0;
         } else if (o.isAxis()) {
             const v = if (d.abs) d.pos[i] else d.delta[i];
@@ -555,6 +646,7 @@ fn GetDeviceState(self: *Iface, n: u32, data: P) callconv(cc) HR {
         }
     }
     d.delta = .{ 0, 0, 0 };
+    d.told = d.values;
     return core.DI_OK;
 }
 
@@ -566,7 +658,8 @@ fn GetDeviceData(self: *Iface, size: u32, data: P, inout: ?*u32, flags: u32) cal
     if (size != 16 and size != 16 + @sizeOf(usize)) return core.DIERR_INVALIDPARAM;
     if (flags & ~@as(u32, DIGDD_PEEK) != 0) return core.DIERR_INVALIDPARAM;
     if (d.buf.len == 0) return core.DIERR_NOTBUFFERED;
-    const r = check(self);
+    var r = check(self);
+    if (r == core.DI_OK) r = look(self);
     if (r != core.DI_OK) return r;
     core.lock();
     defer core.unlock();
@@ -601,12 +694,13 @@ fn SetEventNotification(self: *Iface, h: HANDLE) callconv(cc) HR {
     core.lock();
     d.event = h;
     core.unlock();
-    return core.DI_OK;
+    return if (d.kind == .joystick) core.DI_POLLEDDEVICE else core.DI_OK;
 }
 
 fn Poll(self: *Iface) callconv(cc) HR {
     const r = check(self);
     if (r != core.DI_OK) return r;
+    if (of(self).kind == .joystick) return look(self);
     // keyboard and mouse: interrupt driven, nothing to poll:
     return core.DI_NOEFFECT;
 }
@@ -617,12 +711,19 @@ const DIPROP_BUFFERSIZE = 1;
 const DIPROP_AXISMODE = 2;
 const DIPROP_GRANULARITY = 3;
 const DIPROP_RANGE = 4;
+const DIPROP_DEADZONE = 5;
+const DIPROP_SATURATION = 6;
+const DIPROP_CALIBRATIONMODE = 10;
 const DIPROP_GUIDANDPATH = 12;
 const DIPROP_INSTANCENAME = 13;
 const DIPROP_PRODUCTNAME = 14;
+const DIPROP_JOYSTICKID = 15;
+const DIPROP_PHYSICALRANGE = 18;
+const DIPROP_LOGICALRANGE = 19;
 const DIPROP_KEYNAME = 20;
 const DIPROP_APPDATA = 22;
 const DIPROP_SCANCODE = 23;
+const DIPROP_VIDPID = 24;
 const DIPROP_USERNAME = 25;
 const DIPROPRANGE_NOMIN: u32 = 0x80000000;
 const DIPROPRANGE_NOMAX: u32 = 0x7FFFFFFF;
@@ -640,6 +741,11 @@ fn putWide(out: [*]u8, s: []const u8) void {
     const o: [*]align(1) u16 = @ptrCast(out);
     for (s, 0..) |c, i| o[i] = c;
     o[s.len] = 0;
+}
+
+// Axis index (0-7) of gamepad object i
+fn axisOf(d: *const Device, i: usize) usize {
+    return d.parts[i].kind >> 8 & 7;
 }
 
 fn GetProperty(self: *Iface, prop: usize, hp: ?*objects.DIPROPHEADER) callconv(cc) HR {
@@ -662,19 +768,27 @@ fn GetProperty(self: *Iface, prop: usize, hp: ?*objects.DIPROPHEADER) callconv(c
         DIPROP_GRANULARITY => {
             if (!header(h, dword_size)) return core.DIERR_INVALIDPARAM;
             const i = if (f == .obj) f.obj else return core.DIERR_INVALIDPARAM;
-            if (!objects.list(d.kind.?)[i].isAxis()) return core.DIERR_UNSUPPORTED;
-            words[0] = if (i == 2) 120 else 1;
+            if (!d.list()[i].isAxis()) return core.DIERR_UNSUPPORTED;
+            words[0] = if (d.kind == .mouse and i == 2) 120 else 1;
         },
-        DIPROP_RANGE => {
+        DIPROP_RANGE, DIPROP_PHYSICALRANGE, DIPROP_LOGICALRANGE => {
             if (!header(h, range_size)) return core.DIERR_INVALIDPARAM;
             const i = if (f == .obj) f.obj else return core.DIERR_INVALIDPARAM;
-            if (!objects.list(d.kind.?)[i].isAxis()) return core.DIERR_UNSUPPORTED;
+            if (!d.list()[i].isAxis()) return core.DIERR_UNSUPPORTED;
+            if (d.kind == .joystick) {
+                const x = d.axes[axisOf(d, i)];
+                const whole = prop != DIPROP_RANGE;
+                words[0] = @bitCast(if (whole) -32767 else x.min);
+                words[1] = @bitCast(if (whole) 32767 else x.max);
+                return core.DI_OK;
+            }
             words[0] = DIPROPRANGE_NOMIN;
             words[1] = DIPROPRANGE_NOMAX;
         },
         DIPROP_INSTANCENAME, DIPROP_PRODUCTNAME => {
             if (!header(h, string_size) or f != .device) return core.DIERR_INVALIDPARAM;
-            putWide(body, if (d.kind == .mouse) "Mouse" else "Keyboard");
+            var text: [48]u8 = undefined;
+            putWide(body, nameOf(d, &text));
         },
         DIPROP_USERNAME => {
             if (!header(h, string_size) or f != .device) return core.DIERR_INVALIDPARAM;
@@ -683,9 +797,34 @@ fn GetProperty(self: *Iface, prop: usize, hp: ?*objects.DIPROPHEADER) callconv(c
         },
         DIPROP_GUIDANDPATH => {
             if (!header(h, path_size) or f != .device) return core.DIERR_INVALIDPARAM;
+            if (d.kind == .joystick) {
+                @memcpy(body[0..16], std.mem.asBytes(&core.GUID_HidClass));
+                // IG_ marks an XInput pad, as on Windows:
+                const p = pads.find(d.pad) orelse return core.DIERR_UNPLUGGED;
+                var b: [64]u8 = undefined;
+                putWide(body + 16, std.fmt.bufPrint(&b, "\\\\?\\HID#VID_{X:0>4}&PID_{X:0>4}{s}#{d}", .{ d.pad.vendor, d.pad.product, if (p.pad.xbox) "&IG_00" else "", d.pad.nth }) catch unreachable);
+                return core.DI_OK;
+            }
             const g = if (d.kind == .mouse) core.GUID_MouseClass else core.GUID_KeyboardClass;
             @memcpy(body[0..16], std.mem.asBytes(&g));
             putWide(body + 16, if (d.kind == .mouse) "\\\\?\\ZDOS#Mouse#0" else "\\\\?\\ZDOS#Keyboard#0");
+        },
+        DIPROP_DEADZONE, DIPROP_SATURATION => {
+            if (d.kind != .joystick) return core.DIERR_UNSUPPORTED;
+            if (!header(h, dword_size)) return core.DIERR_INVALIDPARAM;
+            const i = if (f == .obj) f.obj else return core.DIERR_INVALIDPARAM;
+            if (!d.parts[i].isAxis()) return core.DIERR_UNSUPPORTED;
+            const x = d.axes[axisOf(d, i)];
+            words[0] = if (prop == DIPROP_DEADZONE) x.dead else x.full;
+        },
+        DIPROP_JOYSTICKID, DIPROP_VIDPID, DIPROP_CALIBRATIONMODE => {
+            if (d.kind != .joystick) return core.DIERR_UNSUPPORTED;
+            if (!header(h, dword_size) or f != .device) return core.DIERR_INVALIDPARAM;
+            words[0] = switch (prop) {
+                DIPROP_JOYSTICKID => (pads.find(d.pad) orelse return core.DIERR_UNPLUGGED).index,
+                DIPROP_VIDPID => pads.product(d.pad).Data1,
+                else => d.mode,
+            };
         },
         DIPROP_KEYNAME, DIPROP_SCANCODE => {
             if (d.kind != .keyboard) return core.DIERR_UNSUPPORTED;
@@ -735,10 +874,35 @@ fn SetProperty(self: *Iface, prop: usize, hp: ?*const objects.DIPROPHEADER) call
         },
         DIPROP_AXISMODE => {
             if (!header(h, dword_size) or f != .device) return core.DIERR_INVALIDPARAM;
-            if (d.kind != .mouse) return core.DIERR_UNSUPPORTED;
+            if (d.kind == .keyboard) return core.DIERR_UNSUPPORTED;
             if (d.acquired) return core.DIERR_ACQUIRED;
             if (v > 1) return core.DIERR_INVALIDPARAM;
             d.abs = v == 0;
+        },
+        DIPROP_RANGE, DIPROP_DEADZONE, DIPROP_SATURATION => {
+            if (d.kind != .joystick) return core.DIERR_UNSUPPORTED;
+            if (!header(h, if (prop == DIPROP_RANGE) range_size else dword_size)) return core.DIERR_INVALIDPARAM;
+            if (f == .obj and !d.parts[f.obj].isAxis()) return core.DIERR_UNSUPPORTED;
+            if (prop != DIPROP_RANGE and v > 10000) return core.DIERR_INVALIDPARAM;
+            const top = if (prop == DIPROP_RANGE) std.mem.readInt(i32, body[4..8], .little) else 0;
+            if (prop == DIPROP_RANGE and @as(i32, @bitCast(v)) > top) return core.DIERR_INVALIDPARAM;
+            if (d.acquired) return core.DIERR_ACQUIRED;
+            for (&d.axes, 0..) |*x, n| {
+                if (f == .obj and axisOf(d, f.obj) != n) continue;
+                switch (prop) {
+                    DIPROP_RANGE => {
+                        x.min = @bitCast(v);
+                        x.max = top;
+                    },
+                    DIPROP_DEADZONE => x.dead = v,
+                    else => x.full = v,
+                }
+            }
+        },
+        DIPROP_CALIBRATIONMODE => {
+            if (d.kind != .joystick) return core.DIERR_UNSUPPORTED;
+            if (!header(h, dword_size) or f != .device or v > 1) return core.DIERR_INVALIDPARAM;
+            d.mode = v;
         },
         DIPROP_APPDATA => {
             if (!header(h, pointer_size)) return core.DIERR_INVALIDPARAM;
@@ -747,7 +911,7 @@ fn SetProperty(self: *Iface, prop: usize, hp: ?*const objects.DIPROPHEADER) call
             d.app[i] = std.mem.readInt(usize, body[0..@sizeOf(usize)], .little);
         },
         DIPROP_INSTANCENAME => return core.DI_NOEFFECT,
-        DIPROP_GRANULARITY, DIPROP_GUIDANDPATH, DIPROP_PRODUCTNAME, DIPROP_KEYNAME, DIPROP_SCANCODE => return core.DIERR_READONLY,
+        DIPROP_GRANULARITY, DIPROP_GUIDANDPATH, DIPROP_PRODUCTNAME, DIPROP_JOYSTICKID, DIPROP_PHYSICALRANGE, DIPROP_LOGICALRANGE, DIPROP_VIDPID, DIPROP_KEYNAME, DIPROP_SCANCODE => return core.DIERR_READONLY,
         else => return core.DIERR_UNSUPPORTED,
     }
     return core.DI_OK;
@@ -768,16 +932,16 @@ fn Initialize(self: *Iface, _: HANDLE, ver: u32, id: ?*const GUID) callconv(cc) 
     if (d.v8 and ver < 0x800) return core.DIERR_OLDDIRECTINPUTVERSION;
     if (d.v8 and ver > 0x800) return core.DIERR_BETADIRECTINPUTVERSION;
     if (!d.v8 and ver > 0x700) return core.DIERR_BETADIRECTINPUTVERSION;
-    const k = kindOf(id) orelse return core.DIERR_DEVICENOTREG;
-    if (d.kind) |have| return if (have == k) core.S_FALSE else core.DIERR_INVALIDPARAM;
+    const k = named(id) orelse return core.DIERR_DEVICENOTREG;
+    if (d.kind) |have| return if (have == k.kind and std.meta.eql(d.pad, k.pad)) core.S_FALSE else core.DIERR_INVALIDPARAM;
     d.version = ver;
     return if (setUp(d, k)) core.DI_OK else core.DIERR_OUTOFMEMORY;
 }
 
-pub fn kindOf(id: ?*const GUID) ?Kind {
-    if (core.same(id, core.GUID_SysKeyboard) or core.same(id, core.GUID_SysKeyboardEm) or core.same(id, core.GUID_SysKeyboardEm2)) return .keyboard;
-    if (core.same(id, core.GUID_SysMouse) or core.same(id, core.GUID_SysMouseEm) or core.same(id, core.GUID_SysMouseEm2)) return .mouse;
-    return null;
+pub fn named(id: ?*const GUID) ?Which {
+    if (core.same(id, core.GUID_SysKeyboard) or core.same(id, core.GUID_SysKeyboardEm) or core.same(id, core.GUID_SysKeyboardEm2)) return .{ .kind = .keyboard };
+    if (core.same(id, core.GUID_SysMouse) or core.same(id, core.GUID_SysMouseEm) or core.same(id, core.GUID_SysMouseEm2)) return .{ .kind = .mouse };
+    return .{ .kind = .joystick, .pad = pads.named(id) orelse return null };
 }
 
 fn CreateEffect(self: *Iface, _: ?*const GUID, _: P, out: ?*P, _: P) callconv(cc) HR {

@@ -13,6 +13,7 @@ The hardware ZDOS drives itself, on the metal editions (x86-64, ARM64, RISC-V) a
 [xHCI](#xhci)  
 [USB keyboard](#usb-keyboard)  
 [USB mouse](#usb-mouse)  
+[USB gamepads](#usb-gamepads)  
 [USB mass storage](#usb-mass-storage)  
 [USB serial](#usb-serial)  
 [USB audio](#usb-audio)  
@@ -77,6 +78,10 @@ HID keyboards in the boot protocol, with their LEDs, built into the kernel; the 
 ### USB mouse
 
 HID mice with up to 5 buttons and a wheel, read through their report descriptor, built into the kernel; mice whose descriptor can't be read fall back to the boot protocol (usually without the wheel).
+
+### USB gamepads
+
+HID gamepads and joysticks, and Xbox 360 pads, built into the kernel, metal editions only. Programs read them with `gamepad()` ([API](API.md#system-functions-systemzig)); Windows programs through DINPUT, XINPUT, or WINMM; SDL programs as joysticks.
 
 ### USB mass storage
 

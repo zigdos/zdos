@@ -844,6 +844,22 @@ typedef struct {
     zdos_reserved reserved_disks[2];
 } zdos_disks_api;
 
+/* A gamepad. Axes from -32767 to 32767.
+   HID pads: X, Y, Z, RX, RY, RZ, slider, dial.
+   Xbox pads: left X, Y, trigger; right X, Y, trigger. */
+typedef struct {
+    int16_t axes[8];
+    uint32_t buttons;
+    int32_t hat; /* 1/100 degree clockwise from up; -1: none */
+    uint16_t vendor, product; /* USB IDs */
+    uint8_t has_axes; /* bit i: axes[i] present */
+    uint8_t button_count;
+    bool has_hat;
+    /* Xbox: buttons A, B, X, Y, LB, RB, Back, Start, Guide, LS, RS */
+    bool xbox;
+    char name[48];
+} zdos_gamepad;
+
 /* Keyboard layouts (group "keyb") */
 typedef struct {
     uintptr_t slots;
@@ -860,7 +876,10 @@ typedef struct {
     /* The first becomes active unless the active one stays loaded.
        INVALID_ARGUMENT for an unknown name or an empty list. */
     bool (ZDOS_CALL *set_loaded)(const char *list, size_t len);
-    zdos_reserved reserved_keyb[2];
+    /* Gamepads and joysticks: the index-th pad, current state; false
+       with NOT_FOUND past the last */
+    bool (ZDOS_CALL *gamepad)(uint32_t index, zdos_gamepad *out);
+    zdos_reserved reserved_keyb[1];
 } zdos_keyb_api;
 
 /* A task, as tasks->info describes it */

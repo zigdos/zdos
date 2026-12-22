@@ -7,7 +7,7 @@ CFLAGS ?= -O2
 
 DIRS = src src/atomic src/audio src/audio/zdos src/audio/disk src/audio/dummy src/cpuinfo \
 	src/events src/file src/filesystem/zdos src/haptic src/haptic/dummy src/hidapi \
-	src/joystick src/joystick/dummy src/loadso/dummy src/locale src/locale/dummy \
+	src/joystick src/joystick/zdos src/loadso/dummy src/locale src/locale/dummy \
 	src/misc src/misc/dummy src/power src/render src/render/software src/sensor \
 	src/sensor/dummy src/stdlib src/libm src/thread src/thread/pthread src/timer \
 	src/timer/zdos src/video src/video/dummy src/video/yuv2rgb src/video/zdos

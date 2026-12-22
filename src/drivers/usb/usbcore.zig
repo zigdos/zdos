@@ -6,6 +6,7 @@ const std = @import("std");
 pub const xhci = @import("xhci.zig");
 pub const mouse = @import("usbmouse.zig");
 pub const keyboard = @import("usbkbd.zig");
+pub const gamepad = @import("usbpad.zig");
 pub const storage = @import("usbstorage.zig");
 pub const serial = @import("usbserial.zig");
 pub const audio = @import("usbaudio.zig");
@@ -14,6 +15,7 @@ pub const AttachedDeviceType = enum {
     none,
     mouse,
     keyboard,
+    gamepad,
     storage,
     serial,
     sound,
@@ -27,6 +29,7 @@ pub const InterfaceDriverInstance = union(AttachedDeviceType) {
     none: void,
     mouse: mouse.UsbMouseDriver,
     keyboard: keyboard.UsbKeyboardDriver,
+    gamepad: gamepad.UsbPadDriver,
     storage: storage.UsbStorageDriver,
     serial: serial.UsbSerialDriver,
     sound: audio.Device,
@@ -335,6 +338,11 @@ pub const UsbCoreManager = struct {
             k.on_key_event = on_key_event;
             tracker.interfaces[idx] = .{ .keyboard = k };
             tracker.device_type = .keyboard;
+        } else if ((c == 3 and sub == 0 and !hasInput(tracker)) or (c == 0xFF and sub == 0x5D and proto == 1)) {
+            // HID or Xbox 360 (class FFh, subclass 5Dh);
+            // setUpPad drops HID devices that are no pads:
+            tracker.interfaces[idx] = .{ .gamepad = .{ .slot_id = slot_id, .xbox = c != 3 } };
+            tracker.device_type = .gamepad;
         } else if (c == 0x08 and sub == 0x06 and proto == 0x50) { // mass storage, SCSI, bulk-only transport
             tracker.interfaces[idx] = .{ .storage = storage.UsbStorageDriver.init(slot_id) };
             tracker.device_type = .storage;
@@ -355,6 +363,16 @@ pub const UsbCoreManager = struct {
         tracker.interface_count += 1;
         if (tracker.interface_count > 1) tracker.device_type = .composite;
         return idx;
+    }
+
+    /// Already a keyboard, mouse, or gamepad: further HID
+    /// interfaces are media keys and the like
+    fn hasInput(tracker: *const DeviceSlotTracker) bool {
+        for (tracker.interfaces[0..tracker.interface_count]) |*i| switch (i.*) {
+            .keyboard, .mouse, .gamepad => return true,
+            else => {},
+        };
+        return false;
     }
 
     /// Enumerate an already-addressed device (Enable Slot +
@@ -439,6 +457,9 @@ pub const UsbCoreManager = struct {
                         .mouse => |*m_drv| if (len >= 9 and cfg[off + 6] == 0x22) {
                             m_drv.report_desc_len = rd16(cfg, off + 7);
                         },
+                        .gamepad => |*g| if (len >= 9 and cfg[off + 6] == 0x22) {
+                            g.report_desc_len = rd16(cfg, off + 7);
+                        },
                         else => {},
                     }
                 },
@@ -459,6 +480,17 @@ pub const UsbCoreManager = struct {
                         const is_bulk = (ep.attributes & 3) == 2;
 
                         switch (tracker.interfaces[idx]) {
+                            .gamepad => |*g| {
+                                if (is_interrupt and is_in and tracker.endpoint_dci[idx] == 0 and n_setups < setups.len) {
+                                    g.endpoint_id = dci;
+                                    g.max_packet_size = mps;
+                                    tracker.endpoint_addresses[idx] = ep.endpoint_address;
+                                    tracker.endpoint_types[idx] = ep.attributes & 3;
+                                    tracker.endpoint_dci[idx] = dci;
+                                    setups[n_setups] = .{ .dci = dci, .ep_type = xhci.xhciEndpointType(ep.attributes, true), .max_packet_size = mps, .interval = xhci.endpointInterval(tracker.speed, ep.attributes, ep.interval) };
+                                    n_setups += 1;
+                                }
+                            },
                             .mouse => |*m_drv| {
                                 if (is_interrupt and is_in and tracker.endpoint_dci[idx] == 0 and n_setups < setups.len) {
                                     const pi = mouse.InterfaceDescriptor{
@@ -592,6 +624,19 @@ pub const UsbCoreManager = struct {
                     self.executeControlTransfer(driver, slot_id, 0x21, 0x0A, 0, iface_no, null, 0) catch {};
                     try m_drv.queueAll(driver);
                 },
+                .gamepad => |*g| {
+                    if (tracker.endpoint_dci[i] == 0) continue;
+                    if (!g.xbox and !self.setUpPad(driver, slot_id, iface_no, g)) {
+                        tracker.interfaces[i] = .{ .none = {} };
+                        tracker.endpoint_dci[i] = 0;
+                        if (tracker.interface_count == 1) {
+                            tracker.interface_count = 0;
+                            tracker.device_type = .none;
+                        }
+                        continue;
+                    }
+                    try g.queueAll(driver);
+                },
                 .storage => |*s_drv| {
                     if (tracker.endpoint_dci[i] == 0) continue;
                     // A card reader with no media fails here; that must
@@ -637,6 +682,17 @@ pub const UsbCoreManager = struct {
         // Report protocol is the default after the
         // port reset, so a stall changes nothing
         self.executeControlTransfer(driver, slot_id, 0x21, 0x0B, @intFromBool(report_protocol), iface_no, null, 0) catch {};
+    }
+
+    /// Parses the report descriptor, sends SET_IDLE;
+    /// false: no gamepad
+    fn setUpPad(self: *UsbCoreManager, driver: *xhci.XhciDriver, slot_id: u8, iface_no: u16, g: *gamepad.UsbPadDriver) bool {
+        var desc: [1024]u8 align(8) = [_]u8{0} ** 1024;
+        const want: u16 = if (g.report_desc_len != 0) @min(g.report_desc_len, desc.len) else desc.len;
+        self.executeControlTransfer(driver, slot_id, 0x81, 0x06, 0x2200, iface_no, &desc, want) catch return false;
+        g.layout = gamepad.parseReportDescriptor(desc[0..want]) orelse return false;
+        self.executeControlTransfer(driver, slot_id, 0x21, 0x0A, 0, iface_no, null, 0) catch {};
+        return true;
     }
 
     /// wMaxPacketSize of the OUT endpoint with this DCI
@@ -699,6 +755,10 @@ pub const UsbCoreManager = struct {
                         m.on_zdos_mouse = on_mouse;
                         m.processInterruptPacket();
                         m.queueInterruptTransfer(driver) catch {};
+                    },
+                    .gamepad => |*g| while (driver.takeInputEvent(slot, dci)) {
+                        g.processInterruptPacket();
+                        g.queueInterruptTransfer(driver) catch {};
                     },
                     .serial => |*sd| while (driver.takeInputEvent(slot, dci)) {
                         if (sd.buf == serial.UsbSerialDriver.none) continue;
@@ -764,6 +824,16 @@ pub const UsbCoreManager = struct {
                         driver.irq_count[slot_id][dci] = 0;
                         driver.irq_mask[slot_id] &= ~(@as(u32, 1) << @as(u5, @intCast(dci)));
                         m_drv.queueAll(driver) catch {};
+                    }
+                },
+                .gamepad => |*g| {
+                    if (ok) {
+                        g.processInterruptPacket();
+                        g.queueInterruptTransfer(driver) catch {};
+                    } else {
+                        driver.irq_count[slot_id][dci] = 0;
+                        driver.irq_mask[slot_id] &= ~(@as(u32, 1) << @as(u5, @intCast(dci)));
+                        g.queueAll(driver) catch {};
                     }
                 },
                 .serial => |*sd| {

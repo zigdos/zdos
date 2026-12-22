@@ -567,6 +567,11 @@ pub const usb_serial = if (has_usb_serial) struct {
     pub const watch = b.watch;
 } else struct {};
 
+// The index-th gamepad; none without ZDOS USB drivers
+pub fn gamepad(index: u32, out: *@import("kernel/abi.zig").Gamepad) bool {
+    return if (comptime @hasDecl(backend, "gamepad")) backend.gamepad(index, out) else false;
+}
+
 // USB sound (metal; kernel/usbsound.zig). The hot-plug
 // task calls service; the rest don't wait for the controller.
 pub const has_usb_audio = @hasDecl(backend, "usb_audio");

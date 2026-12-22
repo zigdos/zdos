@@ -69,6 +69,7 @@ pub const legacy_api = @import("win32/legacy_api.zig");
 pub const oleaut_api = @import("win32/oleaut_api.zig");
 pub const shlwapi_api = @import("win32/shlwapi_api.zig");
 pub const winmm_api = @import("win32/winmm_api.zig");
+pub const win32_pad = @import("win32/pad.zig");
 pub const wininet_api = @import("win32/wininet_api.zig");
 pub const gdiplus_api = @import("win32/gdiplus_api.zig");
 pub const dinput_api = @import("win32/dinput_api.zig");

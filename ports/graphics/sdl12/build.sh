@@ -5,7 +5,7 @@
 source "$(dirname "$0")/../../common.sh"
 PORT=$ZIGDOS/ports/graphics/sdl12
 BUILD=${SDL12_BUILD:-$ZIGDOS/build/sdl12}
-SOURCES="SDL_zdos SDL_zdosvideo SDL_zdosevents SDL_zdosaudio"
+SOURCES="SDL_zdos SDL_zdosvideo SDL_zdosevents SDL_zdosaudio SDL_zdosjoystick"
 
 for arch in $(arches "$@"); do
     select_arch "$arch"

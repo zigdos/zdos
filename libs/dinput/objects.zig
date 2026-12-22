@@ -5,7 +5,7 @@ const std = @import("std");
 const core = @import("../dinput.zig");
 const GUID = core.GUID;
 
-pub const Kind = enum { keyboard, mouse };
+pub const Kind = enum { keyboard, mouse, joystick };
 
 // DIDFT_: an object's type and instance
 pub const DIDFT_RELAXIS: u32 = 0x1;
@@ -130,14 +130,7 @@ pub fn list(k: Kind) []const Obj {
     return switch (k) {
         .keyboard => &keyboard,
         .mouse => &mouse,
-    };
-}
-
-// The device's own data size (256 keys, DIMOUSESTATE2)
-pub fn ownSize(k: Kind) u32 {
-    return switch (k) {
-        .keyboard => 256,
-        .mouse => 20,
+        .joystick => unreachable, // per pad (pads.zig)
     };
 }
 

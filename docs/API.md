@@ -201,6 +201,7 @@ For command interpreters and system tools. Zig programs import `apps/zdos/system
 - `driveLocation`, `driveSectors`, `driveRead`, `driveWrite`, `driveChanged` (C: `drives->location`, `sectors`, `read`, `write`, `changed`): a drive's volume by sector, counted from its start, for the disk tools (root only).
 - `syncDrive(letter)`, `syncDisk(index)` (C: `drives->sync`, `disks->sync`): write out what ZDOS still holds for it in memory, before a tool reads or writes its sectors itself (CHKDSK, CHKMFS, CHKEXT2, FORMAT).
 - Keyboard layouts (C: group `keyb`): `keybCount()`, `keybName(index, buf)` (two letters), `keybActive()`, `keybSetActive(index)` (it must be loaded), `keybLoaded(buf)` (`EN,ES,FR` in switching order), `keybSetLoaded(list)`, as `KEYB` uses them.
+- Gamepads (C: group `keyb`): `gamepad(index)` gives the index-th pad plugged in as it is now: axes, buttons, hat, which ones it has, USB IDs, and name; null past the last; metal editions only. Xbox pads: left stick X and Y, triggers Z and RZ, right stick RX and RY.
 
 `zdos.zig` also gives the raw groups (`zdos.table()`, e.g. `zdos.table().gfx.begin`), `zdos.check(ok)` and `zdos.lastError()`, which `system.zig` and `gfx.zig` build on.
 

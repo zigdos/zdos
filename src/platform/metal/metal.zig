@@ -59,6 +59,7 @@ pub const serial = @import("serial.zig");
 // USB serial adapters as COM ports (kernel/comports.zig)
 pub const usb_serial = @import("usbserial.zig");
 pub const usb_audio = @import("usbaudio.zig");
+pub const gamepad = usb.gamepad;
 
 pub const name = "METAL";
 pub const config = @import("config.zig");

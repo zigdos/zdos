@@ -133,7 +133,7 @@
    one, ZDOS would hand it to the program as a key) */
 
 /* Subsystems */
-#define SDL_JOYSTICK_DISABLED 1
+#define SDL_JOYSTICK_ZDOS 1
 #define SDL_HAPTIC_DISABLED 1
 #define SDL_HIDAPI_DISABLED 1
 #define SDL_SENSOR_DISABLED 1
