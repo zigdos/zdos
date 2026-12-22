@@ -28,6 +28,8 @@ IPV4=DHCP
 
 `NETPOLLED=true`: the cards are polled every 2 ms instead of interrupting, on every edition (default `false`: interrupts where card and platform have them; UEFI's cards are always polled).
 
+`SOCKETS=N`: how many sockets programs may have open in all, TCP or UDP, listening or connected (16-4096, default 256), about 1.2 KB each, allocated at boot.
+
 `DNS=` names up to 8 DNS servers, separated by commas; they replace DHCP's. `\CONF\HOSTS.CFG` (`ADDRESS NAME [ALIASES]` per line, `#` comments) is looked up before DNS; it is read at startup (the first 8 KiB).
 
 ### Several cards

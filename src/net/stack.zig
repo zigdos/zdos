@@ -15,6 +15,7 @@ const arch_z = @import("lwip/arch.zig");
 const err_z = @import("lwip/err.zig");
 const def_z = @import("lwip/core/def.zig");
 const pbuf_z = @import("lwip/core/pbuf.zig");
+const memp_z = @import("lwip/core/memp.zig");
 const netif_z = @import("lwip/core/netif.zig");
 const ip_z = @import("lwip/core/ip.zig");
 const ip_addr_z = @import("lwip/core/ip_addr.zig");
@@ -24,6 +25,7 @@ const raw_z = @import("lwip/core/raw.zig");
 const udp_z = @import("lwip/core/udp.zig");
 const tcp_z = @import("lwip/core/tcp.zig");
 const tcp_out_z = @import("lwip/core/tcp_out.zig");
+const tcp_in_z = @import("lwip/core/tcp_in.zig");
 const dns_z = @import("lwip/core/dns.zig");
 const inet_chksum_z = @import("lwip/core/inet_chksum.zig");
 const ip4_addr_z = @import("lwip/core/ipv4/ip4_addr.zig");
@@ -241,6 +243,7 @@ fn statusChanged(n: *netif_z.netif) void {
 
 pub fn start(dns: *const [8]u32, forward: bool) void {
     init_z.lwip_init();
+    tcp_in_z.listen_full = listenFull;
     var i: u8 = 0;
     while (i < opt_z.DNS_MAX_SERVERS) : (i += 1) {
         ip4_addr_z.ip4_addr_set_u32(&static_dns[i], dns[i]);
@@ -314,6 +317,7 @@ pub fn input(card: i32, frame: [*]const u8, len: usize) void {
 
 pub fn timers() void {
     timeouts_z.sys_check_timeouts();
+    wakeStarved();
 }
 
 // Whether lwIP sent itself packets (lo, an interface's own address)
@@ -826,8 +830,9 @@ pub fn arpClear() void {
 
 // SOCKETS
 
-const SOCKETS = 64;
-const ACCEPT_QUEUE = 16;
+pub const default_sockets = 256; // SOCKETS=
+const max_backlog = 128;
+const no_socket = 0xFFFF; // acc_head, acc_next: none
 const DATAGRAMS = 32;
 
 const Datagram = struct {
@@ -851,6 +856,8 @@ pub const Socket = struct {
     reset: bool, // the connection is gone (error, reset, aborted)
     refused: bool, // reset while connecting: nobody listens there
     want_output: bool, // deferring: for flush
+    starved: bool, // no memory for tcp_write: not writable
+    listed: bool, // in flush_list (kept when the slot is reused)
     recved: u32, // deferring: read, the window not yet opened for it
     pcb: extern union {
         tcp: ?*tcp_z.tcp_pcb,
@@ -858,33 +865,98 @@ pub const Socket = struct {
     },
     rx: ?*pbuf_z.pbuf, // TCP: received, not yet read
     rx_off: u16, // read of the first pbuf
-    accepted: [ACCEPT_QUEUE]?*Socket,
-    acc_first: u8,
-    acc_count: u8,
-    backlog: u8,
+    // listening: accepted sockets, linked by acc_next
+    acc_head: u16,
+    acc_tail: u16,
+    acc_count: u16,
+    acc_next: u16,
+    backlog: u16,
     dgrams: [DATAGRAMS]Datagram,
     dg_first: u8,
     dg_count: u8,
 };
 
-var sockets: [SOCKETS]Socket = std.mem.zeroes([SOCKETS]Socket);
+// Allocated once by sizeSockets: sockets, their wait queues,
+// and the indexes of free slots and of slots to flush
+var sockets: []Socket = &.{};
+var socket_waiters: []platform.WaitQueue = &.{};
+var free_sockets: []u16 = &.{};
+var free_count: usize = 0;
+var flush_list: []u16 = &.{};
+var flush_count: usize = 0;
+var starved_count: u32 = 0;
+
+// SOCKETS= (16-4096): sockets, and as many TCP, listening, and
+// UDP pcbs, allocated once at startup, never while running;
+// false: no memory
+pub fn sizeSockets(want: usize) bool {
+    const n: u16 = @intCast(std.math.clamp(want, 16, 4096));
+    const a = std.mem.alignForward;
+    const waiters_at = a(usize, @as(usize, n) * @sizeOf(Socket), 8);
+    const free_at = a(usize, waiters_at + @as(usize, n) * @sizeOf(platform.WaitQueue), 8);
+    const flush_at = free_at + @as(usize, n) * 2;
+    const tcp_at = a(usize, flush_at + @as(usize, n) * 2, 8);
+    const listen_at = a(usize, tcp_at + memp_z.memp_tcp_pcb.bytes(n), 8);
+    const udp_at = a(usize, listen_at + memp_z.memp_tcp_listen.bytes(n), 8);
+    const total = udp_at + memp_z.memp_udp_pcb.bytes(n);
+    const mem = platform.memory.alloc(total) orelse return false;
+    @memset(mem[0..total], 0);
+    sockets = @as([*]Socket, @ptrCast(mem))[0..n];
+    socket_waiters = @as([*]platform.WaitQueue, @ptrCast(@alignCast(mem + waiters_at)))[0..n];
+    for (socket_waiters) |*q| q.* = .{};
+    free_sockets = @as([*]u16, @ptrCast(@alignCast(mem + free_at)))[0..n];
+    for (free_sockets, 0..) |*f, i| f.* = @intCast(n - 1 - i); // the first on top
+    free_count = n;
+    flush_list = @as([*]u16, @ptrCast(@alignCast(mem + flush_at)))[0..n];
+    memp_z.memp_tcp_pcb.give(mem + tcp_at, n);
+    memp_z.memp_tcp_listen.give(mem + listen_at, n);
+    memp_z.memp_udp_pcb.give(mem + udp_at, n);
+    return true;
+}
+
+fn indexOf(s: *const Socket) u16 {
+    return @intCast((@intFromPtr(s) - @intFromPtr(sockets.ptr)) / @sizeOf(Socket));
+}
+
+fn freeSocket(s: *Socket) void {
+    s.used = false;
+    free_sockets[free_count] = indexOf(s);
+    free_count += 1;
+}
+
+// Output for flush (deferring)
+fn wantOutput(s: *Socket) void {
+    s.want_output = true;
+    if (s.listed) return;
+    s.listed = true;
+    flush_list[flush_count] = indexOf(s);
+    flush_count += 1;
+}
+
+// Memory may be free again: starved sockets retry
+fn wakeStarved() void {
+    if (starved_count == 0) return;
+    starved_count = 0;
+    for (sockets) |*s| if (s.used and s.starved) {
+        s.starved = false;
+        net.wake(s);
+    };
+}
 
 // true: sending and window updates wait
 // for flush (on the network core)
 pub var deferring: bool = false;
 
 fn newSocket(kind: u8) ?*Socket {
-    var i: usize = 0;
-    while (i < SOCKETS) : (i += 1) {
-        if (!sockets[i].used) {
-            const s = &sockets[i];
-            arch_z.memset(s, 0, @sizeOf(Socket));
-            s.used = true;
-            s.kind = kind;
-            return s;
-        }
-    }
-    return null;
+    if (free_count == 0) return null;
+    free_count -= 1;
+    const s = &sockets[free_sockets[free_count]];
+    const listed = s.listed; // may still be in flush_list
+    arch_z.memset(s, 0, @sizeOf(Socket));
+    s.listed = listed;
+    s.used = true;
+    s.kind = kind;
+    return s;
 }
 
 // TCP events
@@ -908,7 +980,15 @@ fn tcpSentSome(arg: ?*anyopaque, pcb: *tcp_z.tcp_pcb, len: u16) err_t {
     _ = pcb;
     _ = len;
     net.wake(arg.?);
+    wakeStarved();
     return err_z.ERR_OK;
+}
+
+// Full accept queue: lwIP leaves the connection half open and
+// the client retries
+fn listenFull(arg: ?*anyopaque) bool {
+    const l: *Socket = @ptrCast(@alignCast(arg orelse return false));
+    return l.listening and l.acc_count >= l.backlog;
 }
 
 // The pcb is gone already (lwIP freed it)
@@ -952,7 +1032,10 @@ fn tcpIncoming(arg: ?*anyopaque, pcb: ?*tcp_z.tcp_pcb, err: err_t) err_t {
     s.connected = true;
     s.bound = true;
     tcpEvents(s, pcb.?);
-    l.accepted[(l.acc_first + l.acc_count) % ACCEPT_QUEUE] = s;
+    const i = indexOf(s);
+    s.acc_next = no_socket;
+    if (l.acc_count == 0) l.acc_head = i else sockets[l.acc_tail].acc_next = i;
+    l.acc_tail = i;
     l.acc_count += 1;
     net.wake(l);
     return err_z.ERR_OK;
@@ -994,7 +1077,7 @@ pub fn socketNew(kind: i32) ?*Socket {
         if (s.pcb.udp != null) udp_z.udp_recv(s.pcb.udp.?, udpReceived, s);
     }
     if (s.pcb.tcp == null) {
-        s.used = false;
+        freeSocket(s);
         return null;
     }
     return s;
@@ -1040,7 +1123,7 @@ pub fn socketBind(s: *Socket, ip: u32, port: u16) i32 {
 
 pub fn socketListen(s: *Socket, backlog: i32) i32 {
     if (s.kind != socket_kind.tcp or s.pcb.tcp == null or s.connected or s.connecting) return status.invalid;
-    s.backlog = @intCast(if (backlog < 1) 1 else if (backlog > ACCEPT_QUEUE) ACCEPT_QUEUE else backlog);
+    s.backlog = @intCast(std.math.clamp(backlog, 1, max_backlog));
     if (s.listening) return status.ok;
     if (!s.bound) {
         const r = result(tcp_z.tcp_bind(s.pcb.tcp, ip_addr_z.IP_ADDR_ANY, 0));
@@ -1057,8 +1140,8 @@ pub fn socketListen(s: *Socket, backlog: i32) i32 {
 // A connection that came in, or null (none yet)
 pub fn socketAccept(s: *Socket) ?*Socket {
     if (!s.listening or s.acc_count == 0) return null;
-    const c = s.accepted[s.acc_first];
-    s.acc_first = (s.acc_first + 1) % ACCEPT_QUEUE;
+    const c = &sockets[s.acc_head];
+    s.acc_head = c.acc_next;
     s.acc_count -= 1;
     return c;
 }
@@ -1104,10 +1187,15 @@ pub fn socketSend(s: *Socket, buf: [*]const u8, len: i32) i32 {
     const n: i32 = if (len < room) len else room;
     if (n == 0) return 0;
     const e = tcp_out_z.tcp_write(s.pcb.tcp.?, buf, @intCast(n), tcp_z.TCP_WRITE_FLAG_COPY);
-    if (e == err_z.ERR_MEM) return 0;
+    if (e == err_z.ERR_MEM) {
+        // other connections hold the memory:
+        if (!s.starved) starved_count += 1;
+        s.starved = true;
+        return 0;
+    }
     if (e != err_z.ERR_OK) return result(e);
     if (deferring and !toSelf(s.pcb.tcp.?)) {
-        s.want_output = true;
+        wantOutput(s);
     } else {
         _ = tcp_out_z.tcp_output(s.pcb.tcp.?);
     }
@@ -1162,12 +1250,13 @@ pub fn socketRecv(s: *Socket, buf: [*]u8, len: i32, peek: bool) i32 {
         s.rx = p.next;
         if (s.rx != null) pbuf_z.pbuf_ref(s.rx);
         _ = pbuf_z.pbuf_free(p);
+        wakeStarved();
     }
     s.rx_off = off;
     if (s.pcb.tcp != null) {
         if (deferring and !toSelf(s.pcb.tcp.?)) {
             s.recved += n;
-            s.want_output = true;
+            wantOutput(s);
         } else {
             tcp_z.tcp_recved(s.pcb.tcp.?, n);
         }
@@ -1177,9 +1266,10 @@ pub fn socketRecv(s: *Socket, buf: [*]u8, len: i32, peek: bool) i32 {
 
 // deferring: what the sockets left for the network core
 pub fn flush() void {
-    var i: usize = 0;
-    while (i < SOCKETS) : (i += 1) {
-        const s = &sockets[i];
+    while (flush_count > 0) {
+        flush_count -= 1;
+        const s = &sockets[flush_list[flush_count]];
+        s.listed = false;
         if (!s.used or s.kind != socket_kind.tcp or !s.want_output) continue;
         s.want_output = false;
         if (s.pcb.tcp == null) continue;
@@ -1199,7 +1289,6 @@ pub fn isObject(p: *const anyopaque) bool {
 
 // The tasks waiting for each object, beside the objects (they
 // are zeroed as they are reused, waiters or not)
-var socket_waiters: [SOCKETS]platform.WaitQueue = @splat(.{});
 var query_waiters: [DNS_QUERIES]platform.WaitQueue = @splat(.{});
 var ping_waiters: [PINGS]platform.WaitQueue = @splat(.{});
 var iface_waiters: [max_cards]platform.WaitQueue = @splat(.{});
@@ -1208,7 +1297,9 @@ var iface_waiters: [max_cards]platform.WaitQueue = @splat(.{});
 // of sockets, queries, pings, or an interface), or null
 pub fn queueOf(p: *const anyopaque) ?*platform.WaitQueue {
     const c = @intFromPtr(p);
-    if (indexIn(&sockets, c)) |i| return &socket_waiters[i];
+    if (sockets.len > 0 and c >= @intFromPtr(sockets.ptr) and c < @intFromPtr(sockets.ptr + sockets.len)) {
+        return &socket_waiters[(c - @intFromPtr(sockets.ptr)) / @sizeOf(Socket)];
+    }
     if (indexIn(&queries, c)) |i| return &query_waiters[i];
     if (indexIn(&pings, c)) |i| return &ping_waiters[i];
     var i: i32 = 0;
@@ -1228,7 +1319,7 @@ fn indexIn(array: anytype, c: usize) ?usize {
 
 // The queues of all objects (the wake-up ring overflowed)
 pub fn eachQueue(f: *const fn (q: *platform.WaitQueue) void) void {
-    for (&socket_waiters) |*q| f(q);
+    for (socket_waiters) |*q| f(q);
     for (&query_waiters) |*q| f(q);
     for (&ping_waiters) |*q| f(q);
     for (&iface_waiters) |*q| f(q);
@@ -1323,7 +1414,8 @@ pub fn socketClose(s: *Socket) void {
         }
         if (s.pcb.udp != null) udp_z.udp_remove(s.pcb.udp.?);
     }
-    s.used = false;
+    freeSocket(s);
+    wakeStarved();
 }
 
 // socket_event.readable ... BITS
@@ -1340,7 +1432,7 @@ pub fn socketState(s: *Socket) i32 {
     if (s.connecting) st |= socket_event.connecting;
     if (s.connected) {
         st |= socket_event.connected;
-        if (s.pcb.tcp != null and !s.shut_wr and tcp_z.tcp_sndbuf(s.pcb.tcp.?) > 0 and
+        if (s.pcb.tcp != null and !s.shut_wr and !s.starved and tcp_z.tcp_sndbuf(s.pcb.tcp.?) > 0 and
             tcp_z.tcp_sndqueuelen(s.pcb.tcp.?) < opt_z.TCP_SND_QUEUELEN - 4)
         {
             st |= socket_event.writable;

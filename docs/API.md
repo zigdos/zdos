@@ -65,7 +65,7 @@ Blocks still allocated when the program ends are freed by zdos.
 - `delete(path)` (C: `files->delete_file(path, len)`): delete a file (a folder: `IsADirectory`, see `deleteTree`).
 - `files->changes()` -> pointer to a counter (C and the API table; null from an older ZDOS): grows with every change to a file or folder on any drive (made, written, resized, deleted, renamed, attributes, times, mode, owner). Wait on it with `futex_wait` while it holds the value read, then look again. `KERNEL.ZDL`'s folder watches and change notifications use it.
 
-Paths work as in the shell, with `/` or `\`, also as `/E:/DOCS/X.TXT`: up to 1024 bytes of UTF-8, names up to 255 characters. Up to 128 files and directories can be open at once.
+Paths work as in the shell, with `/` or `\`, also as `/E:/DOCS/X.TXT`: up to 1024 bytes of UTF-8, names up to 255 characters. Up to 256 files, directories, and sockets can be open at once.
 
 **COM ports** (x86 BIOS and metal): `open("COM1")` ... `"COM9"` (also `/dev/ttyS0` ...) opens the port, one program's at a time (`AccessDenied` for a second open). COM1 to COM4 are the PC's 16550s. COM1 is free only with `SERIAL=off`, otherwise the serial console keeps it ([CONFIG.md](CONFIG.md)). Reads and writes go through 4 KiB buffers, moved by the port's interrupt.
 
@@ -231,7 +231,7 @@ Programs running at the same time, as tasks (group `tasks`), on every edition; a
 
 **Pipes, dup, poll** (group `files`): `pipe()` gives two ends between tasks (64 KiB; `BrokenPipe` and SIGPIPE with no reader); `dup`, `poll`; `queue_create` / `queue_events`, event queues as epoll, over sockets, pipe ends and `threads->counter_create`'s counters (eventfd); `queue_watch` adds watches that aren't handles: a futex word (ready while it doesn't hold a value, told by `futex_wake`) and a task (ready once it has ended), so one wait covers them all (KERNEL.ZDL's `WaitForMultipleObjects` with processes, WS2.ZDL's event sockets).
 
-**Signals** (group `signals`, POSIX numbers): `signalSend(task, sig)`, to tasks of the same user, any as root; `set_handler`, `mask`, `pending`, `alarm(ms)`, `wait(mask)`. Without a handler SIGCHLD, SIGURG, SIGWINCH and SIGCONT are ignored, SIGSTOP / SIGTSTP stop the task until SIGCONT, the rest end the program with 128 + the signal. A signal ends waits with `Interrupted`.
+**Signals** (group `signals`, POSIX numbers): `signalSend(task, sig)`, to tasks of the same user, any as root; `set_handler`, `mask`, `pending`, `alarm(ms)`, `wait(mask)`. Without a handler SIGCHLD, SIGURG, SIGWINCH and SIGCONT are ignored, SIGSTOP / SIGTSTP stop the task until SIGCONT, the rest end the program with 128 + the signal. A signal ends waits with `Interrupted`. A fault handler (`set_fault_handler`, metal editions) gets the registers of a CPU fault in program code (`FaultContext` in `abi.zig`) on a stack of its own for each thread (`set_fault_stack`), and may change them to resume elsewhere. Signals in `set_context_signals` reach it the same way, with the registers where the thread is next preempted in its code, within 10 ms. `set_timer(sig | timer_cpu, ...)` is a second timer per task, of its CPU time (`ITIMER_PROF`), in core ticks.
 
 ## Services (system.zig)
 

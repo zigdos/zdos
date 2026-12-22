@@ -29,6 +29,8 @@ const memory = @import("memory.zig");
 const paging = @import("paging.zig");
 const serial = @import("serial.zig");
 const Why = @import("switching.zig").Why;
+const platform = @import("../../platform.zig");
+const abi = @import("../../kernel/abi.zig");
 
 const frame_size = 800;
 const elr_offset = 248;
@@ -179,6 +181,9 @@ comptime {
         \\    bl zdos_arm64_task_switch
         \\    mov sp, x0
         \\    bl zdos_arm64_switch_finish
+        \\// The state at sp, resumed (IRQs masked: ELR, SPSR set)
+        \\.global zdos_arm64_resume
+        \\zdos_arm64_resume:
         \\    add x12, sp, #288
         \\    ldp q0, q1, [x12, #0]
         \\    ldp q2, q3, [x12, #32]
@@ -328,9 +333,92 @@ fn programFault(frame: u64, esr: u64, el2: bool) u64 {
     // the callers read from sp (the frame is on its stack): an
     // overflow's from just above the guard:
     const sp = if (spare) |g| g + memory.granule() else frame + frame_size;
+    // With a fault handler (abi.FaultContext): on the fault stack
+    if (spare == null and platform.faults.resumable) if (platform.faults.stack.?(sig)) |top| {
+        const ctx: *abi.FaultContext = @ptrFromInt((top - @sizeOf(abi.FaultContext)) & ~@as(usize, 15));
+        const words: [*]const u64 = @ptrFromInt(frame);
+        ctx.signal = sig;
+        ctx.kind = 0;
+        ctx.addr = if (has_far) far else 0;
+        @memcpy(&ctx.x, words[0..31]);
+        ctx.sp = frame + frame_size;
+        ctx.pc = elr;
+        ctx.pstate = words[32];
+        ctx.fpsr = words[33];
+        ctx.fpcr = words[34];
+        @memcpy(@as([*]u64, @ptrCast(&ctx.q))[0..64], words[36..100]);
+        return newContext(@intFromPtr(ctx), &handlerEntry, @intFromPtr(ctx));
+    };
     fault.last = .{ .signal = sig, .what = if (spare != null) "Stack overflow" else what, .pc = elr, .addr = if (has_far) far else 0, .sp = sp };
     const below = frame - fault.gap;
     return newContext(spare orelse memory.guardAt(below) orelse below, &fault.entry, 0);
+}
+
+extern fn zdos_arm64_resume() callconv(.naked) noreturn;
+
+// Context signal (api.contextSignals): copies the IRQ frame at
+// saved (task stack) into a FaultContext at the fault stack
+// top, then runs handlerEntry there
+fn redirect(saved: usize, sig: u8, top: usize) noreturn {
+    const ctx: *abi.FaultContext = @ptrFromInt((top - @sizeOf(abi.FaultContext)) & ~@as(usize, 15));
+    const words: [*]const u64 = @ptrFromInt(saved);
+    ctx.signal = sig;
+    ctx.kind = 1;
+    ctx.addr = 0;
+    @memcpy(&ctx.x, words[0..31]);
+    ctx.sp = saved + frame_size;
+    ctx.pc = words[elr_offset / 8];
+    ctx.pstate = words[32];
+    ctx.fpsr = words[33];
+    ctx.fpcr = words[34];
+    @memcpy(@as([*]u64, @ptrCast(&ctx.q))[0..64], words[36..100]);
+    asm volatile (
+        \\mov sp, %[s]
+        \\br %[f]
+        :
+        : [s] "r" (@intFromPtr(ctx)),
+          [f] "r" (&handlerEntry),
+          [ctx] "{x0}" (@intFromPtr(ctx)),
+    );
+    unreachable;
+}
+
+// On the fault stack: calls the fault handler and resumes the
+// state it changed, rebuilt below its sp as an IRQ frame; a
+// declined fault ends the program, a context signal resumes
+fn handlerEntry(arg: usize) callconv(.c) noreturn {
+    const ctx: *abi.FaultContext = @ptrFromInt(arg);
+    if ((platform.faults.call.?(ctx) or ctx.kind == 1) and ctx.sp & 15 == 0) {
+        const frame = ctx.sp - frame_size;
+        const words: [*]u64 = @ptrFromInt(frame);
+        @memcpy(words[0..31], &ctx.x);
+        words[elr_offset / 8] = ctx.pc;
+        const el = (asm volatile ("mrs %[r], CurrentEL"
+            : [r] "=r" (-> u64),
+        ) >> 2) & 3;
+        // its NZCV; EL1h or EL2h, D, A, and F masked, IRQs not
+        words[32] = (ctx.pstate & 0xF000_0000) | @as(u64, if (el == 2) 0x9 else 0x5) | 0x340;
+        words[33] = ctx.fpsr;
+        words[34] = ctx.fpcr;
+        @memcpy(words[36..100], @as([*]const u64, @ptrCast(&ctx.q))[0..64]);
+        // IRQs masked: an IRQ in the resume would change ELR, SPSR
+        asm volatile (
+            \\msr daifset, #2
+            \\mov sp, %[f]
+            \\b zdos_arm64_resume
+            :
+            : [f] "r" (frame),
+        );
+        unreachable;
+    }
+    const f: platform.Fault = .{
+        .signal = @intCast(ctx.signal),
+        .what = if (ctx.addr != 0) "Data abort" else "Fault",
+        .pc = ctx.pc,
+        .addr = ctx.addr,
+        .sp = ctx.sp,
+    };
+    platform.faults.handler.?(&f);
 }
 
 fn onOverflowStack(frame: u64) bool {
@@ -431,6 +519,8 @@ pub fn start(f: Callback, done: *const fn () void) bool {
         ::: "x9", "memory");
     callback = f;
     finish = done;
+    platform.faults.resumable = true; // handlerEntry
+    platform.faults.redirect = &redirect;
     cpu.ticking = true;
     cpu.nextTick();
     asm volatile ("msr daifclr, #2" ::: "memory");

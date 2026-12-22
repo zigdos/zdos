@@ -1452,11 +1452,89 @@ pub const Signal = struct {
     pub const ttin = 21;
     pub const ttou = 22;
     pub const urg = 23;
+    pub const prof = 27;
     pub const winch = 28;
 };
 
 // The program's signal handler: called with each signal it catches
 pub const SignalEntry = *const fn (sig: i32) callconv(cc) void;
+
+// A CPU fault in program code for SignalsApi.set_fault_handler:
+// the signal, the registers, and the fault address (0: none).
+// The handler may change them and return true to resume there
+// (privilege, interrupts, and x86_64 cs and ss stay ZDOS's);
+// false ends the program as without a handler.
+// A context signal (set_context_signals) arrives the same way,
+// kind 1 (x86_64: vector signal_vector), with the registers
+// where the thread was preempted; false resumes it unchanged.
+// Metal editions only.
+pub const FaultContext = switch (@import("builtin").cpu.arch) {
+    // exception stub register order, then opaque fxsave/xsave
+    .x86_64 => extern struct {
+        signal: u32,
+        kind: u32, // 0 a fault, 1 a context signal
+        addr: u64,
+        r15: u64,
+        r14: u64,
+        r13: u64,
+        r12: u64,
+        r11: u64,
+        r10: u64,
+        r9: u64,
+        r8: u64,
+        rbp: u64,
+        rdi: u64,
+        rsi: u64,
+        rdx: u64,
+        rcx: u64,
+        rbx: u64,
+        rax: u64,
+        vector: u64,
+        error_code: u64,
+        rip: u64,
+        cs: u64,
+        rflags: u64,
+        rsp: u64,
+        ss: u64,
+        fpu: [fault_fpu_size]u8 align(64),
+    },
+    // pstate: only the NZCV flags count
+    .aarch64 => extern struct {
+        signal: u32,
+        kind: u32, // 0 a fault, 1 a context signal
+        addr: u64,
+        x: [31]u64, // x0-x30
+        sp: u64,
+        pc: u64,
+        pstate: u64,
+        fpsr: u64,
+        fpcr: u64,
+        q: [32][2]u64 align(16),
+    },
+    // x[0] is x1 (ra), x[1] x2 (sp); changes to tp (x4) and
+    // status are ignored
+    .riscv64 => extern struct {
+        signal: u32,
+        kind: u32, // 0 a fault, 1 a context signal
+        addr: u64,
+        pc: u64,
+        x: [31]u64,
+        status: u64,
+        fcsr: u64,
+        f: [32]u64,
+    },
+    else => extern struct {
+        signal: u32,
+        kind: u32, // 0 a fault, 1 a context signal
+        addr: u64,
+    },
+};
+pub const fault_fpu_size = 1024;
+pub const signal_vector = 256;
+// Fault stack minimum: FaultContext and kernel frames
+pub const fault_stack_min = 16 * 1024;
+
+pub const FaultHandler = *const fn (ctx: *FaultContext) callconv(cc) bool;
 
 // Signals (group "signals"), between tasks on the editions
 // that switch them. A program has one entry for all signals
@@ -1496,14 +1574,29 @@ pub const SignalsApi = extern struct {
     // sig in first nanoseconds (0: off), then every interval (0:
     // once). The setting before goes to old (if not null).
     // False for a bad signal.
+    // sig | timer_cpu: a second timer, of task CPU time (as
+    // ITIMER_PROF), in scheduler tick steps.
     set_timer: *const fn (sig: u32, first: u64, interval: u64, old: ?*TimerSetting) callconv(cc) bool,
     // Its setting now
     timer: *const fn (now: *TimerSetting) callconv(cc) void,
-    reserved_signals: [4]Reserved,
+    // Handler for CPU faults in program code (null: none),
+    // before the signal handler; not_supported where ZDOS can't
+    // resume a fault (metal editions can)
+    set_fault_handler: *const fn (handler: ?FaultHandler) callconv(cc) bool,
+    // Fault handler stack top for the calling thread, at least
+    // fault_stack_min deep (0: none, faults skip the handler)
+    set_fault_stack: *const fn (top: usize) callconv(cc) bool,
+    // Signals in set stay pending until the thread is preempted
+    // in program code, then go to the fault handler with its
+    // registers (a FaultContext), not to the signal handler
+    set_context_signals: *const fn (set: u64) callconv(cc) bool,
+    reserved_signals: [1]Reserved,
 };
 
 // A timer: nanoseconds to its next signal (0: off), and
 // its period (0: once)
+pub const timer_cpu = 0x100;
+
 pub const TimerSetting = extern struct {
     left: u64,
     interval: u64,

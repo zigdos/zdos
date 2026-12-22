@@ -14,6 +14,8 @@ const fault = @import("fault.zig");
 const switching = @import("switch_x86_64.zig");
 const paging = @import("paging.zig");
 const memory = @import("memory.zig");
+const platform = @import("../../platform.zig");
+const abi = @import("../../kernel/abi.zig");
 
 const timer_vector = 0x30;
 const spurious_vector = 0xFF;
@@ -84,6 +86,9 @@ pub fn init() bool {
 
     maskPics();
     maskIoApics();
+    // FaultContext.fpu must hold the FPU area:
+    platform.faults.resumable = fpu_bytes <= abi.fault_fpu_size;
+    platform.faults.redirect = &redirect;
     return startTimer();
 }
 
@@ -587,36 +592,125 @@ fn Exception(comptime vector: usize) type {
     };
 }
 
-// The stack as the stubs leave it
+// Stub stack layout: zdos_metal_exception registers, vector,
+// error code, CPU frame
 const ExceptionStack = extern struct {
+    r15: u64,
+    r14: u64,
+    r13: u64,
+    r12: u64,
+    r11: u64,
+    r10: u64,
+    r9: u64,
+    r8: u64,
+    rbp: u64,
+    rdi: u64,
+    rsi: u64,
+    rdx: u64,
+    rcx: u64,
+    rbx: u64,
+    rax: u64,
     vector: u64,
     code: u64,
     frame: InterruptFrame,
 };
 
-// Calls zdos_metal_fault with the stack's address, on a
+// Saves the registers and the FPU area (xsave or fxsave, as
+// the switch stub), then calls zdos_metal_fault with both, on a
 // 16-byte aligned stack with the 32 bytes of shadow space the
-// calling convention wants. If it returns, it made the frame
-// resume elsewhere (a program's fault, for the kernel:
-// fault.zig): vector and code off, iretq.
+// calling convention wants, then resumes the state as
+// zdos_metal_fault left it (iretq without vector and code).
 export fn zdos_metal_exception() callconv(.naked) void {
     asm volatile (
+        \\push %%rax
+        \\push %%rbx
+        \\push %%rcx
+        \\push %%rdx
+        \\push %%rsi
+        \\push %%rdi
+        \\push %%rbp
+        \\push %%r8
+        \\push %%r9
+        \\push %%r10
+        \\push %%r11
+        \\push %%r12
+        \\push %%r13
+        \\push %%r14
+        \\push %%r15
         \\mov %%rsp, %%rbx
-        \\and $-16, %%rsp
+        \\sub zdos_fpu_room(%%rip), %%rsp
+        \\and $-64, %%rsp
+        \\mov %%rsp, %%r12
+        \\cmpb $0, zdos_xsave(%%rip)
+        \\je 1f
+        \\xor %%eax, %%eax
+        \\mov %%rax, 512(%%rsp)
+        \\mov %%rax, 520(%%rsp)
+        \\mov %%rax, 528(%%rsp)
+        \\mov %%rax, 536(%%rsp)
+        \\mov %%rax, 544(%%rsp)
+        \\mov %%rax, 552(%%rsp)
+        \\mov %%rax, 560(%%rsp)
+        \\mov %%rax, 568(%%rsp)
+        \\mov $7, %%eax
+        \\xor %%edx, %%edx
+        \\xsave (%%rsp)
+        \\jmp 2f
+        \\1: fxsave (%%rsp)
+        \\2: mov %%rbx, %%rcx
+        \\mov %%r12, %%rdx
         \\sub $32, %%rsp
-        \\mov %%rbx, %%rcx
         \\call zdos_metal_fault
-        \\mov %%rbx, %%rsp
-        \\add $16, %%rsp
-        \\iretq
+        \\mov %%rbx, %%rcx
+        \\mov %%r12, %%rdx
+        \\jmp zdos_metal_resume
     );
 }
 
+// Resumes the registers at regs (an ExceptionStack, or a
+// FaultContext from r15 on) and the FPU area at fpu
+comptime {
+    asm (
+        \\.text
+        \\.global zdos_metal_resume
+        \\zdos_metal_resume:
+        \\    mov %rcx, %rbx
+        \\    mov %rdx, %r12
+        \\    cmpb $0, zdos_xsave(%rip)
+        \\    je 1f
+        \\    mov $7, %eax
+        \\    xor %edx, %edx
+        \\    xrstor (%r12)
+        \\    jmp 2f
+        \\1:  fxrstor (%r12)
+        \\2:  mov %rbx, %rsp
+        \\    pop %r15
+        \\    pop %r14
+        \\    pop %r13
+        \\    pop %r12
+        \\    pop %r11
+        \\    pop %r10
+        \\    pop %r9
+        \\    pop %r8
+        \\    pop %rbp
+        \\    pop %rdi
+        \\    pop %rsi
+        \\    pop %rdx
+        \\    pop %rcx
+        \\    pop %rbx
+        \\    pop %rax
+        \\    add $16, %rsp
+        \\    iretq
+    );
+}
+extern fn zdos_metal_resume(regs: *const u64, fpu: [*]const u8) callconv(.c) noreturn;
+
 // A program's fault (its code, not ZDOS's) goes to the kernel
 // as a signal: the frame resumes in fault.entry on the
-// program's stack, below its red zone and a gap.
-// Anything else is the crash screen.
-export fn zdos_metal_fault(stack: *ExceptionStack) callconv(.c) void {
+// program's stack, below its red zone and a gap; or, with a
+// fault handler (abi.FaultContext), in handlerEntry on the
+// thread's fault stack. Anything else is the crash screen.
+export fn zdos_metal_fault(stack: *ExceptionStack, fpu: [*]const u8) callconv(.c) void {
     const v = stack.vector;
     // A page fault the tables allow (RW_NX: another core
     // changed the entry): the stale TLB entry goes, the
@@ -642,6 +736,22 @@ export fn zdos_metal_fault(stack: *ExceptionStack) callconv(.c) void {
     );
     // Off the stack's end (its guard): the kernel's part runs on the spare
     const overflow = if (v == 14) memory.guardAt(cr2) else null;
+    if (overflow == null and platform.faults.resumable) {
+        if (platform.faults.stack.?(sig)) |top| {
+            const ctx: *abi.FaultContext = @ptrFromInt((top - @sizeOf(abi.FaultContext)) & ~@as(usize, 63));
+            ctx.signal = sig;
+            ctx.kind = 0;
+            ctx.addr = if (v == 14) cr2 else 0;
+            @memcpy(@as([*]u8, @ptrCast(&ctx.r15))[0..@sizeOf(ExceptionStack)], @as([*]const u8, @ptrCast(stack)));
+            @memcpy(ctx.fpu[0..fpu_bytes], fpu[0..fpu_bytes]);
+            stack.frame.rip = @intFromPtr(&handlerEntry);
+            // as after a call, below its 32-byte shadow space:
+            stack.frame.rsp = (@intFromPtr(ctx) & ~@as(u64, 15)) -% 40;
+            stack.frame.rflags = 0x202; // interrupts on
+            stack.rcx = @intFromPtr(ctx); // its argument
+            return;
+        }
+    }
     // the callers read from sp: an overflow's from just above
     // the guard (not in it):
     const sp = if (overflow) |g| g + memory.granule() else stack.frame.rsp;
@@ -651,6 +761,61 @@ export fn zdos_metal_fault(stack: *ExceptionStack) callconv(.c) void {
     const top = overflow orelse memory.guardAt(below) orelse below;
     stack.frame.rsp = (top & ~@as(u64, 15)) -% 8; // as after a call
     stack.frame.rflags = 0x202; // interrupts on
+}
+
+// Context signal (api.contextSignals): copies the switch_x86_64
+// state at saved (register pointer at saved + 8: r15 ... rax,
+// kind, CPU frame; FPU area at saved + 16) into a FaultContext
+// at the fault stack top, then runs handlerEntry there
+fn redirect(saved: usize, sig: u8, top: usize) noreturn {
+    const regs: [*]const u64 = @ptrFromInt(@as(*const usize, @ptrFromInt(saved + 8)).*);
+    const fpu: [*]const u8 = @ptrFromInt(saved + 16);
+    const ctx: *abi.FaultContext = @ptrFromInt((top - @sizeOf(abi.FaultContext)) & ~@as(usize, 63));
+    ctx.signal = sig;
+    ctx.kind = 1;
+    ctx.addr = 0;
+    @memcpy(@as([*]u64, @ptrCast(&ctx.r15))[0..15], regs[0..15]);
+    ctx.vector = abi.signal_vector;
+    ctx.error_code = 0;
+    @memcpy(@as([*]u64, @ptrCast(&ctx.rip))[0..5], regs[16..21]);
+    @memcpy(ctx.fpu[0..fpu_bytes], fpu[0..fpu_bytes]);
+    // as after a call, below its 32-byte shadow space:
+    const sp = (@intFromPtr(ctx) & ~@as(usize, 15)) -% 40;
+    asm volatile (
+        \\mov %[sp], %%rsp
+        \\jmp *%[f]
+        :
+        : [sp] "r" (sp),
+          [f] "r" (&handlerEntry),
+          [ctx] "{rcx}" (ctx),
+    );
+    unreachable;
+}
+
+// On the fault stack: calls the fault handler and resumes the
+// state it changed (selectors and interrupts stay ZDOS's); a
+// declined fault ends the program, a context signal resumes
+fn handlerEntry(ctx: *abi.FaultContext) callconv(.c) noreturn {
+    if (platform.faults.call.?(ctx) or ctx.vector == abi.signal_vector) {
+        const cs = asm volatile ("mov %%cs, %[r]"
+            : [r] "=r" (-> u64),
+        );
+        const ss = asm volatile ("mov %%ss, %[r]"
+            : [r] "=r" (-> u64),
+        );
+        ctx.cs = cs;
+        ctx.ss = ss;
+        ctx.rflags = (ctx.rflags & 0xCD5) | 0x202; // its arithmetic flags and DF
+        zdos_metal_resume(&ctx.r15, &ctx.fpu);
+    }
+    const f: platform.Fault = .{
+        .signal = @intCast(ctx.signal),
+        .what = exception_names[ctx.vector & 31],
+        .pc = ctx.rip,
+        .addr = ctx.addr,
+        .sp = ctx.rsp,
+    };
+    platform.faults.handler.?(&f);
 }
 
 // POSIX signals for the exceptions a program's code may cause;

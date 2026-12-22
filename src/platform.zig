@@ -463,6 +463,15 @@ pub const Fault = struct {
 
 pub const faults = struct {
     pub var handler: ?*const fn (f: *const Fault) noreturn = null;
+    // Resumable faults (abi.FaultContext; metal): the running
+    // thread's fault stack if the program has a fault handler
+    // for sig (null: none), and the handler verdict
+    pub var resumable = false; // the platform resumes them
+    pub var stack: ?*const fn (sig: u8) ?usize = null;
+    pub var call: ?*const fn (ctx: *@import("kernel/abi.zig").FaultContext) bool = null;
+    // Context signal: hands the preempted state at saved
+    // (switching code layout) to the handler on the stack at top
+    pub var redirect: ?*const fn (saved: usize, sig: u8, top: usize) noreturn = null;
 };
 
 // Once tasks switch, where the backend has interrupts.

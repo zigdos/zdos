@@ -48,11 +48,13 @@ extern "C" {
 #define PRIdPTR __ZDOS_PRIPTR "d"
 #define PRIiPTR __ZDOS_PRIPTR "i"
 #define PRIuPTR __ZDOS_PRIPTR "u"
+#define PRIoPTR __ZDOS_PRIPTR "o"
 #define PRIxPTR __ZDOS_PRIPTR "x"
 #define PRIXPTR __ZDOS_PRIPTR "X"
 #define PRIdMAX "jd"
 #define PRIiMAX "ji"
 #define PRIuMAX "ju"
+#define PRIoMAX "jo"
 #define PRIxMAX "jx"
 #define PRIXMAX "jX"
 

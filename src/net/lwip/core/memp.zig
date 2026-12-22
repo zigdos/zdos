@@ -65,9 +65,28 @@ pub const MEMP_PBUF_POOL: memp_t = 10;
 pub const MEMP_MAX = 11;
 
 const memp_RAW_PCB = LWIP_MEMPOOL_DECLARE(opt_z.MEMP_NUM_RAW_PCB, @sizeOf(raw_z.raw_pcb));
-const memp_UDP_PCB = LWIP_MEMPOOL_DECLARE(opt_z.MEMP_NUM_UDP_PCB, @sizeOf(udp_z.udp_pcb));
-const memp_TCP_PCB = LWIP_MEMPOOL_DECLARE(opt_z.MEMP_NUM_TCP_PCB, @sizeOf(tcp_z.tcp_pcb));
-const memp_TCP_PCB_LISTEN = LWIP_MEMPOOL_DECLARE(opt_z.MEMP_NUM_TCP_PCB_LISTEN, @sizeOf(tcp_z.tcp_pcb_listen));
+// ZDOS: TCP, listening, and UDP pcbs, one each per socket
+// (SOCKETS=), in memory given at startup (give, before memp_init)
+fn SizedPool(comptime T: type) type {
+    return struct {
+        var tab: ?*memp = null;
+        var none: [opt_z.MEM_ALIGNMENT]u8 align(opt_z.MEM_ALIGNMENT) = undefined;
+        var desc: memp_desc = .{ .size = MEMP_ALIGN_SIZE(@sizeOf(T)), .num = 0, .base = &none, .tab = &tab };
+
+        // Bytes for num of them
+        pub fn bytes(num: u16) usize {
+            return @as(usize, num) * (MEMP_SIZE + MEMP_ALIGN_SIZE(@sizeOf(T))) + opt_z.MEM_ALIGNMENT - 1;
+        }
+
+        pub fn give(base: [*]u8, num: u16) void {
+            desc.base = base;
+            desc.num = num;
+        }
+    };
+}
+pub const memp_udp_pcb = SizedPool(udp_z.udp_pcb);
+pub const memp_tcp_pcb = SizedPool(tcp_z.tcp_pcb);
+pub const memp_tcp_listen = SizedPool(tcp_z.tcp_pcb_listen);
 const memp_TCP_SEG = LWIP_MEMPOOL_DECLARE(opt_z.MEMP_NUM_TCP_SEG, @sizeOf(tcp_z.tcp_seg));
 const memp_REASSDATA = LWIP_MEMPOOL_DECLARE(opt_z.MEMP_NUM_REASSDATA, @sizeOf(ip4_frag_z.ip_reassdata));
 const memp_FRAG_PBUF = LWIP_MEMPOOL_DECLARE(opt_z.MEMP_NUM_FRAG_PBUF, @sizeOf(ip4_frag_z.pbuf_custom_ref));
@@ -78,9 +97,9 @@ const memp_PBUF_POOL = LWIP_MEMPOOL_DECLARE(opt_z.PBUF_POOL_SIZE, MEMP_ALIGN_SIZ
 
 pub const memp_pools = [MEMP_MAX]*const memp_desc{
     &memp_RAW_PCB.desc,
-    &memp_UDP_PCB.desc,
-    &memp_TCP_PCB.desc,
-    &memp_TCP_PCB_LISTEN.desc,
+    &memp_udp_pcb.desc,
+    &memp_tcp_pcb.desc,
+    &memp_tcp_listen.desc,
     &memp_TCP_SEG.desc,
     &memp_REASSDATA.desc,
     &memp_FRAG_PBUF.desc,

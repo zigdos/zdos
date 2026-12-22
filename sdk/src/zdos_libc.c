@@ -33,6 +33,7 @@ static int zdos_errno;
 bool zdos_threads_started;
 const zdos_runtime *zdos_runtime_host;
 bool zdos_library_one_copy;
+bool zdos_in_library;
 void (*zdos_vfork_exit_hook)(int status);
 
 /* FUTEXES AND LOCK WORDS (pthreads, streams, guards) */
@@ -138,7 +139,7 @@ void zdos_word_unlock(uint32_t *word) {
 
 uint32_t zdos_self_id(void) {
     static uint32_t main_id = UINT32_MAX;
-    if (zdos_threads_started) {
+    if (zdos_threads_started || zdos_in_library) {
         return zdos->tasks->id();
     }
     if (main_id == UINT32_MAX) { /* one thread yet: it is this one */

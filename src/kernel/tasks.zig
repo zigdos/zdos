@@ -217,6 +217,8 @@ pub const Task = struct {
     end_waiters: WaitQueue = .{}, // for its end (threadJoin, jobWait); pause waits here too
     live_children: u32 = 0, // tasks it started that run (waitAny)
     parent: u32 = 0,
+    waiter: u32 = 0, // a thread waiting for its end (waitChild)
+    any_waiter: u32 = 0, // a thread waiting for any child
     detached: bool = false, // nobody waits for it: freed once it ends
     exit_code: u8 = 0,
     term_signal: u8 = 0, // the signal that ended its program, if one did
@@ -234,6 +236,8 @@ pub const Task = struct {
     last_error: abi.ErrorCode = .none, // a thread's own (api.zig's errorSlot)
     stack_bytes: usize = stack_size,
     tls: usize = 0, // the program's per-thread value (the C library's errno and keys)
+    fault_stack: usize = 0, // fault handler stack top (0: none)
+    on_fault_stack: bool = false, // running there: handler or signalEntry
     thread_pointer: usize = 0, // its thread_local block (arch.setThreadPointer)
     windows_block: usize = 0, // a Windows program's thread block (TEB), or 0
     // Signals
@@ -245,6 +249,11 @@ pub const Task = struct {
     timer_at: u64 = 0,
     timer_interval: u64 = 0,
     timer_sig: u8 = 0,
+    // The CPU-time timer (ITIMER_PROF): cpu_sig when cpu_ns
+    // reaches cpu_at (0: off), again every cpu_interval
+    cpu_at: u64 = 0,
+    cpu_interval: u64 = 0,
+    cpu_sig: u8 = 0,
     preempted_in_program: bool = false, // its saved state is in its program's code
     on_cpu: bool = false, // a core runs it, or hasn't finished switching away from it
     doomed: bool = false, // its program ended while it ran on another core
@@ -649,6 +658,8 @@ pub fn init() void {
             platform.io.wait = &ioWait;
             platform.io.signal = &ioSignal;
             platform.faults.handler = &api.programFault;
+            platform.faults.stack = &api.faultStack;
+            platform.faults.call = &api.callFaultHandler;
             startIrqTask(30); // before devices' interrupts: their deferred work
             platform.storage_lock = &lockStorage;
             platform.storage_unlock = &unlockStorage;
@@ -1114,6 +1125,7 @@ fn switchPoint(sp: usize, why: Why, in_program: bool) usize {
             // Signals handled (signalEntry): back to where its program was
             prev.sp = prev.resume_sp;
             prev.resume_sp = 0;
+            prev.on_fault_stack = false;
             prev.preempted_in_program = true;
         }
     } else {
@@ -1177,6 +1189,11 @@ fn account(c: *Core, now: u64) void {
     } else {
         t.cpu_ns += passed;
         t.cpu_ms = t.cpu_ns / 1_000_000;
+        if (t.cpu_at != 0 and t.cpu_ns >= t.cpu_at) {
+            // missed periods give one signal:
+            t.cpu_at = if (t.cpu_interval == 0) 0 else t.cpu_ns + t.cpu_interval;
+            post(t, t.cpu_sig);
+        }
         if (t.policy == .deadline) t.dl_left -= @intCast(@min(passed, std.math.maxInt(i64)));
     }
 }
@@ -1249,12 +1266,29 @@ const signal_frame_gap = 4096;
 fn resumeOf(t: *Task) usize {
     if (platform.has_switching and t != &me().idle and t.preempted_in_program and deliverable(t)) {
         t.preempted_in_program = false;
-        t.sp = platform.switching.pushCall(t.sp - signal_frame_gap, &signalEntry, t.sp);
+        t.sp = platform.switching.pushCall(signalSp(t), &signalEntry, t.sp);
     }
     return t.sp;
 }
 
+// A context signal's signalEntry runs on the fault stack, below
+// the context built at its top: the program's stack may have
+// little room under its sp (Go's goroutines: 4 KB). Not while
+// the thread runs there already.
+fn signalSp(t: *Task) usize {
+    const context = if (programOf(t)) |p| p.context_signals else 0;
+    const top = t.fault_stack;
+    if (top == 0 or t.on_fault_stack or t.sig_pending & ~t.sig_mask & context == 0) return t.sp - signal_frame_gap;
+    t.on_fault_stack = true;
+    return (top - signal_frame_gap) & ~@as(usize, 15);
+}
+
+pub fn setOnFaultStack(on: bool) void {
+    cur().on_fault_stack = on;
+}
+
 fn signalEntry(saved: usize) callconv(.c) noreturn {
+    api.contextSignals(saved); // returns if no context signal
     api.deliverSignals();
     cur().resume_sp = saved;
     yieldNow(); // switchPoint resumes `saved`
@@ -1371,7 +1405,7 @@ fn recordOf(id: u32) ?*EndedRecord {
 fn takeEnded(id: ?u32) ?Ended {
     var best: ?*EndedRecord = null;
     for (&ended_list) |*r| {
-        if (!r.used or r.parent != cur().id) continue;
+        if (!r.used or r.parent != processId(cur())) continue;
         if (id) |want| if (r.id != want) continue;
         if (best == null or r.seq < best.?.seq) best = r;
     }
@@ -1462,7 +1496,7 @@ pub fn leaving() void {
     const pending = c.switch_pending;
     restore(was);
     if (pending) yieldNow();
-    if (deliverable(cur())) api.deliverSignals();
+    if (interrupting(cur())) api.deliverSignals();
     freeEnded();
 }
 
@@ -1836,7 +1870,7 @@ fn setWake(t: *Task, at: u64) void {
 // interrupts are off since `was`. With interruptible, a signal
 // ends it too. Why it ended.
 fn waitFor(was: usize, q: *WaitQueue, at: u64, interruptible: bool) Wake {
-    if (interruptible and deliverable(cur())) {
+    if (interruptible and interrupting(cur())) {
         restore(was);
         return .signal;
     }
@@ -1965,7 +1999,7 @@ pub fn sleepUntil(at: u64) bool {
         return true;
     }
     const was = disable();
-    if (deliverable(cur())) {
+    if (interrupting(cur())) {
         restore(was);
         return false;
     }
@@ -1988,7 +2022,7 @@ pub fn sleepUntil(at: u64) bool {
 // kernel lock given up meanwhile); a fatal one
 // ends the program from here
 pub fn handleSignals() void {
-    if (!running or !deliverable(cur())) return;
+    if (!running or !interrupting(cur())) return;
     const held = dropKernel();
     api.deliverSignals();
     if (held) _ = enterKernel();
@@ -2116,7 +2150,7 @@ pub fn spawn(path: []const u8, args: []const u8, opts: SpawnOptions) SpawnError!
         .policy = opts.policy orelse inheritable(cur()),
         .cores = cur().cores,
         .priority = prio,
-        .parent = if (opts.service) 0 else cur().id,
+        .parent = if (opts.service) 0 else processId(cur()),
         .detached = opts.service,
         .stack = stack,
         .found = found_at,
@@ -2138,7 +2172,9 @@ pub fn spawn(path: []const u8, args: []const u8, opts: SpawnOptions) SpawnError!
     t.world = .{ .drive = world().drive, .input = opts.input, .output = opts.output, .errout = opts.errout, .env = vars };
     t.sp = platform.switching.newContext(top, &taskEntry, @intFromPtr(t));
     const was = disable();
-    if (!opts.service) cur().live_children += 1;
+    if (!opts.service) if (byId(t.parent)) |p| {
+        p.live_children += 1;
+    };
     enqueue(t);
     requestSwitch();
     restore(was);
@@ -2197,8 +2233,12 @@ fn exit(code: u8) noreturn {
             if (parentKeepsRecords(p)) keepEnded(t);
             post(p, Sig.chld);
         }
-        // only its parent waits for it (waitEnded, waitAny):
-        if (p.state == .waiting and (p.waits_for == t.id or p.waits_for == any_child)) enqueue(p);
+        // its parent or a thread of it waits (waitChild):
+        // zlint ok: three tasks
+        for ([_]u32{ p.id, t.waiter, p.any_waiter }) |w| {
+            const q = byId(w) orelse continue;
+            if (q.state == .waiting and (q.waits_for == t.id or q.waits_for == any_child)) enqueue(q);
+        }
     }
     t.state = .zombie;
     queueReap(t);
@@ -2229,7 +2269,7 @@ pub fn waitEnded(id: u32) WaitError!Ended {
             restore(was);
             return error.InvalidArgument;
         };
-        if (t.parent != cur().id or t == cur() or t.thread or t.state == .zombie) {
+        if (t.parent != processId(cur()) or t == cur() or t.thread or t.state == .zombie) {
             restore(was);
             return error.InvalidArgument;
         }
@@ -2240,9 +2280,15 @@ pub fn waitEnded(id: u32) WaitError!Ended {
 // Waiting for a child's end (interrupts
 // off since was); false if a signal came
 fn waitChild(was: usize, id: u32) bool {
-    if (deliverable(cur())) {
+    if (interrupting(cur())) {
         restore(was);
         return false;
+    }
+    // a thread: the child end wakes it, not the main task:
+    if (cur().thread) {
+        if (id == any_child) {
+            if (byId(cur().main_id)) |m| m.any_waiter = cur().id;
+        } else if (byId(id)) |c| c.waiter = cur().id;
     }
     cur().state = .waiting;
     cur().waits_for = id;
@@ -2251,6 +2297,11 @@ fn waitChild(was: usize, id: u32) bool {
     blockNow(was);
     cur().interruptible = false;
     return cur().woke != .signal;
+}
+
+// Its program task: children belong to it, not to a thread
+fn processId(t: *const Task) u32 {
+    return if (t.thread) t.main_id else t.id;
 }
 
 pub const Ended = struct { id: u32, code: u8, signal: u8 };
@@ -2265,7 +2316,8 @@ pub fn waitAny(hang: bool) WaitError!?Ended {
             restore(was);
             return e;
         }
-        if (cur().live_children == 0) {
+        const own = byId(processId(cur())) orelse cur();
+        if (own.live_children == 0) {
             restore(was);
             return error.NoChild;
         }
@@ -2610,17 +2662,24 @@ pub fn threadDetach(id: u32) ThreadError!void {
 pub fn requestProgramExit(program: *api.Program, code: u8) void {
     const locked = disable(); // the record stays while used
     defer restore(locked);
-    program.pending_exit = code;
+    // Once, and only while the main task runs this program
+    // or its child: a second thread failing at the same time
+    // would otherwise kill the main task, back in the caller:
+    if (program.pending_exit != null) return;
     const main = byId(cur().main_id) orelse return;
+    var owner = programOf(main);
+    // zlint ok: programs nest at most loader.max_depth deep
+    while (owner) |r| : (owner = r.parent) if (r == program) break;
+    if (owner == null) return;
+    program.pending_exit = code;
     const was = disable();
     post(main, Sig.kill);
     restore(was);
 }
 
-// The program's threads end with it The program's
-// threads end with it. One running on another
-// core gets SIGKILL (doomed: only it ends);
-// true while there are such.
+// The program's threads end with it. One running
+// on another core gets SIGKILL (doomed: only it
+// ends); true while there are such.
 fn endThreads(program: *const api.Program) bool {
     var running_elsewhere = false;
     var it = allTasks();
@@ -2661,6 +2720,14 @@ pub fn setTls(v: usize) void {
 
 pub fn tls() usize {
     return cur().tls;
+}
+
+pub fn setFaultStack(top: usize) void {
+    cur().fault_stack = top;
+}
+
+pub fn faultStack() usize {
+    return cur().fault_stack;
 }
 
 pub fn setThreadPointer(tp: usize) void {
@@ -3194,7 +3261,7 @@ pub fn futexWait(addr: *const u32, expected: u32, ms: ?u32, bits: u32) FutexErro
         _ = sleep(ms orelse return error.InvalidArgument); // nobody else could wake it
         return error.TimedOut;
     }
-    if (deliverable(cur())) {
+    if (interrupting(cur())) {
         restore(was);
         return error.Interrupted;
     }
@@ -3284,6 +3351,14 @@ fn deliverable(t: *const Task) bool {
     return t.sig_pending & (~t.sig_mask | unmaskable) != 0;
 }
 
+// Deliverable, minus context signals: those wait for preemption
+// in program code (api.contextSignals), so they end no wait and
+// need nothing on leaving ZDOS
+fn interrupting(t: *const Task) bool {
+    const context = if (programOf(t)) |p| p.context_signals else 0;
+    return t.sig_pending & (~t.sig_mask | unmaskable) & ~context != 0;
+}
+
 fn programOf(t: *const Task) ?*api.Program {
     return t.world.program;
 }
@@ -3307,13 +3382,16 @@ fn post(t: *Task, sig: u32) void {
     }
     if (sig != Sig.kill and sig != Sig.stop) {
         if (programOf(t)) |p| {
-            if (p.sig_ignored & bit(sig) != 0) return;
-            if (p.sig_caught & bit(sig) == 0 and ignoredByDefault(sig)) return;
+            // context signals: never ignored
+            if (p.context_signals & bit(sig) == 0) {
+                if (p.sig_ignored & bit(sig) != 0) return;
+                if (p.sig_caught & bit(sig) == 0 and ignoredByDefault(sig)) return;
+            }
         } else if (ignoredByDefault(sig)) return;
     }
     if (sig == Sig.stop or sig == Sig.tstp or sig == Sig.ttin or sig == Sig.ttou) t.sig_pending &= ~bit(Sig.cont);
     t.sig_pending |= bit(sig);
-    if (!deliverable(t)) return;
+    if (!interrupting(t)) return;
     if (t.interruptible and (t.state == .sleeping or t.state == .waiting or t.state == .blocked)) {
         t.woke = .signal;
         enqueue(t);
@@ -3357,12 +3435,28 @@ pub fn signalService(id: u32, sig: u32) KillError!void {
 
 // The current task's next signal to handle (taken off pending), or null
 pub fn nextSignal() ?u32 {
+    return nextSignalExcept(0);
+}
+
+// nextSignal, but keep stays pending (context signals)
+pub fn nextSignalExcept(keep: u64) ?u32 {
     const was = disable();
     defer restore(was);
-    const ready = cur().sig_pending & (~cur().sig_mask | unmaskable);
+    const ready = cur().sig_pending & (~cur().sig_mask | unmaskable) & ~keep;
     if (ready == 0) return null;
     // SIGKILL first, then the lowest number
     const sig: u32 = if (ready & bit(Sig.kill) != 0) Sig.kill else @ctz(ready);
+    cur().sig_pending &= ~bit(sig);
+    return sig;
+}
+
+// Takes the lowest unblocked pending signal in set
+pub fn takeSignal(set: u64) ?u32 {
+    const was = disable();
+    defer restore(was);
+    const ready = cur().sig_pending & ~cur().sig_mask & set;
+    if (ready == 0) return null;
+    const sig: u32 = @ctz(ready);
     cur().sig_pending &= ~bit(sig);
     return sig;
 }
@@ -3374,6 +3468,13 @@ pub fn signalMask() u64 {
 // SIGKILL and SIGSTOP can't be blocked
 pub fn setSignalMask(mask: u64) void {
     cur().sig_mask = mask & ~unmaskable;
+}
+
+// Pending signals in set dropped (a program ended)
+pub fn dropSignals(set: u64) void {
+    const was = disable();
+    defer restore(was);
+    cur().sig_pending &= ~set;
 }
 
 pub fn pendingSignals() u64 {
@@ -3404,6 +3505,19 @@ pub fn setTimer(sig: u32, first: u64, interval: u64) TimerSetting {
     // the core timer has is armed now:
     if (t.timer_at == 0) timerUnlink(&t.sig_node) else timerLink(&me().timers, &t.sig_node, t.timer_at);
     if (running) arm(me(), now);
+    return old;
+}
+
+// CPU-time timer: sig after `first` more ns of running (0:
+// off), then every `interval` (see account)
+pub fn setCpuTimer(sig: u32, first: u64, interval: u64) TimerSetting {
+    const t = cur();
+    const was = disable();
+    defer restore(was);
+    const old: TimerSetting = .{ .left = if (t.cpu_at > t.cpu_ns) t.cpu_at - t.cpu_ns else if (t.cpu_at != 0) 1 else 0, .interval = t.cpu_interval };
+    t.cpu_sig = @intCast(sig & 63);
+    t.cpu_at = if (first == 0) 0 else t.cpu_ns +| first;
+    t.cpu_interval = if (first == 0) 0 else interval;
     return old;
 }
 

@@ -419,6 +419,9 @@ pub fn tcp_input(p: *pbuf_z.pbuf, inp: *netif_z.netif) void {
 //
 // @note the segment which arrived is saved in global variables, therefore only the pcb
 //       involved is passed as a parameter to this function
+// ZDOS: whether a listener (by callback_arg) has a full queue
+pub var listen_full: ?*const fn (arg: ?*anyopaque) bool = null;
+
 fn tcp_listen_input(pcb: *tcp_pcb_listen) void {
     var iss: u32 = undefined;
     var rc: err_t = undefined;
@@ -650,6 +653,9 @@ fn tcp_process(pcb: *tcp_pcb) err_t {
             if ((flags & TCP_ACK) != 0) {
                 // expected ACK number?
                 if (tcp_z.TCP_SEQ_BETWEEN(ackno, pcb.lastack +% 1, pcb.snd_nxt)) {
+                    // ZDOS: full listener queue: ignore the ACK;
+                    // SYN-ACK and ACK are resent (as Linux does):
+                    if (pcb.listener) |l| if (listen_full) |full| if (full(l.callback_arg)) return err_z.ERR_OK;
                     pcb.state = ESTABLISHED;
                     if (pcb.listener == null) {
                         // listen pcb might be closed by now

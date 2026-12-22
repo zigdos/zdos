@@ -495,6 +495,9 @@ pub fn start(get: *const fn (name: []const u8) ?[]const u8, stop: *const fn () b
         }
     }
     forwarding = if (get("ROUTING")) |v| isTrue(v) else get("NAT") != null;
+    // SOCKETS=: sockets and TCP pcbs (16-4096, default 256):
+    const sockets = if (get("SOCKETS")) |v| std.fmt.parseInt(usize, std.mem.trim(u8, v, " "), 10) catch stack.default_sockets else stack.default_sockets;
+    if (!stack.sizeSockets(sockets)) con.print("Network: no memory for the sockets\n");
     locked.start(&dns, forwarding);
     if (card_io.count > 0) {
         configure(get);
@@ -1355,7 +1358,7 @@ pub fn bind(s: *Socket, addr: u32, port: u16) Error!void {
 pub fn listen(s: *Socket, backlog: u32) Error!void {
     if (!available) return error.NoNetwork;
     if (!s.stream) return error.InvalidArgument;
-    return check(locked.socketListen(s.z, @intCast(@min(backlog, 64))));
+    return check(locked.socketListen(s.z, @intCast(@min(backlog, 4096))));
 }
 
 pub fn accept(s: *Socket) Error!*Socket {

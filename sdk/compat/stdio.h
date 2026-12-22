@@ -18,7 +18,7 @@ extern "C" {
 
 #define EOF (-1)
 #define FILENAME_MAX 1028
-#define FOPEN_MAX 125
+#define FOPEN_MAX 253
 #define BUFSIZ 4096
 #define L_tmpnam 32
 #define TMP_MAX 10000

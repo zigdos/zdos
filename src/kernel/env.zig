@@ -6,8 +6,8 @@ const std = @import("std");
 const platform = @import("../platform.zig");
 
 pub const max_name = 32;
-pub const max_value = 512;
-const max_vars = 48; // per scope
+pub const max_value = 4096;
+const max_vars = 128; // per scope
 const max_depth = 17; // the global scope + nested batch files
 
 const Var = struct {

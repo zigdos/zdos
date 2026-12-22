@@ -35,6 +35,8 @@ const serial = @import("serial.zig");
 const vector = @import("../vector_riscv64.zig");
 const Why = @import("switching.zig").Why;
 const Callback = @import("switching.zig").Callback;
+const platform = @import("../../platform.zig");
+const abi = @import("../../kernel/abi.zig");
 
 const frame_size = 528;
 const Frame = extern struct {
@@ -240,6 +242,9 @@ comptime {
         \\    call zdos_riscv64_trap
         \\    mv sp, a0
         \\    call zdos_riscv64_switch_finish
+        \\// The state at sp, resumed (interrupts off: sepc is set)
+        \\.globl zdos_riscv64_resume
+        \\zdos_riscv64_resume:
         \\    fld f0, 272(sp)
         \\    fld f1, 280(sp)
         \\    fld f2, 288(sp)
@@ -458,9 +463,66 @@ fn exception(frame: *Frame, cause: u64, value: u64, over: bool) usize {
     // The callers are read from sp; after an overflow from just
     // above the guard:
     const sp = if (spare) |g| g + memory.granule() else frame.x[1];
+    // With a fault handler (abi.FaultContext): on the fault stack
+    if (spare == null and platform.faults.resumable) if (platform.faults.stack.?(sig)) |top| {
+        const ctx: *abi.FaultContext = @ptrFromInt((top - @sizeOf(abi.FaultContext)) & ~@as(usize, 15));
+        ctx.signal = sig;
+        ctx.kind = 0;
+        ctx.addr = if (has_address) value else 0;
+        @as(*Frame, @ptrCast(&ctx.pc)).* = frame.*;
+        return newContext(@intFromPtr(ctx), &handlerEntry, @intFromPtr(ctx));
+    };
     fault.last = .{ .signal = sig, .what = if (spare != null) "Stack overflow" else cpu.causeName(cause), .pc = frame.pc, .addr = if (has_address) value else 0, .sp = sp };
     const below = @intFromPtr(frame) - fault.gap;
     return newContext(spare orelse memory.guardAt(below) orelse below, &fault.entry, 0);
+}
+
+// Context signal (api.contextSignals): copies the trap Frame at
+// saved into a FaultContext at the fault stack top and runs
+// handlerEntry there (vector registers aren't carried)
+fn redirect(saved: usize, sig: u8, top: usize) noreturn {
+    const ctx: *abi.FaultContext = @ptrFromInt((top - @sizeOf(abi.FaultContext)) & ~@as(usize, 15));
+    ctx.signal = sig;
+    ctx.kind = 1;
+    ctx.addr = 0;
+    @as(*Frame, @ptrCast(&ctx.pc)).* = @as(*const Frame, @ptrFromInt(saved)).*;
+    asm volatile (
+        \\mv sp, %[s]
+        \\jr %[f]
+        :
+        : [s] "r" (@intFromPtr(ctx)),
+          [f] "r" (&handlerEntry),
+          [ctx] "{a0}" (@intFromPtr(ctx)),
+    );
+    unreachable;
+}
+
+// On the fault stack: calls the fault handler and resumes the
+// state it changed (status stays ZDOS's, no vector registers);
+// a declined fault ends the program, a context signal resumes
+fn handlerEntry(arg: usize) callconv(.c) noreturn {
+    const ctx: *abi.FaultContext = @ptrFromInt(arg);
+    if (platform.faults.call.?(ctx) or ctx.kind == 1) {
+        const frame: *Frame = @ptrCast(&ctx.pc);
+        frame.status = status() & ~@as(u64, sie | vs_dirty) | spie | spp | fs;
+        // Interrupts off: one in the resume would change sepc
+        asm volatile (
+            \\csrci sstatus, 2
+            \\mv sp, %[f]
+            \\j zdos_riscv64_resume
+            :
+            : [f] "r" (@intFromPtr(frame)),
+        );
+        unreachable;
+    }
+    const f: platform.Fault = .{
+        .signal = @intCast(ctx.signal),
+        .what = "Fault",
+        .pc = ctx.pc,
+        .addr = ctx.addr,
+        .sp = ctx.x[1],
+    };
+    platform.faults.handler.?(&f);
 }
 
 fn onOverflowStack(sp: usize) bool {
@@ -541,6 +603,8 @@ pub fn start(f: Callback, done: *const fn () void) bool {
     paging.setFaultStacks(true);
     callback = f;
     finish = done;
+    platform.faults.resumable = true; // handlerEntry
+    platform.faults.redirect = &redirect;
     cpu.ticking = true;
     cpu.nextTick();
     asm volatile ("csrsi sstatus, 2" ::: "memory");

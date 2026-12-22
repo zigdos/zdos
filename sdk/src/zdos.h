@@ -1111,6 +1111,38 @@ typedef struct {
 /* The program's signal handler: called with each signal it catches */
 typedef void (ZDOS_CALL *zdos_signal_entry)(int sig);
 
+/* A CPU fault in program code, for the fault handler (set_fault_handler):
+   the signal, the registers, and the fault address (0: none).
+   The handler may change them and return true to resume there
+   (privilege, interrupts, and x86_64 cs and ss stay ZDOS's); false
+   ends the program as without a handler.
+   A context signal (set_context_signals) arrives the same way, kind 1
+   (x86_64: vector ZDOS_SIGNAL_VECTOR), with the registers where the
+   thread was preempted; false resumes it unchanged.
+   Metal editions only. */
+#define ZDOS_FAULT_FPU_SIZE 1024 /* x86_64 fxsave/xsave area, opaque */
+#define ZDOS_SIGNAL_VECTOR 256 /* x86_64 vector: a context signal */
+#define ZDOS_TIMER_CPU 0x100 /* set_timer: task CPU time */
+#define ZDOS_FAULT_STACK_MIN (16 * 1024)
+typedef struct zdos_fault_context {
+    uint32_t signal;
+    uint32_t kind; /* 0 a fault, 1 a context signal */
+    uint64_t addr;
+#if defined(__x86_64__)
+    uint64_t r15, r14, r13, r12, r11, r10, r9, r8, rbp, rdi, rsi, rdx, rcx, rbx, rax;
+    uint64_t vector, error_code;
+    uint64_t rip, cs, rflags, rsp, ss;
+    uint8_t fpu[ZDOS_FAULT_FPU_SIZE] __attribute__((aligned(64)));
+#elif defined(__aarch64__)
+    uint64_t x[31], sp, pc, pstate, fpsr, fpcr; /* pstate: NZCV only */
+    uint64_t q[32][2] __attribute__((aligned(16)));
+#elif defined(__riscv)
+    /* x[0] is x1 (ra); tp (x4) and status changes are ignored */
+    uint64_t pc, x[31], status, fcsr, f[32];
+#endif
+} zdos_fault_context;
+typedef bool (ZDOS_CALL *zdos_fault_handler)(zdos_fault_context *ctx);
+
 /* A timer: nanoseconds to its next signal (0: off), and its period (0: once) */
 typedef struct {
     uint64_t left;
@@ -1141,10 +1173,23 @@ typedef struct {
     /* The calling task's timer (one per task; alarm's too): signal sig in
        first nanoseconds (0: off), then every interval (0: once). The setting
        before goes to old (if not NULL). False for a bad signal. */
+    /* sig | ZDOS_TIMER_CPU: a second timer, of task CPU time (as
+       ITIMER_PROF), in scheduler tick steps */
     bool (ZDOS_CALL *set_timer)(uint32_t sig, uint64_t first, uint64_t interval, zdos_timer_setting *old);
     /* Its setting now */
     void (ZDOS_CALL *timer)(zdos_timer_setting *now);
-    zdos_reserved reserved_signals[4];
+    /* Handler for CPU faults in program code (NULL: none), before
+       the signal handler; not supported where ZDOS can't resume a
+       fault (metal editions can) */
+    bool (ZDOS_CALL *set_fault_handler)(zdos_fault_handler handler);
+    /* Fault handler stack top for the calling thread, at least
+       ZDOS_FAULT_STACK_MIN deep (0: none, faults skip the handler) */
+    bool (ZDOS_CALL *set_fault_stack)(uintptr_t top);
+    /* Signals in set stay pending until the thread is preempted in
+       program code, then go to the fault handler with its registers
+       (a zdos_fault_context), not to the signal handler */
+    bool (ZDOS_CALL *set_context_signals)(uint64_t set);
+    zdos_reserved reserved_signals[1];
 } zdos_signals_api;
 
 /* A job for another core: called there with the argument given to start */

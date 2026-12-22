@@ -197,9 +197,86 @@ static int try_spawn(const char *path, void *p) {
 // The program as a new task with these standard streams and envp's
 // variables (NULL, or a ZDOS without spawn_env: the global ones): its
 // process ID
+/* SCRIPTS
+   A #! file runs with its interpreter: argv becomes the interpreter,
+   its one argument if any, the script, then argv[1...].
+   /bin/sh, bash, and dash are ash; /usr/bin/env NAME is NAME; PATH
+   finds the interpreter. NULL: not a script (or no memory); else the
+   new argv, its strings in one allocation. */
+static char **script_argv(const char *path, char *const argv[]) {
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        return NULL;
+    }
+    char line[160];
+    ssize_t n = read(fd, line, sizeof(line) - 1);
+    close(fd);
+    if (n < 3 || line[0] != '#' || line[1] != '!') {
+        return NULL;
+    }
+    line[n] = '\0';
+    line[strcspn(line, "\r\n")] = '\0';
+    char *words[2];
+    int count = 0;
+    char *rest = NULL;
+    for (char *w = strtok_r(line + 2, " \t", &rest); w != NULL && count < 2; w = strtok_r(NULL, " \t", &rest)) {
+        words[count++] = w;
+    }
+    if (count == 0) {
+        return NULL;
+    }
+    // interpreter name only (PATH finds it), or env's argument:
+    const char *names[2];
+    int k = 0;
+    const char *base = strrchr(words[0], '/');
+    base = base != NULL ? base + 1 : words[0];
+    if (strcmp(base, "env") == 0 && count == 2) {
+        names[k++] = words[1];
+    } else {
+        names[k++] = base;
+        if (count == 2) {
+            names[k++] = words[1];
+        }
+    }
+    if (strcmp(names[0], "sh") == 0 || strcmp(names[0], "bash") == 0 || strcmp(names[0], "dash") == 0) {
+        names[0] = "ash";
+    }
+    int argc = 0;
+    while (argv[argc] != NULL) {
+        argc++;
+    }
+    size_t text = strlen(path) + 1;
+    for (int i = 0; i < k; i++) {
+        text += strlen(names[i]) + 1;
+    }
+    char **out = malloc((size_t)(k + argc + 2) * sizeof(char *) + text);
+    if (out == NULL) {
+        return NULL;
+    }
+    char *at = (char *)(out + k + argc + 2);
+    int j = 0;
+    for (int i = 0; i < k; i++) {
+        out[j++] = strcpy(at, names[i]);
+        at += strlen(at) + 1;
+    }
+    out[j++] = strcpy(at, path);
+    for (int i = 1; i < argc; i++) {
+        out[j++] = argv[i];
+    }
+    out[j] = NULL;
+    return out;
+}
+
 static pid_t start_task(const char *path, char *const argv[], const int32_t std[3], char *const envp[], bool search) {
     if (zdos == NULL) {
         return fail(ENOSYS);
+    }
+    // a script path starts its interpreter:
+    char **script = bare_name(path) ? NULL : script_argv(path, argv);
+    if (script != NULL) {
+        pid_t p = start_task(script[0], script, std, envp, true);
+        free(script);
+        return p;
     }
     struct start_ctx c = {.options = {sizeof(zdos_spawn_options), -1, std[0], std[1], std[2], -1}};
     char *block = NULL;
@@ -566,6 +643,13 @@ static int exec_common(const char *path, char *const argv[], char *const envp[],
             return -1; /* the child goes on (and usually _exits) */
         }
         vfork_finish(p);
+    }
+    char **script = bare_name(path) ? NULL : script_argv(path, argv);
+    if (script != NULL) {
+        // the interpreter replaces this program:
+        int r = exec_common(script[0], script, envp, true);
+        free(script);
+        return r;
     }
     if (envp != NULL && exec_env(envp) != 0) {
         return -1;
@@ -1192,11 +1276,17 @@ ZDOS_WEAK int sysinfo(struct sysinfo *info) {
    __errno_location finds it through threads->local, then its keys' values);
    the program's own thread uses main_thread. */
 
+/* Key values: the first KEYS_INLINE here, the rest in blocks of
+   KEY_BLOCK allocated when one is first set (as glibc) */
+#define KEYS_INLINE 32
+#define KEY_BLOCK 32
+
 struct zdos_thread {
     int err;
     void *(*start)(void *);
     void *arg;
-    void *values[PTHREAD_KEYS_MAX];
+    void *values[KEYS_INLINE];
+    void **more[(PTHREAD_KEYS_MAX - KEYS_INLINE) / KEY_BLOCK];
     void *tls; /* its thread_local block (zdos_tls.c) */
 };
 
@@ -1212,13 +1302,31 @@ static struct zdos_thread *self_record(void) {
     return t != NULL ? t : &main_thread;
 }
 
+/* Where key k of t has its value; NULL: its block isn't there
+   (and make is false, or no memory) */
+static void **key_slot(struct zdos_thread *t, unsigned k, bool make) {
+    if (k < KEYS_INLINE) {
+        return &t->values[k];
+    }
+    void ***block = &t->more[(k - KEYS_INLINE) / KEY_BLOCK];
+    if (*block == NULL && (!make || (*block = calloc(KEY_BLOCK, sizeof(void *))) == NULL)) {
+        return NULL;
+    }
+    return &(*block)[(k - KEYS_INLINE) % KEY_BLOCK];
+}
+
 static void run_destructors(struct zdos_thread *t) {
     for (int round = 0; round < 4; round++) {
         bool any = false;
-        for (int k = 0; k < PTHREAD_KEYS_MAX; k++) {
-            void *v = t->values[k];
+        for (unsigned k = 0; k < PTHREAD_KEYS_MAX; k++) {
+            void **slot = key_slot(t, k, false);
+            if (slot == NULL) {
+                k += KEY_BLOCK - 1; /* a missing block: the next one */
+                continue;
+            }
+            void *v = *slot;
             if (v != NULL && key_used[k] && key_destructors[k] != NULL) {
-                t->values[k] = NULL;
+                *slot = NULL;
                 key_destructors[k](v);
                 any = true;
             }
@@ -1226,6 +1334,12 @@ static void run_destructors(struct zdos_thread *t) {
         if (!any) {
             return;
         }
+    }
+}
+
+static void free_key_blocks(struct zdos_thread *t) {
+    for (size_t b = 0; b < sizeof t->more / sizeof t->more[0]; b++) {
+        free(t->more[b]);
     }
 }
 
@@ -1240,6 +1354,7 @@ static void end_thread(void *result) {
         zdos->threads->set_local(0);
         zdos->threads->set_thread_pointer(0);
         zdos_tls_free(t->tls);
+        free_key_blocks(t);
         free(t);
     }
     zdos->threads->exit((uintptr_t)result);
@@ -1631,7 +1746,8 @@ void *pthread_getspecific(pthread_key_t key) {
     if (zdos_runtime_host != NULL) {
         return zdos_runtime_host->get_specific(key);
     }
-    return key < PTHREAD_KEYS_MAX ? self_record()->values[key] : NULL;
+    void **slot = key < PTHREAD_KEYS_MAX ? key_slot(self_record(), key, false) : NULL;
+    return slot != NULL ? *slot : NULL;
 }
 
 int pthread_setspecific(pthread_key_t key, const void *value) {
@@ -1641,7 +1757,12 @@ int pthread_setspecific(pthread_key_t key, const void *value) {
     if (key >= PTHREAD_KEYS_MAX || !key_used[key]) {
         return EINVAL;
     }
-    self_record()->values[key] = (void *)value;
+    void **slot = key_slot(self_record(), key, value != NULL);
+    if (slot != NULL) {
+        *slot = (void *)value;
+    } else if (value != NULL) {
+        return ENOMEM;
+    }
     return 0;
 }
 

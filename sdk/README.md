@@ -148,7 +148,7 @@ A small layer over the groups `gfx`, `console` and `sound` for libraries and gam
 
 It is a hosted C library with POSIX's usual headers and the common BSD and glibc extras (`strlcpy`, `<sys/queue.h>`, `<error.h>`, `drand48` ...). Where it differs from Linux:
 
-- **Processes** are ZDOS tasks in one address space: `fork` works as `vfork` (for fork, `dup2`, then `exec` or `_exit`); `posix_spawn` starts programs. `exec` without `vfork` runs the program in place of this one.
+- **Processes** are ZDOS tasks in one address space: `fork` works as `vfork` (for fork, `dup2`, then `exec` or `_exit`); `posix_spawn` starts programs. `exec` without `vfork` runs the program in place of this one. A file starting with `#!` runs with its interpreter, found in `PATH` (`/bin/sh`, `bash`, and `dash` are `ash`; `/usr/bin/env NAME` is `NAME`).
 - **Paths:** `/` and `\` both work; a drive is `D:` in front, or `/D:/DOCS/X.TXT` for one tree. `getcwd` gives `C:\DOCS`. FAT has no links: `lstat` is `stat`, `symlink` fails.
 - **Not there:** IPv6 and `AF_UNIX` sockets, shared libraries (`dlopen` of a file fails), locales other than "C", a tz database (`TZ` in POSIX form works), pseudo-terminals (`openpty`, `posix_openpt`), `ptrace`.
 - **Time:** ZDOS's clock is local time; without `TZ` it counts as UTC. FAT keeps times in 2 seconds, and no access time.

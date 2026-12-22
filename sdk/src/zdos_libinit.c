@@ -18,6 +18,7 @@ extern const unsigned char __zdos_header[];
 ZDOS_CALL bool zdos_library_init(const zdos_start *start) {
     zdos_init(start);
     zdos_library_one_copy = (__zdos_header[64] & 1) != 0;
+    zdos_in_library = true;
     // The loading program's C runtime, if it offers one: threads, keys and
     // errno are then its (zdos_internal.h);
     // libraries this one imports get it too

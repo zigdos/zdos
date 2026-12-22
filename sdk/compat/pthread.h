@@ -25,7 +25,7 @@ typedef unsigned pthread_key_t;
 typedef int pthread_once_t;
 
 #define PTHREAD_ONCE_INIT 0
-#define PTHREAD_KEYS_MAX 32
+#define PTHREAD_KEYS_MAX 1024
 #define PTHREAD_STACK_MIN 16384
 #define PTHREAD_CREATE_JOINABLE 0
 #define PTHREAD_CREATE_DETACHED 1

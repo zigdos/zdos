@@ -9,7 +9,7 @@ const std = @import("std");
 const platform = @import("../platform.zig");
 const tasks = @import("tasks.zig");
 
-const max_locks = 256;
+const max_locks = 1024;
 
 pub const Error = error{ WouldBlock, TimedOut, Interrupted, InvalidArgument, OutOfMemory };
 
@@ -23,6 +23,17 @@ const Lock = struct {
 };
 
 var table = [_]Lock{.{}} ** max_locks;
+// Slots up to the last used one: searches (interrupts off)
+// cost what is held, not max_locks
+var top: usize = 0;
+
+fn held() []Lock {
+    return table[0..top];
+}
+
+fn shrink() void {
+    while (top > 0 and !table[top - 1].used) top -= 1;
+}
 var table_lock = std.atomic.Value(bool).init(false);
 // Changes with every unlock: what waiters sleep on
 var released: u32 = 0;
@@ -49,7 +60,7 @@ fn endOf(start: u64, len: u64) Error!u64 {
 
 // Whether another open file's lock is in the way
 fn blocked(key: platform.storage.FileKey, owner: *const anyopaque, start: u64, end: u64, exclusive: bool) bool {
-    for (&table) |*l| {
+    for (held()) |*l| {
         if (!l.used or l.owner == owner or !sameKey(l.key, key)) continue;
         if (l.start >= end or start >= l.end) continue;
         if (exclusive or l.exclusive) return true;
@@ -58,7 +69,7 @@ fn blocked(key: platform.storage.FileKey, owner: *const anyopaque, start: u64, e
 }
 
 fn find(key: platform.storage.FileKey, owner: *const anyopaque, start: u64, end: u64) ?*Lock {
-    for (&table) |*l| {
+    for (held()) |*l| {
         if (l.used and l.owner == owner and sameKey(l.key, key) and l.start == start and l.end == end) return l;
     }
     return null;
@@ -78,10 +89,12 @@ pub fn lock(key: platform.storage.FileKey, owner: *const anyopaque, start: u64, 
                 l.exclusive = exclusive;
                 return;
             }
-            // zlint ok: a few hundred entries
-            for (&table) |*l| {
+            // the first free slot, at most one past top:
+            // zlint ok: at most max_locks
+            for (table[0..@min(top + 1, max_locks)], 0..) |*l, i| {
                 if (l.used) continue;
                 l.* = .{ .used = true, .exclusive = exclusive, .key = key, .owner = owner, .start = start, .end = end };
+                top = @max(top, i + 1);
                 return;
             }
             return error.OutOfMemory;
@@ -108,6 +121,7 @@ pub fn unlock(key: platform.storage.FileKey, owner: *const anyopaque, start: u64
     const was = take();
     const l = find(key, owner, start, end);
     if (l) |x| x.used = false;
+    shrink();
     give(was);
     if (l != null) wake();
     return l != null;
@@ -117,13 +131,14 @@ pub fn unlock(key: platform.storage.FileKey, owner: *const anyopaque, start: u64
 pub fn dropOwner(owner: *const anyopaque) void {
     var any = false;
     const was = take();
-    // zlint ok: a few hundred entries
-    for (&table) |*l| {
+    // zlint ok: the locks held, at most max_locks
+    for (held()) |*l| {
         if (l.used and l.owner == owner) {
             l.used = false;
             any = true;
         }
     }
+    shrink();
     give(was);
     if (any) wake();
 }

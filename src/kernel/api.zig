@@ -613,6 +613,9 @@ const signals_group: abi.SignalsApi = .{
     .wait = signalWait,
     .set_timer = signalSetTimer,
     .timer = signalTimer,
+    .set_fault_handler = signalSetFaultHandler,
+    .set_fault_stack = signalSetFaultStack,
+    .set_context_signals = signalSetContextSignals,
     .reserved_signals = @splat(&notSupported),
 };
 
@@ -1051,6 +1054,69 @@ fn signalSetHandler(entry: ?abi.SignalEntry, caught: u64, ignored: u64) callconv
     p.sig_ignored = ignored & ~p.sig_caught;
 }
 
+fn signalSetFaultHandler(handler: ?abi.FaultHandler) callconv(abi.cc) bool {
+    if (!platform.faults.resumable) return fail(.not_supported);
+    prog().fault_handler = handler;
+    errorSlot().* = .none;
+    return true;
+}
+
+fn signalSetFaultStack(top: usize) callconv(abi.cc) bool {
+    if (!platform.faults.resumable) return fail(.not_supported);
+    if (top != 0 and top < abi.fault_stack_min) return fail(.invalid_argument);
+    tasks.setFaultStack(top);
+    errorSlot().* = .none;
+    return true;
+}
+
+fn signalSetContextSignals(set: u64) callconv(abi.cc) bool {
+    if (platform.faults.redirect == null) return fail(.not_supported);
+    prog().context_signals = set & ~((@as(u64, 1) << abi.Signal.kill) | (@as(u64, 1) << abi.Signal.stop));
+    errorSlot().* = .none;
+    return true;
+}
+
+// Preempted thread resuming (state at saved): a pending context
+// signal goes to the fault handler with that state (no return);
+// without a handler or fault stack it is dropped
+pub fn contextSignals(saved: usize) void {
+    const p = tasks.currentProgram() orelse return;
+    const to_handler = platform.faults.redirect orelse return;
+    if (p.context_signals == 0) return;
+    const sig = tasks.takeSignal(p.context_signals) orelse return;
+    const top = faultStack(@intCast(sig)) orelse return;
+    to_handler(saved, @intCast(sig), top);
+}
+
+// For platform.faults: the running thread's fault stack, if the
+// program has a fault handler and sig isn't blocked
+pub fn faultStack(sig: u8) ?usize {
+    const p = tasks.currentProgram() orelse return null;
+    if (p.fault_handler == null) return null;
+    if (tasks.signalMask() & (@as(u64, 1) << @intCast(sig)) != 0) return null;
+    const top = tasks.faultStack();
+    return if (top != 0) top else null;
+}
+
+// Calls the fault handler with its signal, the context signals,
+// and the faults blocked: none reenters it on the same stack (a
+// fault in the handler ends the program)
+pub fn callFaultHandler(ctx: *abi.FaultContext) bool {
+    const old = tasks.signalMask();
+    const p = tasks.currentProgram() orelse return false;
+    const h = p.fault_handler orelse return false;
+    const S = abi.Signal;
+    const faults = (@as(u64, 1) << S.ill) | (@as(u64, 1) << S.bus) | (@as(u64, 1) << S.fpe) | (@as(u64, 1) << S.segv);
+    const b = (@as(u64, 1) << @intCast(ctx.signal)) | p.context_signals | faults;
+    tasks.setSignalMask(old | b);
+    tasks.setOnFaultStack(true);
+    defer {
+        tasks.setOnFaultStack(false);
+        tasks.setSignalMask(old);
+    }
+    return h(ctx);
+}
+
 fn signalMask(how: u32, set: u64) callconv(abi.cc) u64 {
     const old = tasks.signalMask();
     switch (how) {
@@ -1071,8 +1137,9 @@ fn signalAlarm(ms: u64) callconv(abi.cc) u64 {
 }
 
 fn signalSetTimer(sig: u32, first: u64, interval: u64, old: ?*abi.TimerSetting) callconv(abi.cc) bool {
-    if (sig == 0 or sig >= 64) return false;
-    const before = tasks.setTimer(sig, first, interval);
+    const s = sig & ~@as(u32, abi.timer_cpu);
+    if (s == 0 or s >= 64) return false;
+    const before = if (sig & abi.timer_cpu != 0) tasks.setCpuTimer(s, first, interval) else tasks.setTimer(s, first, interval);
     if (old) |o| o.* = .{ .left = before.left, .interval = before.interval };
     return true;
 }
@@ -1101,7 +1168,8 @@ fn signalWait(mask: u64) callconv(abi.cc) void {
 // program goes on; never with the kernel lock.
 pub fn deliverSignals() void {
     const S = abi.Signal;
-    while (tasks.nextSignal()) |sig| {
+    const context = if (tasks.currentProgram()) |p| p.context_signals else 0;
+    while (tasks.nextSignalExcept(context)) |sig| {
         const p = tasks.currentProgram() orelse continue; // no program: nothing to do
         const b = @as(u64, 1) << @intCast(sig);
         if (sig == S.kill) terminate(p, sig);
@@ -1461,7 +1529,7 @@ const CtrlC = enum {
 };
 
 pub const Program = struct {
-    const max_handles = 128;
+    const max_handles = 256;
     handles: [max_handles]?Open = .{null} ** max_handles,
     blocks: ?*Block = null,
     parent: ?*Program = null,
@@ -1479,6 +1547,8 @@ pub const Program = struct {
     // Signals: the handler for those caught, those ignored; a
     // thread's exit asking the program to end with this code
     sig_entry: ?abi.SignalEntry = null,
+    fault_handler: ?abi.FaultHandler = null, // set_fault_handler
+    context_signals: u64 = 0, // set_context_signals
     sig_caught: u64 = 0,
     sig_ignored: u64 = 0,
     pending_exit: ?u8 = null,
@@ -1486,6 +1556,7 @@ pub const Program = struct {
     // from its starter's; the drive goes back when it ends
     cwds: fs.CwdSet = .{},
     start_drive: ?*fs.Drive = null,
+    start_fault_stack: usize = 0,
     ids: perm.Ids = .{}, // the user it runs as (perm.zig)
     path_buf: [fs.max_path + 2]u8 = undefined, // the .APP file, "C:\APPS\DEMO.APP"
     // Its arguments, the loader's copy (its libraries' start)
@@ -1555,6 +1626,7 @@ pub fn begin(p: *Program) void {
     p.start_policy = tasks.ownPolicy();
     p.start_affinity = tasks.ownAffinity();
     p.start_drive = tasks.world().drive;
+    p.start_fault_stack = tasks.faultStack();
     p.cwds = .{};
     if (tasks.world().program) |parent| p.cwds.inherit(&parent.cwds) else p.cwds.inherit(&tasks.currentTask().cwds);
     // The starter's user, or the program file's owner if it is setuid
@@ -1573,10 +1645,17 @@ pub fn begin(p: *Program) void {
 pub fn end(p: *Program) void {
     tasks.programEnded(p); // its mutexes go
     // A program run in the foreground shares its parent's task: a
-    // priority, policy or affinity it set doesn't outlast it
+    // priority, policy, affinity, timer, or fault stack it set
+    // doesn't outlast it
     _ = tasks.setPriority(tasks.currentId(), p.start_priority);
     _ = tasks.setPolicy(tasks.currentId(), p.start_policy);
     _ = tasks.setAffinity(tasks.currentId(), p.start_affinity);
+    _ = tasks.setTimer(0, 0, 0);
+    _ = tasks.setCpuTimer(0, 0, 0);
+    const S = abi.Signal;
+    tasks.dropSignals(p.context_signals | (@as(u64, 1) << S.alrm) | (@as(u64, 1) << S.prof));
+    tasks.setFaultStack(p.start_fault_stack);
+    tasks.setOnFaultStack(false); // it may end in its handler
     // Its jobs on other cores finish first:
     // they run its code, in its memory
     for (&core_owner, 0..) |*owner, core| {

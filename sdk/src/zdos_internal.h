@@ -28,7 +28,7 @@ extern void (*zdos_thread_dtors_hook)(void);
 
 /* FOR zdos_posix.c (processes, THREADS, SIGNALS, terminals) */
 
-#define ZDOS_MAX_FILES 128
+#define ZDOS_MAX_FILES 256
 
 /* Set once a thread exists: errno is then each thread's own, the first int
    of what threads->local() points to (NULL: the program's own errno) */
@@ -58,6 +58,9 @@ extern const zdos_runtime *zdos_runtime_host; /* zdos_libc.c; NULL in programs *
 /* A shared library (zdos_library_shared), one copy for every program: it
    has no host, and keeps nothing in a program's memory (zdos_libc.c) */
 extern bool zdos_library_one_copy;
+/* A library: its callers may be threads the SDK didn't make (Go's), so
+   thread ids come from ZDOS (zdos_libc.c) */
+extern bool zdos_in_library;
 
 /* thread_local blocks (zdos_tls.c): a thread's own, made and set */
 void *zdos_tls_start(void);

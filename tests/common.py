@@ -127,7 +127,7 @@ def riscv_machine():
     return ["-accel", "tcg", "-machine", "virt,aia=aplic-imsic", "-cpu", "rv64,v=on"]
 
 
-ACCEL = "tcg" if EDITION == "bios" else accel({"arm64": "arm64", "riscv64": "riscv64"}.get(ARCH, "x86"))
+ACCEL = accel({"arm64": "arm64", "riscv64": "riscv64"}.get(ARCH, "x86"))
 # Emulated, the UEFI and metal editions are slower: waits and limits
 # scale by SLOW (BIOS's are for emulation already).
 SLOW = 1 if EDITION == "bios" or ACCEL in ("kvm", "hvf") else int(os.environ.get("ZDOS_SLOW", "3"))
@@ -370,7 +370,7 @@ def qemu_args(sock, test=None, test_snapshot=False, system=SYSTEM_IMG, system_sn
     def snap(on):
         return ",snapshot=on" if on else ""
     args = [
-        "qemu-system-i386", "-machine", "pc", "-cpu", "pentium3", "-m", "256M",
+        "qemu-system-i386", "-machine", "pc", "-accel", ACCEL, "-cpu", "pentium3", "-m", "256M",
         "-drive", f"file={DATA_IMG},format=raw,if=ide,index=1,snapshot=on",
         "-drive", f"file={floppy},format=raw,if=floppy,index=0{snap(floppy_snapshot)}",
         "-vga", "std", "-display", "none", "-rtc", "base=localtime", "-net", "none",
