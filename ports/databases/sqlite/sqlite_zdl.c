@@ -3,9 +3,20 @@
  * table loadable extensions get; it only grows at its end), then the few
  * functions it lacks (extras.def). The import stubs (sqlite3.funcs, made by
  * build.sh) call sqlite3_open & co by name. One compile unit: the
- * amalgamation, then the file layer and the table. */
-#include "sqlite3.c"
+ * amalgamation (build.sh's copy, with pthread mutexes), then the file
+ * layer and the table. */
+#include "sqlite3_zdos.c"
 #include "os_zdos.c"
+
+/* Doubles by pointer: for callers that pass no floating-point
+ * arguments (Go's syscall.SyscallN) */
+int zdos_sqlite3_bind_double(sqlite3_stmt *s, int i, const double *v) {
+    return sqlite3_bind_double(s, i, *v);
+}
+
+void zdos_sqlite3_column_double(sqlite3_stmt *s, int i, double *out) {
+    *out = sqlite3_column_double(s, i);
+}
 
 /* The version for ZDOS: VERSION's (build.sh), expanded before
  * ZDOS_FILE_VERSION's # */

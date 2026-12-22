@@ -2,6 +2,7 @@
  * SQLITE_OS_OTHER=1. Locks are ZDOS's (files->lock), on os_win.c's bytes.
  * They are each handle's own, so connections in one program and in others
  * see each other's. No WAL (no shared memory), no loadable extensions. */
+#include <errno.h>
 #include <string.h>
 #include <sys/random.h>
 #include <sys/time.h>
@@ -362,9 +363,13 @@ static int zdos_randomness(sqlite3_vfs *vfs, int len, char *out) {
     return getrandom(out, (size_t)len, 0) == len ? len : 0;
 }
 
+/* All of it: a signal cuts a nap short, and SQLite's busy wait counts
+ * naps, not time */
 static int zdos_sleep(sqlite3_vfs *vfs, int us) {
     (void)vfs;
-    usleep((useconds_t)us);
+    struct timespec t = {us / 1000000, (long)(us % 1000000) * 1000};
+    while (nanosleep(&t, &t) != 0 && errno == EINTR) {
+    }
     return us;
 }
 

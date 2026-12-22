@@ -15,13 +15,15 @@ Sources: SQLite's amalgamation (`sqlite3.c`, `sqlite3.h`, `sqlite3ext.h`, `shell
 - `sqlite_zdl.c`: the amalgamation, the file layer and the export table in one compile unit, linked by `zdos-cc ... -o SQLITE.ZDL`. The table is SQLite's own `sqlite3_api_routines` (what loadable extensions get; it only grows at its end), then the functions it lacks (`extras.def`: `sqlite3_initialize`, `sqlite3_config` ...).
 - `os_zdos.c`: SQLite's file layer (VFS `zdos`) on ZDOS's file calls. `sync` is `files->commit`.
 - Import stubs: `build.sh` reads the table's order from `sqlite3ext.h` (`sqlite3.funcs`, checked against `sizeof(sqlite3_api_routines)`), and `tools/build/zdl-stubs.zig` makes `libsqlite3.a`. A program links it and calls `sqlite3_open` & co by name; its start-up loads `SQLITE.ZDL`.
-- Options: no threads (`SQLITE_THREADSAFE=0`), no WAL (it needs shared memory), temporary tables in memory unless `PRAGMA temp_store = FILE`; JSON, math functions, FTS5 and R*Tree in.
+- Options: thread-safe (`SQLITE_THREADSAFE=1`: SQLite's pthread mutexes, which `build.sh` turns on in a copy of `sqlite3.c`), no WAL (it needs shared memory), temporary tables in memory unless `PRAGMA temp_store = FILE`; JSON, math functions, FTS5 and R*Tree in.
 
 ## Using it from a program
 
 ```sh
 zdos-cc -Ibuild/sdk-ports/include prog.c build/sdk-ports/lib/x86_64/libsqlite3.a -o PROG.APP
 ```
+
+From Go: `github.com/zigdos/sqlite-go-zdl`, a `database/sql` driver; doubles go through `zdos_sqlite3_bind_double` and `zdos_sqlite3_column_double`, which take pointers.
 
 Not reachable through the stubs: SQLite's variables (`sqlite3_version`, `sqlite3_temp_directory`; use `sqlite3_libversion()`), loadable extensions (ZDOS has none).
 

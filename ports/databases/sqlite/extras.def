@@ -1,6 +1,7 @@
 /* Functions after SQLite's own table (sqlite3_api_routines lacks them: an
- * extension never calls them), in their slots' order; only ever added at
- * the end. sqlite_zdl.c fills them in, build.sh makes their stubs. */
+ * extension never calls them), then ZDOS's own helpers, in their slots'
+ * order; only ever added at the end. sqlite_zdl.c fills them in, build.sh
+ * makes their stubs. */
 X(sqlite3_initialize)
 X(sqlite3_shutdown)
 X(sqlite3_config)
@@ -9,3 +10,5 @@ X(sqlite3_os_end)
 X(sqlite3_enable_load_extension)
 X(sqlite3_rtree_geometry_callback)
 X(sqlite3_rtree_query_callback)
+X(zdos_sqlite3_bind_double)
+X(zdos_sqlite3_column_double)

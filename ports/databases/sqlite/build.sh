@@ -48,15 +48,22 @@ zig cc -c -I"$AMALG" "$BUILD/count.c" -o "$BUILD/count.o" ||
 # names: the first):
 sed 's/ .*//; s/.*/"X(&)\\n"/' "$FUNCS" >"$BUILD/sqlite3_names.h"
 
-# A file layer of ZDOS's (os_zdos.c), threads off (programs don't
-# share a connection), no WAL (no shared memory); JSON, math, FTS5 and
-# R*Tree in. Extension loading stays: its table is the export table.
-LIB_FLAGS="-DSQLITE_OS_OTHER=1 -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_WAL=1 -DSQLITE_DEFAULT_MEMSTATUS=0
+# A file layer of ZDOS's (os_zdos.c), thread-safe, no WAL (no shared
+# memory); JSON, math, FTS5 and R*Tree in. Extension loading stays: its
+# table is the export table.
+LIB_FLAGS="-DSQLITE_OS_OTHER=1 -DSQLITE_THREADSAFE=1 -DSQLITE_OMIT_WAL=1 -DSQLITE_DEFAULT_MEMSTATUS=0
     -DSQLITE_ENABLE_COLUMN_METADATA=1 -DSQLITE_ENABLE_MATH_FUNCTIONS=1 -DSQLITE_ENABLE_FTS5=1
     -DSQLITE_ENABLE_RTREE=1 -DSQLITE_ENABLE_SESSION=1 -DSQLITE_OMIT_SHARED_CACHE=1
     -DSQLITE_MAX_MMAP_SIZE=0 -DSQLITE_TEMP_STORE=2"
 # The shell: no readline, no zlib, no child processes:
 SHELL_FLAGS="-DSQLITE_OMIT_LOAD_EXTENSION=1 -DSQLITE_NOHAVE_SYSTEM=1 -DHAVE_READLINE=0 -DHAVE_EDITLINE=0"
+
+# Threads: SQLite's pthread mutexes, which it only picks on Unix (for
+# SQLITE_OS_OTHER: no-op ones):
+pick='#  if SQLITE_OS_UNIX || defined(__CYGWIN__)'
+grep -qxF "$pick" "$AMALG/sqlite3.c" || die "no mutex choice in $AMALG/sqlite3.c"
+awk -v pick="$pick" '$0 == pick { $0 = "#  if 1 /* ZDOS: pthreads */" } 1' \
+    "$AMALG/sqlite3.c" >"$BUILD/sqlite3_zdos.c"
 
 # The version, from VERSION:
 IFS=. read -r v1 v2 v3 _ <"$SQLITE_SRC/VERSION" || die "no version in $SQLITE_SRC/VERSION"
@@ -68,7 +75,7 @@ for arch in $(arches "$@"); do
     mkdir -p "$obj"
     echo "=== SQLITE.ZDL for $arch ==="
     $STUBS SQLITE "$FUNCS" "$obj/libsqlite3.a"
-    $CC -Os $LIB_FLAGS $VERSION_FLAGS -I"$AMALG" -I"$PORT" -I"$BUILD" -w -c "$PORT/sqlite_zdl.c" -o "$obj/sqlite_zdl.o"
+    $CC -Os $LIB_FLAGS $VERSION_FLAGS -I"$BUILD" -I"$AMALG" -I"$PORT" -w -c "$PORT/sqlite_zdl.c" -o "$obj/sqlite_zdl.o"
     $CC "$obj/sqlite_zdl.o" -o "$obj/SQLITE.ZDL"
     echo "=== SQLITE3.APP, SQLTEST.APP for $arch ==="
     $CC -Os $SHELL_FLAGS -I"$AMALG" -w "$AMALG/shell.c" "$obj/libsqlite3.a" -o "$obj/SQLITE3.APP"
