@@ -67,7 +67,7 @@ char *_Py_zdos_realpath(const char *path, char *resolved) {
     return copy_out(z, resolved, resolved != NULL ? PATH_MAX : 0);
 }
 
-/* For argv[0], which ZDOS gives as "C:\APPS\PYTHON.APP" */
+/* For argv[0], which ZDOS gives as "C:\APPS\python.app" */
 char *_Py_zdos_program_path(const char *path) {
     static char z[PATH_MAX + 2];
     size_t n = strlen(path);

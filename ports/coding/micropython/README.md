@@ -1,6 +1,6 @@
 # MicroPython for ZDOS
 
-`MICROPYTHON.APP` is MicroPython 1.29 with its own ZDOS port, `ports/zdos`, built with the SDK. The port started as a copy of MicroPython's `minimal` port (its unused STM32 files are still there). No MicroPython file outside `ports/zdos` is changed.
+`micropython.app` is MicroPython 1.29 with its own ZDOS port, `ports/zdos`, built with the SDK. The port started as a copy of MicroPython's `minimal` port (its unused STM32 files are still there). No MicroPython file outside `ports/zdos` is changed.
 
 ```sh
 ports/coding/micropython/build.sh             # all editions

@@ -1,6 +1,6 @@
 # Lua 5.5 for ZDOS
 
-`LUA.APP` is the Lua 5.5 interpreter, built from Lua's own `onelua.c` (all of Lua in one file) with the SDK. No Lua source is changed: `luaconf-zdos.h` is included before it with `-include`, and every setting it doesn't name is Lua's default.
+`lua.app` is the Lua 5.5 interpreter, built from Lua's own `onelua.c` (all of Lua in one file) with the SDK. No Lua source is changed: `luaconf-zdos.h` is included before it with `-include`, and every setting it doesn't name is Lua's default.
 You can get `onelua.c` from here: https://github.com/lua/lua/blob/master/onelua.c if it does not appear in your lua source files.
 
 ```sh

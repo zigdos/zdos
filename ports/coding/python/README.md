@@ -1,6 +1,6 @@
 # CPython for ZDOS
 
-`CPython` 3.14 as `PYTHON.APP`, CPython's UNIX build on the SDK's C library, with its standard library in `C:\LIBS\PYTHON`. The extension modules are built into the program; there are no shared modules.
+`CPython` 3.14 as `python.app`, CPython's UNIX build on the SDK's C library, with its standard library in `C:\LIBS\PYTHON`. The extension modules are built into the program; there are no shared modules.
 
 ```sh
 ports/coding/python/build.sh             # all CPUs
@@ -14,7 +14,7 @@ Sources: CPython 3.14.10 in `$ZDOS_PORTS_SRC/python` (`../python` when that vari
 
 - `build.sh` copies the sources into `build/python/src`, applies `python-zdos.patch` and adds `zdos/`.
 - CPython's cross build needs a Python of the same version on the build computer. `build.sh` builds one from the same copy into `build/python/host` once, with the computer's own compiler.
-- CPython's `configure` runs in `build/python/<arch>/` for the host `x86_64-pc-zdos`, `aarch64-unknown-zdos` or `i686-pc-zdos`, with `zdos-cc` as compiler, `MODULE_BUILDTYPE=static`, `--disable-shared`, `--without-ensurepip` (`build.sh` unpacks pip's wheel instead), no IPv6, no mimalloc. `config.site` has the answers configure can't find out when cross-compiling. `make` builds `python` (ELF), and `build.sh` turns it into `PYTHON.APP`.
+- CPython's `configure` runs in `build/python/<arch>/` for the host `x86_64-pc-zdos`, `aarch64-unknown-zdos` or `i686-pc-zdos`, with `zdos-cc` as compiler, `MODULE_BUILDTYPE=static`, `--disable-shared`, `--without-ensurepip` (`build.sh` unpacks pip's wheel instead), no IPv6, no mimalloc. `config.site` has the answers configure can't find out when cross-compiling. `make` builds `python` (ELF), and `build.sh` turns it into `python.app`.
 - HACL*, the hash functions: x86 (BIOS edition) without its SSE and AVX2 parts, x86_64 without AVX2, as ZDOS doesn't switch AVX state between tasks.
 - `python-zdos.patch`:
   - `config.sub`, `configure.ac`, `configure`: ZDOS as a host. `sys.platform` is `zdos`.
@@ -35,7 +35,7 @@ Sources: CPython 3.14.10 in `$ZDOS_PORTS_SRC/python` (`../python` when that vari
 ZDOS's own, as Python on Windows writes them: `C:\DOCS\X.PY`.
 
 - `os.path` is `ntpath`, while `os.name` stays `posix`: drive letters, `\` as `os.sep`, `/` taken too (`os.altsep`). `\X.PY` is in the current drive's root.
-- `os.getcwd()`, `os.path.realpath()`, `sys.executable`, `__file__`, `sys.path` and tracebacks give that form (`C:\APPS\PYTHON.APP`).
+- `os.getcwd()`, `os.path.realpath()`, `sys.executable`, `__file__`, `sys.path` and tracebacks give that form (`C:\APPS\python.app`).
 - `pathlib.Path` is a `WindowsPath`; `PurePosixPath` keeps POSIX rules.
 - `PATH` and `PYTHONPATH` lists are separated by `;`. `os.defpath` is `C:\APPS`, `os.devnull` `/dev/null`, `~` is `HOME`.
 
@@ -48,7 +48,7 @@ The library is `C:\LIBS\PYTHON\lib\python3.14` (CPython's UNIX layout; the prefi
 - **Concurrency:** `_asyncio`, `_queue`, `_interpreters` (subinterpreters).
 - **Hashes:** `_md5`, `_sha1`, `_sha2`, `_sha3`, `_blake2`, `_hmac` (HACL*, built in).
 - **XML:** `pyexpat` and `_elementtree` (CPython's own expat).
-- **Libraries of other ports:** `zlib` (`C:\LIBS\ZLIB.ZDL`, `ports/libs/zlib`) and `_sqlite3` (`C:\LIBS\SQLITE.ZDL`, `ports/databases/sqlite`). PYTHON.APP needs both.
+- **Libraries of other ports:** `zlib` (`C:\LIBS\ZLIB.ZDL`, `ports/libs/zlib`) and `_sqlite3` (`C:\LIBS\SQLITE.ZDL`, `ports/databases/sqlite`). `python.app` needs both.
 - **Linked in from other ports:** `_ctypes` (libffi, `ports/libs/libffi`; callbacks need writable executable memory, not `RW_NX=true`), `_bz2` (`ports/libs/bzip2`), `_lzma` (`ports/libs/xz`), `_zstd` (`ports/libs/zstd`).
 - **Tk:** `_tkinter` on Tcl/Tk 9.1 (`ports/libs/tcltk`, linked statically: Tk draws through the Win32 libraries, `--win32-libs`). `tkinter`, IDLE (`python -m idlelib`, a shortcut in the menu folder IDEs) and `turtle` are in the library.
 - **TLS:** `_ssl`, written for this port on Mbed TLS 4 (`zdos/_ssl_mbedtls.c`, linked statically from `ports/libs/mbedtls`). See [TLS](#tls).
@@ -86,7 +86,7 @@ The library is `C:\LIBS\PYTHON\lib\python3.14` (CPython's UNIX layout; the prefi
 pip install six             # from PyPI over HTTPS
 ```
 
-- pip comes installed (ensurepip's wheel); `PIP.CMD` in `C:\APPS` runs `python -m pip`.
+- pip comes installed (ensurepip's wheel); `pip.cmd` in `C:\APPS` runs `python -m pip`.
 - `C:\LIBS\PYTHON\pip.conf`: no warning for installing as root (ZDOS's user).
 - pip installs into `C:\LIBS\PYTHON\lib\python3.14\site-packages`.
 - Wheels of pure Python install everywhere. Building from sources needs a compiler.

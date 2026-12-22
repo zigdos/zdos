@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# CPython 3.14: PYTHON.APP and its standard library for C:\LIBS\PYTHON.
+# CPython 3.14: python.app and its standard library for C:\LIBS\PYTHON.
 #   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 # A copy of CPython's sources (PYTHON_SRC=...) in build/python/src gets
 # python-zdos.patch and zdos/; a Python of the same version for this
@@ -112,7 +112,7 @@ for arch in $(arches "$@"); do
     tcltk="--win32-libs $ZIGDOS/build/sdk-ports/lib/$arch/tk_base.o -ltcl9tk9.1 -ltcl9.1 -lz"
     obj=$BUILD/$arch
     mkdir -p "$obj"
-    echo "=== PYTHON.APP for $arch ==="
+    echo "=== python.app for $arch ==="
 
     # CONFIGURE
 
@@ -160,11 +160,11 @@ for arch in $(arches "$@"); do
     # ZDOS loads only relative relocations:
     other=$(readelf -r --wide "$obj/python" | awk '/^[0-9a-f]+ / && $3 !~ /_RELATIVE$/ { print $3 }' | sort -u)
     [ -z "$other" ] || die "python has relocations ZDOS can't load: $other"
-    make_app "$obj/python" "$obj/PYTHON.APP"
+    make_app "$obj/python" "$obj/python.app"
 
     # INSTALL
 
-    install_app "$obj/PYTHON.APP" APPS_3RD
+    install_app "$obj/python.app" APPS_3RD
     # lib-dynload, empty (no shared modules): sys.exec_prefix's landmark:
     data=$obj/lib/lib/python$SHORT
     rm -rf "$obj/lib"
@@ -177,9 +177,9 @@ for arch in $(arches "$@"); do
         echo "Copied to build/$e/LIBS_3RD/PYTHON"
     done
     # PIP at the prompt (PIP INSTALL ...):
-    printf '@PYTHON.APP -m pip %%*\r\n' >"$obj/PIP.CMD"
-    install_app "$obj/PIP.CMD" APPS_3RD
+    printf '@python.app -m pip %%*\r\n' >"$obj/pip.cmd"
+    install_app "$obj/pip.cmd" APPS_3RD
     # IDLE in the menu (its console closed with it):
-    shortcut IDEs IDLE 'C:\APPS\PYTHON.APP' "C:\\LIBS\\PYTHON\\lib\\python$SHORT\\idlelib\\Icons\\idle_48.png" \
+    shortcut IDEs IDLE 'C:\APPS\python.app' "C:\\LIBS\\PYTHON\\lib\\python$SHORT\\idlelib\\Icons\\idle_48.png" \
         'Args=-m idlelib' CloseOnExit=yes
 done

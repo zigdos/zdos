@@ -1,4 +1,4 @@
-CPython 3.14.10 (PYTHON.APP and its library, C:\LIBS\PYTHON)
+CPython 3.14.10 (python.app and its library, C:\LIBS\PYTHON)
 
 A. HISTORY OF THE SOFTWARE
 ==========================
