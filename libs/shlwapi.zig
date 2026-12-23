@@ -16,7 +16,7 @@ comptime {
     w.checkExports(Api, @embedFile("shlwapi/exports.def"));
 }
 
-pub const zdos_file_version = [4]u8{ 0, 1, 0, 0 };
+pub const zdos_file_version = [4]u8{ 0, 1, 1, 0 };
 
 pub const cc = w.cc;
 const BOOL = w.BOOL;

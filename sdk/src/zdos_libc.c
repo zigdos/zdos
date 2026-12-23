@@ -622,13 +622,16 @@ char *strerror(int errnum) {
         case EADDRNOTAVAIL: return "Address not available";
         case ENETDOWN: return "No network";
         case ENETUNREACH: return "Network unreachable";
+        case ENETRESET: return "Connection reset by the network";
         case ECONNABORTED: return "Connection aborted";
         case ECONNRESET: return "Connection reset";
         case EISCONN: return "Already connected";
         case ENOTCONN: return "Not connected";
         case ETIMEDOUT: return "Timed out";
         case ECONNREFUSED: return "Connection refused";
+        case EHOSTDOWN: return "Host down";
         case EHOSTUNREACH: return "Host unreachable";
+        case EIDRM: return "Identifier removed";
         case EALREADY: return "Already connecting";
         case EINPROGRESS: return "Connecting";
         case EPIPE: return "Broken pipe";
@@ -2166,7 +2169,11 @@ int64_t zdos_epoch_from_time(const zdos_time *t) {
 
 time_t time(time_t *out) {
     time_t now = (time_t)-1;
-    if (zdos != NULL && zdos->time->get != NULL) {
+    int64_t local = zdos != NULL ? zdos->time->real_nanos() : 0;
+    if (local > 0) { /* the second gettimeofday has */
+        tzset();
+        now = (time_t)tz_to_utc(local / 1000000000, -1);
+    } else if (zdos != NULL && zdos->time->get != NULL) {
         zdos_time t;
         zdos->time->get(&t);
         if (t.year != 0) { /* 0: the platform has no clock */
@@ -2372,6 +2379,14 @@ static bool have_base; /* cleared when the clock is set */
 static void realtime(struct timespec *ts) {
     static time_t base_sec;
     static uint64_t base_ns;
+    // The kernel's, the same in all programs (0: a kernel without it):
+    int64_t local = zdos != NULL ? zdos->time->real_nanos() : 0;
+    if (local > 0) {
+        tzset();
+        ts->tv_sec = (time_t)tz_to_utc(local / 1000000000, -1);
+        ts->tv_nsec = (long)(local % 1000000000);
+        return;
+    }
     uint64_t now = mono_nanos();
     if (!have_base) {
         base_sec = time(NULL);

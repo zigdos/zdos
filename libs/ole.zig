@@ -18,7 +18,7 @@ comptime {
     zdos.win32.checkExports(Api, @embedFile("ole/exports.def"));
 }
 
-pub const zdos_file_version = [4]u8{ 0, 1, 0, 0 };
+pub const zdos_file_version = [4]u8{ 0, 1, 1, 0 };
 
 const cc = zdos.win32.cc;
 

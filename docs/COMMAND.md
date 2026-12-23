@@ -630,7 +630,7 @@ Renames or moves a file or directory.
 
 `PATH [dir;dir]`
 
-`PATH` holds the folders (separated by `;`, or by `:` as on Unix: `/C:/APPS:/C:/GAMES`; a drive's colon doesn't split) where commands are looked for after the current directory. ZDOS starts it as `C:\APPS` (the boot drive's `\APPS`); the test disks' `AUTOEXEC.CMD` adds `C:\GAMES`. A `PATH=` line in [SYSTEM.CFG](CONFIG.md) would replace ZDOS's value, as any setting there becomes a variable.
+`PATH` holds the folders (separated by `;`, or by `:` as on Unix: `/C:/APPS:/C:/GAMES`; a drive's colon doesn't split) where commands are looked for after the current directory. ZDOS starts it as `C:\APPS` (the boot drive's `\APPS`; `SYSTEMDRIVE` names that drive, `C:`); the test disks' `AUTOEXEC.CMD` adds `C:\GAMES`. A `PATH=` line in [SYSTEM.CFG](CONFIG.md) would replace ZDOS's value, as any setting there becomes a variable.
 
 ```
 C:\>path                    shows it:  PATH=C:\APPS;C:\GAMES

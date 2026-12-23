@@ -40,11 +40,13 @@ pub fn run() noreturn {
     scrollback.init(); // lines leaving the screen are kept from here on
     env.init();
     fs.init();
-    // PATH: the boot drive's \APPS (A:\APPS after booting from a floppy)
+    // PATH: the boot drive's \APPS (A:\APPS after booting from a
+    // floppy); SYSTEMDRIVE: that drive, as Windows has it
     var default_name = "C:\\APPS\\COMMAND.APP".*;
     if (fs.bootDrive()) |d| {
         default_name[0] = d.letter;
         env.set("PATH", default_name[0.."C:\\APPS".len]) catch {};
+        env.set("SYSTEMDRIVE", default_name[0..2]) catch {};
     }
     // After SYSTEM.CFG:
     // FONT=, CODEPAGE= and KEYB= are read from the variables

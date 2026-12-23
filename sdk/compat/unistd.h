@@ -187,6 +187,11 @@ pid_t gettid(void); /* the task's id */
 /* No sessions or process groups: each process is its own (setsid gives its
    id, setpgid does nothing) */
 pid_t setsid(void);
+/* ZDOS: no descriptors are inherited. One for another program: share gives
+   a token for fd's file, pipe or socket (0 with errno), which that program's
+   claim turns into a descriptor of its own, once (-1 with errno) */
+unsigned int zdos_fd_share(int fd);
+int zdos_fd_claim(unsigned int token);
 int setpgid(pid_t pid, pid_t pgid);
 pid_t getpgrp(void);
 pid_t getpgid(pid_t pid);

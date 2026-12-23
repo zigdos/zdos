@@ -1128,7 +1128,10 @@ const char *gai_strerror(int code) {
 ZDOS_WS2_NAME int getnameinfo(const struct sockaddr *addr, socklen_t len, char *host, socklen_t hostlen, char *serv, socklen_t servlen,
                 int flags) {
     (void)len;
-    (void)flags;
+    // Addresses only, no names (NI_NAMEREQD: none found)
+    if ((flags & NI_NAMEREQD) && host != NULL) {
+        return EAI_NONAME;
+    }
     uint16_t port;
     if (addr->sa_family == AF_INET) {
         const struct sockaddr_in *sin = (const struct sockaddr_in *)addr;

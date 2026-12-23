@@ -66,7 +66,7 @@ Every `NAME=value` line becomes a global variable, so batch files and programs s
 
 ## Files and users
 
-`TEMP=` names the folder for temporary files, which POSIX programs see as `/tmp` (`C:\TEMP` if unset).
+`TEMP=` names the folder for temporary files, which POSIX programs see as `/tmp` (`\TEMP` if unset; a folder with no drive is on the boot drive).
 
 `LOGIN=true` asks who is there before starting the command interpreter, see [Users](USERS.md). `GUI=true` starts the window server `\SYSTEM\ZWIN.APP` after `AUTOEXEC.CMD` instead of the command interpreter, again whenever it ends; without a true-color screen or `ZWIN.APP`, or after three ends within 30 seconds, the command interpreter starts as usual. With `GUI=true` too, `LOGIN=true` gives the graphical logon (`\SYSTEM\LOGON.APP`), `LOGIN=false` the session of `USER` at once and the logon after Log off; `GUISHELL=` names the GUI's shell (default `C:\APPS\EXPLORER.APP`) and `GUISCALE=` its scale until a user's own and the logon screen's (0.75, 1.0, 1.25, 1.5, 2.0 or 3.0; Settings writes it when an admin changes the scale), see [GUI](GUI.md). `HOSTNAME=` names the machine (default `zdos`), for LOGIN's prompt, C's `uname` and `gethostname`, and SSHKEY's key comment.
 

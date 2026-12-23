@@ -53,6 +53,7 @@ extern int *__errno_location(void);
 #define ENOSYS       38
 #define ENOTEMPTY    39
 #define ELOOP        40
+#define EIDRM        43
 #define EWOULDBLOCK  EAGAIN
 #define EBADMSG      74
 #define EOVERFLOW    75
@@ -70,6 +71,7 @@ extern int *__errno_location(void);
 #define EADDRNOTAVAIL 99
 #define ENETDOWN     100
 #define ENETUNREACH  101
+#define ENETRESET    102
 #define ECONNABORTED 103
 #define ECONNRESET   104
 #define ENOBUFS      105
@@ -77,6 +79,7 @@ extern int *__errno_location(void);
 #define ENOTCONN     107
 #define ETIMEDOUT    110
 #define ECONNREFUSED 111
+#define EHOSTDOWN    112
 #define EHOSTUNREACH 113
 #define EALREADY     114
 #define EINPROGRESS  115

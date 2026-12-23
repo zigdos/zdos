@@ -717,14 +717,16 @@ pub fn UrlCreateFromPathW(path: ?[*:0]const u16, out: ?[*]u16, n: ?*u32, _: u32)
     return 0;
 }
 
-// The current folder, then C:\APPS
+// The current folder, then the boot drive's \APPS
 pub fn PathFindOnPathW(p: ?[*:0]u16, _: ?*const anyopaque) callconv(cc) BOOL {
     const s = p orelse return 0;
     if (exists(u16, s) != null) return 1;
     var buf: [MAX_PATH]u8 = undefined;
     const name = w.fromWide(s, -1, &buf);
+    var db: [8]u8 = undefined;
+    const d = zdos.getVar("SYSTEMDRIVE", &db) orelse "C:";
     var pb: [MAX_PATH + 16]u8 = undefined;
-    const full = std.fmt.bufPrint(&pb, "C:\\APPS\\{s}", .{name}) catch return 0;
+    const full = std.fmt.bufPrint(&pb, "{c}:\\APPS\\{s}", .{ if (d.len > 0) d[0] else 'C', name }) catch return 0;
     _ = zdos.stat(full) catch return 0;
     const k = w.toWide(full, s[0 .. MAX_PATH - 1]);
     s[k] = 0;

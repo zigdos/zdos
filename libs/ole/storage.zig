@@ -1141,7 +1141,9 @@ pub fn StgCreateDocfile(name: ?[*:0]const u16, mode: u32, _: u32, out: ?*?*anyop
         // no name, a temporary file, gone on release:
         temp_count += 1;
         var nb: [64]u8 = undefined;
-        const t = std.fmt.bufPrint(&nb, "C:\\TEMP\\~DF{d}.TMP", .{temp_count}) catch return b.E_FAIL;
+        var db: [8]u8 = undefined;
+        const d = zdos.getVar("SYSTEMDRIVE", &db) orelse "C:";
+        const t = std.fmt.bufPrint(&nb, "{c}:\\TEMP\\~DF{d}.TMP", .{ if (d.len > 0) d[0] else 'C', temp_count }) catch return b.E_FAIL;
         const n = zdos.win32.toWide(t, tmp[0..63]);
         tmp[n] = 0;
         break :blk &tmp;

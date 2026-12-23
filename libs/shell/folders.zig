@@ -76,9 +76,14 @@ fn copy(buf: []u8, v: []const u8) ?[]const u8 {
     return buf[0..v.len];
 }
 
+// A folder with no drive (TEMP=\TEMP) is on the boot drive
 fn tempPath(buf: []u8) ?[]const u8 {
-    if (zdos.getVar("TEMP", buf)) |v| return v;
-    return varOr("", buf, "\\TEMP", "");
+    var vb: [300]u8 = undefined;
+    const v = zdos.getVar("TEMP", &vb) orelse return varOr("", buf, "\\TEMP", "");
+    if (v.len > 0 and (v[0] == '\\' or v[0] == '/')) return std.fmt.bufPrint(buf, "{c}:{s}", .{ boot(), v }) catch null;
+    if (v.len > buf.len) return null;
+    @memcpy(buf[0..v.len], v);
+    return buf[0..v.len];
 }
 
 // Made, with the folders above it, when asked to

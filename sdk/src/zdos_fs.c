@@ -706,6 +706,30 @@ int zdos_fd_for_handle(int32_t handle) {
     return fd_for_handle(handle, true, true, 3);
 }
 
+/* HANDING OVER (unistd.h): nothing is inherited, so a descriptor's file,
+   pipe or socket goes to another program as a token */
+unsigned int zdos_fd_share(int fd) {
+    fd = resolve_fd(fd);
+    if (!valid_fd(fd) || is_std_fd(fd) || zdos_file_mem[fd] != NULL) {
+        errno = EBADF;
+        return 0;
+    }
+    uint32_t token = zdos->files->share(zdos_file_handles[fd]);
+    if (token == 0) {
+        fail_last();
+    }
+    return token;
+}
+
+int zdos_fd_claim(unsigned int token) {
+    uint32_t kind = 0;
+    int32_t handle = zdos->files->claim(token, &kind);
+    if (handle < 0) {
+        return fail_last();
+    }
+    return kind == 1 ? zdos_fd_for_socket(handle) : zdos_fd_for_handle(handle);
+}
+
 int32_t zdos_fd_socket(int fd) {
     fd = resolve_fd(fd);
     if (!valid_fd(fd)) {

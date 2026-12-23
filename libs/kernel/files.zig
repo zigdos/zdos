@@ -672,12 +672,18 @@ pub fn GetCompressedFileSizeW(name: CW, high: ?*DWORD) callconv(cc) DWORD {
 
 // FOLDERS AND PATHS
 
-// TEMP, else TMP, else the boot drive's \TEMP; with a '\' after it
+// TEMP, else TMP, else the boot drive's \TEMP; with a '\' after it.
+// A folder with no drive (TEMP=\TEMP) is on the boot drive.
 fn tempPath(buf: []u8) []const u8 {
     for ([_][]const u8{ "TEMP", "TMP" }) |name| {
-        const n = kern.api().programs.get_var(name.ptr, name.len, buf.ptr, buf.len - 1);
-        if (n > 0 and n < buf.len - 1) {
+        const n = kern.api().programs.get_var(name.ptr, name.len, buf.ptr + 2, buf.len - 3);
+        if (n > 0 and n < buf.len - 3) {
             var len: usize = @intCast(n);
+            if (buf[2] == '\\' or buf[2] == '/') {
+                buf[0] = bootDrive();
+                buf[1] = ':';
+                len += 2;
+            } else std.mem.copyForwards(u8, buf[0..len], buf[2..][0..len]);
             if (buf[len - 1] != '\\') {
                 buf[len] = '\\';
                 len += 1;

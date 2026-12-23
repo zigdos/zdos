@@ -308,6 +308,9 @@ const files_group: abi.FilesApi = .{
     .move = move,
     .delete_tree = deleteTree,
     .reserved_other = @splat(&notSupported),
+    .share = shareHandle,
+    .claim = claimHandle,
+    .reserved_handover = @splat(&notSupported),
 };
 
 const drives_group: abi.DrivesApi = .{
@@ -338,6 +341,7 @@ const time_group: abi.TimeApi = .{
     .nanos = nanos,
     .resolution = resolution,
     .nap_until = napUntil,
+    .real_nanos = realNanos,
     .reserved_time = @splat(&notSupported),
 };
 
@@ -1177,7 +1181,10 @@ pub fn deliverSignals() void {
             if (p.sig_entry) |entry| {
                 const old = tasks.signalMask();
                 tasks.setSignalMask(old | b); // not again while its handler runs
+                // the interrupted call's error, not the handler's calls'
+                const last = errorSlot().*;
                 entry(@intCast(sig));
+                errorSlot().* = last;
                 tasks.setSignalMask(old);
                 continue;
             }
@@ -1677,6 +1684,7 @@ pub fn end(p: *Program) void {
         if (h.*) |o| releaseOpen(o) catch {};
         h.* = null;
     }
+    sharedEnded(p);
     closeTab(p); // its tab: before its pictures are freed
     freeAll(p);
     libraries.programEnded(p);
@@ -2670,22 +2678,31 @@ fn posixDevice(path: []const u8) ?PosixDevice {
     return null;
 }
 
-// "/tmp" and "/tmp/x": in the TEMP folder (C:\TEMP if
-// TEMP isn't set). A few buffers in turn: a call may map
-// two paths (copy, move).
-var tmp_bufs: [4][fs.max_path + 2]u8 = undefined;
+// "/tmp" and "/tmp/x": in the TEMP folder (\TEMP if TEMP
+// isn't set), on the boot drive when TEMP names no drive:
+// one place, whatever the current drive. A few buffers in
+// turn: a call may map two paths (copy, move).
+var tmp_bufs: [4][fs.max_path + 4]u8 = undefined;
 var tmp_next: usize = 0;
 
 fn mapTmp(path: []const u8) []const u8 {
     if (!(std.mem.eql(u8, path, "/tmp") or std.mem.startsWith(u8, path, "/tmp/"))) return path;
-    const temp = env.get("TEMP") orelse "C:\\TEMP";
+    const temp = env.get("TEMP") orelse "\\TEMP";
     const rest = path["/tmp".len..];
     const buf = &tmp_bufs[tmp_next];
     tmp_next = (tmp_next + 1) % tmp_bufs.len;
-    if (temp.len + rest.len > buf.len) return path;
-    @memcpy(buf[0..temp.len], temp);
-    @memcpy(buf[temp.len..][0..rest.len], rest);
-    return buf[0 .. temp.len + rest.len];
+    var n: usize = 0;
+    if (temp.len > 0 and (temp[0] == '\\' or temp[0] == '/')) {
+        const boot = fs.bootDrive() orelse return path;
+        buf[0] = boot.letter;
+        buf[1] = ':';
+        n = 2;
+    }
+    if (n + temp.len + rest.len > buf.len) return path;
+    @memcpy(buf[n..][0..temp.len], temp);
+    n += temp.len;
+    @memcpy(buf[n..][0..rest.len], rest);
+    return buf[0 .. n + rest.len];
 }
 
 // A line typed at /dev/tty, given out in parts as the reader asks
@@ -4059,6 +4076,13 @@ fn dup(handle: i32) callconv(abi.cc) i32 {
 fn dupHandle(handle: i32) Error!i32 {
     const o = try byHandle(handle);
     const slot = try freeSlot();
+    try retainOpen(o);
+    prog().handles[slot] = o;
+    return @intCast(slot);
+}
+
+// A handle's object gains a user (releaseOpen: loses one)
+fn retainOpen(o: Open) Error!void {
     switch (o) {
         .file => |f| f.refs += 1,
         .pipe => |pp| pp.refs += 1,
@@ -4073,8 +4097,55 @@ fn dupHandle(handle: i32) Error!i32 {
         .null_dev, .latmode => {},
         .dir => return error.NotSupported,
     }
+}
+
+// HANDING OVER: objects kept for a token until another
+// program claims them (PostgreSQL's backends: their client)
+
+const Shared = struct { token: u32, o: Open, owner: *Program };
+var shared: [256]?Shared = @splat(null);
+
+fn shareHandle(handle: i32) callconv(abi.cc) u32 {
+    return result(u32, shareOpen(handle), 0);
+}
+
+fn shareOpen(handle: i32) Error!u32 {
+    const o = try byHandle(handle);
+    for (&shared) |*s| if (s.* == null) {
+        try retainOpen(o);
+        var token: u32 = 0;
+        while (token == 0 or sharedToken(token) != null) random.fill(std.mem.asBytes(&token));
+        s.* = .{ .token = token, .o = o, .owner = prog() };
+        return token;
+    };
+    return error.TooManyOpen;
+}
+
+fn sharedToken(token: u32) ?*?Shared {
+    for (&shared) |*s| if (s.*) |e| if (e.token == token) return s;
+    return null;
+}
+
+fn claimHandle(token: u32, kind: *u32) callconv(abi.cc) i32 {
+    return result(i32, claimOpen(token, kind), -1);
+}
+
+fn claimOpen(token: u32, kind: *u32) Error!i32 {
+    const s = sharedToken(token) orelse return error.InvalidArgument;
+    const slot = try freeSlot();
+    const o = s.*.?.o;
+    s.* = null;
     prog().handles[slot] = o;
+    kind.* = if (std.meta.activeTag(o) == .socket) 1 else 0;
     return @intCast(slot);
+}
+
+// What p shared and no one claimed
+fn sharedEnded(p: *Program) void {
+    for (&shared) |*s| if (s.*) |e| if (e.owner == p) {
+        releaseOpen(e.o) catch {};
+        s.* = null;
+    };
 }
 
 // Waits as MINIX's select and SerenityOS's poll do: a watch on
@@ -4476,6 +4547,10 @@ fn nanos() callconv(abi.cc) u64 {
 
 fn resolution() callconv(abi.cc) u64 {
     return platform.clock.resolution();
+}
+
+fn realNanos() callconv(abi.cc) i64 {
+    return platform.clock.realNanos();
 }
 
 // In steps, so Ctrl+C ends a long wait soon

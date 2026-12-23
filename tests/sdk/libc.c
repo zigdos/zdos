@@ -1,12 +1,14 @@
 /* LIBC: the C library's run-time parts as programs use them: an
    event loop's timer and file watches (timerfd, inotify, poll) on
    the Minix system drive and the FAT test drive, long names on
-   each, a thread waiting for a signal, the BSD and glibc extras */
+   each, a thread waiting for a signal, the BSD and glibc extras,
+   one wall clock in all programs */
 #include <fcntl.h>
 #include <netdb.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <sys/inotify.h>
@@ -14,7 +16,9 @@
 #include <sys/statfs.h>
 #include <sys/statvfs.h>
 #include <stdbool.h>
+#include <sys/time.h>
 #include <sys/timerfd.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #include <wordexp.h>
@@ -236,11 +240,53 @@ static const char *extras(void) {
     return NULL;
 }
 
+/* The wall clock less the monotonic one, in microseconds */
+static long long clock_offset(void) {
+    struct timeval tv;
+    struct timespec mono;
+    gettimeofday(&tv, NULL);
+    clock_gettime(CLOCK_MONOTONIC, &mono);
+    return (long long)tv.tv_sec * 1000000 + tv.tv_usec - ((long long)mono.tv_sec * 1000000 + mono.tv_nsec / 1000);
+}
+
+/* WALL CLOCK: another program's agrees with this one's, below the
+   second; time() has gettimeofday's second */
+static const char *argv0;
+static const char *wall_clock(void) {
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    time_t t = time(NULL);
+    CHECK(t == tv.tv_sec || t == tv.tv_sec + 1, "time() %lld, gettimeofday %lld", (long long)t, (long long)tv.tv_sec);
+    int p[2];
+    CHECK(pipe(p) == 0, "pipe");
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, p[1], 1);
+    char *args[] = {(char *)argv0, "--clock", NULL};
+    pid_t pid;
+    extern char **environ;
+    CHECK(posix_spawn(&pid, argv0, &fa, NULL, args, environ) == 0, "posix_spawn %s", argv0);
+    close(p[1]);
+    char buf[64] = {0};
+    ssize_t n = read(p[0], buf, sizeof buf - 1);
+    close(p[0]);
+    waitpid(pid, NULL, 0);
+    long long theirs = n > 0 ? atoll(buf) : 0, ours = clock_offset();
+    long long diff = theirs > ours ? theirs - ours : ours - theirs;
+    CHECK(n > 0 && diff < 20000, "the other program's clock %lld us apart (\"%s\")", diff, buf);
+    return NULL;
+}
+
 static const struct st_case cases[] = {CASE(timers),      CASE(watch_minix), CASE(watch_fat),
-                                       CASE(long_names),  CASE(signal_wait), CASE(extras)};
+                                       CASE(long_names),  CASE(signal_wait), CASE(extras),
+                                       CASE(wall_clock)};
 
 int main(int argc, char **argv) {
-    (void)argc;
+    if (argc > 1 && strcmp(argv[1], "--clock") == 0) {
+        printf("%lld\n", clock_offset());
+        return 0;
+    }
+    argv0 = argv[0];
     /* the program's drive: the FAT test disk */
     snprintf(base, sizeof base, "%c:/LIBCTEST", argv[0][1] == ':' ? argv[0][0] : 'D');
     mkdir(base, 0755);

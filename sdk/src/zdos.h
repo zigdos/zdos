@@ -542,6 +542,12 @@ typedef struct {
     bool (ZDOS_CALL *move)(const char *from, size_t from_len, const char *to, size_t to_len);
     bool (ZDOS_CALL *delete_tree)(const char *path, size_t len);
     zdos_reserved reserved_other[1];
+    /* Handing over (nothing is inherited): share keeps the handle's object
+       for a token (0: an error); claim makes it a handle in the calling
+       program, once (kind 1: a socket, else 0) */
+    uint32_t (ZDOS_CALL *share)(int32_t handle);
+    int32_t (ZDOS_CALL *claim)(uint32_t token, uint32_t *kind);
+    zdos_reserved reserved_handover[2];
 } zdos_files_api;
 
 /* Drive letters, their volumes and where they are (group "drives") */
@@ -598,7 +604,10 @@ typedef struct {
        precision, microseconds) unless a signal comes first: the nanoseconds
        left then (0: reached) */
     uint64_t (ZDOS_CALL *nap_until)(uint64_t deadline);
-    zdos_reserved reserved_time[4];
+    /* The date as get's (local time) in nanoseconds from 1970, the same in
+       all programs: get's seconds and the counter */
+    int64_t (ZDOS_CALL *real_nanos)(void);
+    zdos_reserved reserved_time[3];
 } zdos_time_api;
 
 /* Running programs, variables, errors, system information (group "programs") */
@@ -1529,7 +1538,7 @@ typedef struct {
 #endif
 ZDOS_ASSERT(sizeof(zdos_console_api) == (22 + 1) * sizeof(void *), "group console: shrink the reserve the new function went into");
 ZDOS_ASSERT(sizeof(zdos_memory_api) == (6 + 1) * sizeof(void *), "group memory: shrink the reserve the new function went into");
-ZDOS_ASSERT(sizeof(zdos_files_api) == (42 + 1) * sizeof(void *), "group files: shrink the reserve the new function went into");
+ZDOS_ASSERT(sizeof(zdos_files_api) == (46 + 1) * sizeof(void *), "group files: shrink the reserve the new function went into");
 ZDOS_ASSERT(sizeof(zdos_drives_api) == (16 + 1) * sizeof(void *), "group drives: shrink the reserve the new function went into");
 ZDOS_ASSERT(sizeof(zdos_time_api) == (12 + 1) * sizeof(void *), "group time: shrink the reserve the new function went into");
 ZDOS_ASSERT(sizeof(zdos_programs_api) == (18 + 1) * sizeof(void *), "group programs: shrink the reserve the new function went into");

@@ -75,6 +75,7 @@ pub fn keep(t: DateTime, ms: u64) void {
     take();
     defer give();
     start(.kept, toSecs(t), ms);
+    fine_valid = false;
 }
 
 // After the date is set: the hardware's read again
@@ -83,6 +84,35 @@ pub fn forget() void {
     defer give();
     source = .none;
     set_once = true;
+    fine_valid = false;
+}
+
+// BELOW THE SECOND, one clock for all programs: anchored at the
+// date (counted in ms), then the ns counter on. The hardware
+// gives whole seconds, so each read moves the date by up to
+// one: anchored again only when they part by more, or after
+// the date is set.
+var fine_valid = false;
+var fine_ns: i64 = 0; // the date at the anchor, ns from 1970
+var fine_count: u64 = 0; // the ns counter then
+
+const ns_per_s = 1_000_000_000;
+
+// The date in ns from 1970 (local time, as now's); ms, ns: the
+// counters now
+pub fn nanos(read: *const fn () ?DateTime, ms: u64, ns: u64) i64 {
+    _ = now(read, ms); // the date read again when due
+    take();
+    defer give();
+    const date = base_secs * ns_per_s + @as(i64, @intCast(ms -| base_ms)) * 1_000_000;
+    if (fine_valid) {
+        const fine = fine_ns + @as(i64, @intCast(ns -| fine_count));
+        if (@abs(fine - date) <= 3 * ns_per_s / 2) return fine;
+    }
+    fine_valid = true;
+    fine_ns = date;
+    fine_count = ns;
+    return date;
 }
 
 // DAYS (Hinnant's civil calendar algorithms)

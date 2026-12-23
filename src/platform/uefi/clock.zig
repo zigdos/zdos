@@ -92,6 +92,11 @@ pub fn now() ?platform.DateTime {
     return wallclock.now(&firmwareNow, millis());
 }
 
+// The date in ns from 1970, the same for all programs
+pub fn realNanos() i64 {
+    return wallclock.nanos(&firmwareNow, millis(), nanos());
+}
+
 // UEFI's GetTime: slow (the clock chip's ports), so only now and then
 fn firmwareNow() ?platform.DateTime {
     if (riscv) if (chip.present()) return chip.now();

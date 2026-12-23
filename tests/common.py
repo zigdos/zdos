@@ -13,6 +13,7 @@ import os
 import platform
 import re
 import shutil
+import select
 import socket
 import subprocess
 import sys
@@ -535,9 +536,13 @@ class Console:
         return True
 
     def send(self, line):
+        # The echo read as it comes: QEMU's PL011 (ARM64) waits on a full
+        # socket, and reads no input meanwhile
         for ch in line:
             self.sock.sendall(ch.encode())
             time.sleep(0.005)
+            while select.select([self.sock], [], [], 0)[0] and self.pump():
+                pass
         self.sock.sendall(b"\r")
 
     def expect(self, pattern, since, timeout=CONSOLE_WAIT):

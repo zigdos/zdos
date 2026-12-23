@@ -685,6 +685,16 @@ pub const FilesApi = extern struct {
     move: *const fn (from: [*]const u8, from_len: usize, to: [*]const u8, to_len: usize) callconv(cc) bool,
     delete_tree: *const fn (path: [*]const u8, len: usize) callconv(cc) bool,
     reserved_other: [1]Reserved,
+
+    // HANDING OVER
+
+    // Nothing is inherited: a handle for another program. share
+    // keeps its object for a token (0: an error); claim, in any
+    // program, makes it a handle there, once (kind 1: a socket,
+    // else 0). Tokens not claimed go when the sharer ends.
+    share: *const fn (handle: i32) callconv(cc) u32,
+    claim: *const fn (token: u32, kind: *u32) callconv(cc) i32,
+    reserved_handover: [2]Reserved,
 };
 
 // Drive letters, their volumes and where they are (group "drives")
@@ -748,7 +758,10 @@ pub const TimeApi = extern struct {
     // timer's precision, microseconds) unless a signal comes first:
     // the nanoseconds left then (0: reached)
     nap_until: *const fn (deadline: u64) callconv(cc) u64,
-    reserved_time: [4]Reserved,
+    // The date as get's (local time) in nanoseconds from 1970,
+    // the same in all programs: get's seconds and the counter
+    real_nanos: *const fn () callconv(cc) i64,
+    reserved_time: [3]Reserved,
 };
 
 // Running programs, variables, errors,
@@ -2038,7 +2051,7 @@ pub fn slotsOf(comptime T: type) usize {
 comptime {
     if (slotsOf(ConsoleApi) != 22) @compileError("group console: shrink the reserve the new function went into");
     if (slotsOf(MemoryApi) != 6) @compileError("group memory: shrink the reserve the new function went into");
-    if (slotsOf(FilesApi) != 42) @compileError("group files: shrink the reserve the new function went into");
+    if (slotsOf(FilesApi) != 46) @compileError("group files: shrink the reserve the new function went into");
     if (@sizeOf(SerialConfig) != 32) @compileError("SerialConfig: as zdos_serial_config");
     if (slotsOf(DrivesApi) != 16) @compileError("group drives: shrink the reserve the new function went into");
     if (slotsOf(TimeApi) != 12) @compileError("group time: shrink the reserve the new function went into");

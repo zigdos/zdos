@@ -50,6 +50,9 @@ struct protoent {
 #define AI_NUMERICSERV 0x400
 #define NI_NUMERICHOST 1
 #define NI_NUMERICSERV 2
+#define NI_NOFQDN 4
+#define NI_NAMEREQD 8
+#define NI_DGRAM 16
 #define NI_MAXHOST 1025
 #define NI_MAXSERV 32
 #define EAI_AGAIN (-3)

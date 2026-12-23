@@ -91,6 +91,11 @@ pub fn now() ?platform.DateTime {
     return wallclock.now(&cmos.now, millis());
 }
 
+// The date in ns from 1970, the same for all programs
+pub fn realNanos() i64 {
+    return wallclock.nanos(&cmos.now, millis(), nanos());
+}
+
 pub fn set(dt: platform.DateTime) bool {
     if (!cmos.set(dt)) return false;
     wallclock.forget();
