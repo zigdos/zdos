@@ -81,7 +81,7 @@ if [ "$(uname)" = Darwin ]; then display=cocoa audio=coreaudio; else display=sdl
 
 exec qemu-system-x86_64 \
     "${accel_args[@]}" \
-    -machine q35,i8042=off -smp 4 -m 1G \
+    -machine q35,i8042=off -smp 4 -m 2G \
     -drive "if=pflash,format=raw,readonly=on,file=$code" \
     -drive "if=pflash,format=raw,file=$dir/OVMF_VARS.fd" \
     -drive "file=$disk,if=none,id=nvme0,format=raw" \

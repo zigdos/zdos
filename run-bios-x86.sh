@@ -64,7 +64,7 @@ if [ "$(uname)" = Darwin ]; then display=cocoa audio=coreaudio; else display=sdl
 
 exec qemu-system-i386 \
     "${accel_args[@]}" \
-    -machine pc -cpu "$cpu" -smp 4 -m 1G \
+    -machine pc -cpu "$cpu" -smp 4 -m 2G \
     -drive "file=$disk,format=raw,if=ide,index=0" \
     "${other_disks[@]}" \
     -boot $boot \

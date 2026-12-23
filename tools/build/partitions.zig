@@ -114,11 +114,23 @@ fn newDisk(path: []const u8, mib: u64) std.fs.File {
     return f;
 }
 
+// In pieces (volumes of GBs); empty ones skipped: the disk file
+// stays sparse
 fn writeVolumes(f: std.fs.File, parts: []const Part) void {
+    var buf: [1 << 20]u8 = undefined;
     for (parts) |p| if (p.image) |img| {
-        const data = files.read(img);
-        if (data.len > p.size * sector) fail("{s} doesn't fit its partition", .{img});
-        f.pwriteAll(data, p.start * sector) catch |err| fail("writing the disk image: {s}", .{@errorName(err)});
+        const in = std.fs.cwd().openFile(img, .{}) catch |err| fail("can't read {s}: {s}", .{ img, @errorName(err) });
+        defer in.close();
+        const size = in.getEndPos() catch |err| fail("can't read {s}: {s}", .{ img, @errorName(err) });
+        if (size > p.size * sector) fail("{s} doesn't fit its partition", .{img});
+        var at: u64 = 0;
+        while (at < size) {
+            const n = in.preadAll(&buf, at) catch |err| fail("can't read {s}: {s}", .{ img, @errorName(err) });
+            if (n == 0) break;
+            if (std.mem.indexOfNone(u8, buf[0..n], &.{0}) != null)
+                f.pwriteAll(buf[0..n], p.start * sector + at) catch |err| fail("writing the disk image: {s}", .{@errorName(err)});
+            at += n;
+        }
     };
 }
 

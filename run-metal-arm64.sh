@@ -93,7 +93,7 @@ if [ "$(uname)" = Darwin ]; then display=cocoa audio=coreaudio; else display=sdl
 
 exec qemu-system-aarch64 \
     "${accel_args[@]}" \
-    -machine $machine -cpu $cpu -smp 4 -m 1G \
+    -machine $machine -cpu $cpu -smp 4 -m 2G \
     "${boot[@]}" \
     -drive "file=$disk,if=none,id=nvme0,format=raw" \
     -device nvme,serial=ZDOS0001,drive=nvme0,bootindex=0 \

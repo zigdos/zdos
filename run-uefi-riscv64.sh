@@ -42,7 +42,7 @@ if [ "$(uname)" = Darwin ]; then display=cocoa audio=coreaudio; else display=sdl
 
 # The CPU is always emulated.
 exec qemu-system-riscv64 \
-    -machine virt -cpu rv64,v=on -smp 4 -m 1G \
+    -machine virt -cpu rv64,v=on -smp 4 -m 2G \
     -drive "if=pflash,unit=0,format=$format,readonly=on,file=$code" \
     -drive "if=pflash,unit=1,format=$format,file=$vars" \
     -drive "file=$disk,if=none,id=nvme0,format=raw" \

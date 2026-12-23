@@ -91,7 +91,7 @@ if [ "$(uname)" = Darwin ]; then display=cocoa audio=coreaudio; else display=sdl
 
 exec qemu-system-aarch64 \
     "${accel_args[@]}" \
-    -machine $machine -cpu $cpu -smp 4 -m 1G \
+    -machine $machine -cpu $cpu -smp 4 -m 2G \
     "${boot[@]}" \
     -drive "file=$disk,if=none,id=sys,format=raw" \
     -device virtio-blk-pci,drive=sys,bootindex=0 \

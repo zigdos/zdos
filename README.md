@@ -6,7 +6,7 @@ A real-time operating system in the spirit of DOS with GUI. For 64-bit PCs, and 
 ZDOS version 0.4 METAL
 
 Drives:
-  C:              minix       512 MB
+  C:              minix      2048 MB
   D:  DATA        ext2        128 MB
 
 Type HELP for a list of commands
