@@ -1,0 +1,972 @@
+diff --git a/config/config.sub b/config/config.sub
+index 3c26ae9..1068f86 100644
+--- a/config/config.sub
++++ b/config/config.sub
+@@ -1758,7 +1758,7 @@ case $os in
+ 	     | onefs* | tirtos* | phoenix* | fuchsia* | redox* | bme* \
+ 	     | midnightbsd* | amdhsa* | unleashed* | emscripten* | wasi* \
+ 	     | nsk* | powerunix* | genode* | zvmoe* | qnx* | emx* | zephyr* \
+-	     | fiwix* | mlibc* )
++	     | fiwix* | mlibc* | zdos* )
+ 		;;
+ 	# This one is extra strict with allowed versions
+ 	sco3.2v2 | sco3.2v[4-9]* | sco5v6*)
+diff --git a/configure b/configure
+index d3faad6..ae36e1e 100755
+--- a/configure
++++ b/configure
+@@ -2997,6 +2997,7 @@ dragonfly*) template=netbsd ;;
+   netbsd*) template=netbsd ;;
+  openbsd*) template=openbsd ;;
+  solaris*) template=solaris ;;
++    zdos*) template=zdos ;;
+ esac
+ 
+   if test x"$template" = x"" ; then
+@@ -18564,7 +18565,9 @@ fi
+ 
+ 
+ # Select shared-memory implementation type.
+-if test "$PORTNAME" != "win32"; then
++if test "$PORTNAME" = "zdos"; then
++  SHMEM_IMPLEMENTATION="src/backend/port/zdos_shmem.c"
++elif test "$PORTNAME" != "win32"; then
+ 
+ $as_echo "#define USE_SYSV_SHARED_MEMORY 1" >>confdefs.h
+ 
+diff --git a/configure.ac b/configure.ac
+index 5a683c0..367181d 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -73,6 +73,7 @@ dragonfly*) template=netbsd ;;
+   netbsd*) template=netbsd ;;
+  openbsd*) template=openbsd ;;
+  solaris*) template=solaris ;;
++    zdos*) template=zdos ;;
+ esac
+ 
+   if test x"$template" = x"" ; then
+@@ -2250,7 +2251,9 @@ fi
+ 
+ 
+ # Select shared-memory implementation type.
+-if test "$PORTNAME" != "win32"; then
++if test "$PORTNAME" = "zdos"; then
++  SHMEM_IMPLEMENTATION="src/backend/port/zdos_shmem.c"
++elif test "$PORTNAME" != "win32"; then
+   AC_DEFINE(USE_SYSV_SHARED_MEMORY, 1, [Define to select SysV-style shared memory.])
+   SHMEM_IMPLEMENTATION="src/backend/port/sysv_shmem.c"
+ else
+diff --git a/src/Makefile.shlib b/src/Makefile.shlib
+index f94d59d..acd675a 100644
+--- a/src/Makefile.shlib
++++ b/src/Makefile.shlib
+@@ -249,7 +249,14 @@ endif
+ 
+ all-static-lib: $(stlib)
+ 
++ifeq ($(PORTNAME), zdos)
++# No shared libraries: libraries and modules are archives, the modules
++# linked into postgres (zdos_modules.c); each module's own names
++override CPPFLAGS += -D_PG_init=zdos_$(NAME)__PG_init -DPg_magic_func=zdos_$(NAME)_Pg_magic_func
++all-shared-lib: all-static-lib
++else
+ all-shared-lib: $(shlib)
++endif
+ 
+ # In this rule, "touch $@" works around a problem on some platforms wherein
+ # ar updates the library file's mod time with a value calculated to
+@@ -394,6 +401,10 @@ install-lib-pc: lib$(NAME).pc installdirs-lib
+ install-lib-static: $(stlib) installdirs-lib
+ 	$(INSTALL_STLIB) $< '$(DESTDIR)$(libdir)/$(stlib)'
+ 
++ifeq ($(PORTNAME), zdos)
++# No shared libraries to install (the modules are in postgres)
++install-lib-shared:
++else
+ install-lib-shared: $(shlib) installdirs-lib
+ ifdef soname
+ # we don't install $(shlib) on AIX
+@@ -423,6 +434,8 @@ else # no soname
+ endif
+ 
+ 
++endif # zdos
++
+ installdirs-lib:
+ ifdef soname
+ 	$(MKDIR_P) '$(DESTDIR)$(libdir)' '$(DESTDIR)$(pkgconfigdir)' $(if $(findstring $(PORTNAME),win32 cygwin),'$(DESTDIR)$(bindir)')
+diff --git a/src/backend/main/main.c b/src/backend/main/main.c
+index 2ddee8d..29cc56e 100644
+--- a/src/backend/main/main.c
++++ b/src/backend/main/main.c
+@@ -387,7 +387,9 @@ help(const char *progname)
+ static void
+ check_root(const char *progname)
+ {
+-#ifndef WIN32
++#if defined(__zdos__)
++	/* ZDOS: the console and services run as root */
++#elif !defined(WIN32)
+ 	if (geteuid() == 0)
+ 	{
+ 		write_stderr("\"root\" execution of the PostgreSQL server is not permitted.\n"
+diff --git a/src/backend/port/Makefile b/src/backend/port/Makefile
+index 2d00b4f..355be66 100644
+--- a/src/backend/port/Makefile
++++ b/src/backend/port/Makefile
+@@ -31,6 +31,10 @@ ifeq ($(PORTNAME), win32)
+ SUBDIRS += win32
+ endif
+ 
++ifeq ($(PORTNAME), zdos)
++OBJS += zdos_modules.o
++endif
++
+ include $(top_srcdir)/src/backend/common.mk
+ 
+ tas.o: tas.s
+diff --git a/src/backend/postmaster/postmaster.c b/src/backend/postmaster/postmaster.c
+index 9271015..44f6118 100644
+--- a/src/backend/postmaster/postmaster.c
++++ b/src/backend/postmaster/postmaster.c
+@@ -66,6 +66,9 @@
+ #include "postgres.h"
+ 
+ #include <unistd.h>
++#ifdef __zdos__
++#include <spawn.h>
++#endif
+ #include <signal.h>
+ #include <time.h>
+ #include <sys/wait.h>
+@@ -541,6 +544,10 @@ typedef struct
+ 	char		pkglib_path[MAXPGPATH];
+ } BackendParameters;
+ 
++#ifdef __zdos__
++static void zdos_unshare(BackendParameters *param);
++#endif
++
+ static void read_backend_variables(char *id, Port *port);
+ static void restore_backend_variables(BackendParameters *param, Port *port);
+ 
+@@ -1531,7 +1538,9 @@ unlink_external_pid_file(int status, Datum arg)
+ static void
+ getInstallationPaths(const char *argv0)
+ {
++#ifndef __zdos__
+ 	DIR		   *pdir;
++#endif
+ 
+ 	/* Locate the postgres executable itself */
+ 	if (find_my_exec(argv0, my_exec_path) < 0)
+@@ -1560,6 +1569,7 @@ getInstallationPaths(const char *argv0)
+ 	 * some directory that's not a sibling of the installation lib/
+ 	 * directory.)
+ 	 */
++#ifndef __zdos__				/* ZDOS: the modules are in postgres */
+ 	pdir = AllocateDir(pkglib_path);
+ 	if (pdir == NULL)
+ 		ereport(ERROR,
+@@ -1569,6 +1579,7 @@ getInstallationPaths(const char *argv0)
+ 				 errhint("This may indicate an incomplete PostgreSQL installation, or that the file \"%s\" has been moved away from its proper location.",
+ 						 my_exec_path)));
+ 	FreeDir(pdir);
++#endif
+ 
+ 	/*
+ 	 * XXX is it worth similarly checking the share/ directory?  If the lib/
+@@ -2607,7 +2618,7 @@ ClosePostmasterPorts(bool am_syslogger)
+ 		pm_wait_set = NULL;
+ 	}
+ 
+-#ifndef WIN32
++#if !defined(WIN32) && !defined(__zdos__)	/* ZDOS: children don't get it */
+ 
+ 	/*
+ 	 * Close the write end of postmaster death watch pipe. It's important to
+@@ -4592,6 +4603,21 @@ internal_forkexec(int argc, char *argv[], Port *port)
+ 	/* Insert temp file name after --fork argument */
+ 	argv[2] = tmpfilename;
+ 
++#ifdef __zdos__
++	/* No fork: the child is a new postgres (it reads the file) */
++	fflush(NULL);
++	if ((errno = posix_spawn(&pid, postgres_exec_path, NULL, NULL, argv, environ)) != 0)
++	{
++		ereport(LOG,
++				(errmsg("could not execute server process \"%s\": %m",
++						postgres_exec_path)));
++		zdos_unshare(&param);
++		unlink(tmpfilename);
++		return -1;
++	}
++	return pid;
++#endif
++
+ 	/* Fire off execv in child */
+ 	if ((pid = fork_process()) == 0)
+ 	{
+@@ -6048,7 +6074,44 @@ extern PGPROC *AuxiliaryProcs;
+ extern PMSignalData *PMSignalState;
+ extern pg_time_t first_syslogger_file_time;
+ 
+-#ifndef WIN32
++#if defined(__zdos__)
++/*
++ * ZDOS: nothing is inherited. The client's socket and the pipes go to the
++ * child as tokens (zdos_fd_share), which it claims (zdos_fd_claim); 0: none.
++ */
++static int
++zdos_share_fd(int fd)
++{
++	/* 0-2: none (an auxiliary process's zeroed Port) */
++	return fd > 2 ? (int) zdos_fd_share(fd) : 0;
++}
++
++static int
++zdos_claim_fd(int token)
++{
++	return token != 0 ? zdos_fd_claim((unsigned int) token) : -1;
++}
++
++/* After a child failed to start: its tokens back, closed */
++static void
++zdos_unshare(BackendParameters *param)
++{
++	int			tokens[] = {param->portsocket, param->postmaster_alive_fds[0],
++		param->syslogPipe[0], param->syslogPipe[1]};
++
++	for (int i = 0; i < lengthof(tokens); i++)
++	{
++		int			fd = zdos_claim_fd(tokens[i]);
++
++		if (fd >= 0)
++			close(fd);
++	}
++}
++
++#define write_inheritable_socket(dest, src, childpid) \
++	((*(dest) = zdos_share_fd(src)) != 0 || (src) <= 2)
++#define read_inheritable_socket(dest, src) (*(dest) = zdos_claim_fd(*(src)))
++#elif !defined(WIN32)
+ #define write_inheritable_socket(dest, src, childpid) ((*(dest) = (src)), true)
+ #define read_inheritable_socket(dest, src) (*(dest) = *(src))
+ #else
+@@ -6075,7 +6138,13 @@ save_backend_variables(BackendParameters *param, Port *port,
+ 
+ 	strlcpy(param->DataDir, DataDir, MAXPGPATH);
+ 
++#ifdef __zdos__
++	/* children only close them: not handed over */
++	for (int i = 0; i < MAXLISTEN; i++)
++		param->ListenSocket[i] = PGINVALID_SOCKET;
++#else
+ 	memcpy(&param->ListenSocket, &ListenSocket, sizeof(ListenSocket));
++#endif
+ 
+ 	param->MyCancelKey = MyCancelKey;
+ 	param->MyPMChildSlot = MyPMChildSlot;
+@@ -6120,12 +6189,22 @@ save_backend_variables(BackendParameters *param, Port *port,
+ 								 pgwin32_create_signal_listener(childPid),
+ 								 childProcess))
+ 		return false;
++#elif defined(__zdos__)
++	/* the read end: its end of file is the postmaster's */
++	param->postmaster_alive_fds[POSTMASTER_FD_WATCH] =
++		zdos_share_fd(postmaster_alive_fds[POSTMASTER_FD_WATCH]);
++	param->postmaster_alive_fds[POSTMASTER_FD_OWN] = 0;
+ #else
+ 	memcpy(&param->postmaster_alive_fds, &postmaster_alive_fds,
+ 		   sizeof(postmaster_alive_fds));
+ #endif
+ 
++#ifdef __zdos__
++	param->syslogPipe[0] = zdos_share_fd(syslogPipe[0]);
++	param->syslogPipe[1] = zdos_share_fd(syslogPipe[1]);
++#else
+ 	memcpy(&param->syslogPipe, &syslogPipe, sizeof(syslogPipe));
++#endif
+ 
+ 	strlcpy(param->my_exec_path, my_exec_path, MAXPGPATH);
+ 
+@@ -6350,12 +6429,24 @@ restore_backend_variables(BackendParameters *param, Port *port)
+ #ifdef WIN32
+ 	PostmasterHandle = param->PostmasterHandle;
+ 	pgwin32_initial_signal_pipe = param->initial_signal_pipe;
++#elif defined(__zdos__)
++	postmaster_alive_fds[POSTMASTER_FD_WATCH] =
++		zdos_claim_fd(param->postmaster_alive_fds[POSTMASTER_FD_WATCH]);
++	postmaster_alive_fds[POSTMASTER_FD_OWN] = -1;
++	/* non-blocking, as the postmaster made it: a descriptor's own flag */
++	if (postmaster_alive_fds[POSTMASTER_FD_WATCH] >= 0)
++		(void) fcntl(postmaster_alive_fds[POSTMASTER_FD_WATCH], F_SETFL, O_NONBLOCK);
+ #else
+ 	memcpy(&postmaster_alive_fds, &param->postmaster_alive_fds,
+ 		   sizeof(postmaster_alive_fds));
+ #endif
+ 
++#ifdef __zdos__
++	syslogPipe[0] = zdos_claim_fd(param->syslogPipe[0]);
++	syslogPipe[1] = zdos_claim_fd(param->syslogPipe[1]);
++#else
+ 	memcpy(&syslogPipe, &param->syslogPipe, sizeof(syslogPipe));
++#endif
+ 
+ 	strlcpy(my_exec_path, param->my_exec_path, MAXPGPATH);
+ 
+diff --git a/src/backend/storage/file/fd.c b/src/backend/storage/file/fd.c
+index c6885b5..2242e79 100644
+--- a/src/backend/storage/file/fd.c
++++ b/src/backend/storage/file/fd.c
+@@ -143,7 +143,11 @@
+  * This GUC parameter lets the DBA limit max_safe_fds to something less than
+  * what the postmaster's initial probe suggests will work.
+  */
++#ifdef __zdos__
++int			max_files_per_process = 128;	/* 256 handles a program */
++#else
+ int			max_files_per_process = 1000;
++#endif
+ 
+ /*
+  * Maximum number of file descriptors to open for operations that fd.c knows
+diff --git a/src/backend/storage/ipc/dsm_impl.c b/src/backend/storage/ipc/dsm_impl.c
+index 0ac0035..93881e9 100644
+--- a/src/backend/storage/ipc/dsm_impl.c
++++ b/src/backend/storage/ipc/dsm_impl.c
+@@ -53,8 +53,10 @@
+ #include <unistd.h>
+ #ifndef WIN32
+ #include <sys/mman.h>
++#ifndef __zdos__
+ #include <sys/ipc.h>
+ #include <sys/shm.h>
++#endif
+ #include <sys/stat.h>
+ #endif
+ 
+@@ -90,6 +92,11 @@ static bool dsm_impl_mmap(dsm_op op, dsm_handle handle, Size request_size,
+ 						  void **impl_private, void **mapped_address,
+ 						  Size *mapped_size, int elevel);
+ #endif
++#ifdef USE_DSM_ZDOS
++static bool dsm_impl_zdos(dsm_op op, dsm_handle handle, Size request_size,
++						  void **impl_private, void **mapped_address,
++						  Size *mapped_size, int elevel);
++#endif
+ static int	errcode_for_dynamic_shared_memory(void);
+ 
+ const struct config_enum_entry dynamic_shared_memory_options[] = {
+@@ -104,6 +111,9 @@ const struct config_enum_entry dynamic_shared_memory_options[] = {
+ #endif
+ #ifdef USE_DSM_MMAP
+ 	{"mmap", DSM_IMPL_MMAP, false},
++#endif
++#ifdef USE_DSM_ZDOS
++	{"zdos", DSM_IMPL_ZDOS, false},
+ #endif
+ 	{NULL, 0, false}
+ };
+@@ -185,6 +195,11 @@ dsm_impl_op(dsm_op op, dsm_handle handle, Size request_size,
+ 		case DSM_IMPL_MMAP:
+ 			return dsm_impl_mmap(op, handle, request_size, impl_private,
+ 								 mapped_address, mapped_size, elevel);
++#endif
++#ifdef USE_DSM_ZDOS
++		case DSM_IMPL_ZDOS:
++			return dsm_impl_zdos(op, handle, request_size, impl_private,
++								 mapped_address, mapped_size, elevel);
+ #endif
+ 		default:
+ 			elog(ERROR, "unexpected dynamic shared memory type: %d",
+@@ -950,6 +965,90 @@ dsm_impl_mmap(dsm_op op, dsm_handle handle, Size request_size,
+ }
+ #endif
+ 
++#ifdef USE_DSM_ZDOS
++/*
++ * ZDOS: memory goes when the program that took it ends, so only the
++ * postmaster, which outlives the others, creates segments (the control
++ * segment); zdos_shmem.c keeps their handles in the main segment. The
++ * backends' come from min_dynamic_shared_memory.
++ */
++extern bool zdos_dsm_register(dsm_handle handle, void *address, Size size);
++extern bool zdos_dsm_find(dsm_handle handle, void **address, Size *size);
++extern void zdos_dsm_forget(dsm_handle handle);
++
++static bool
++dsm_impl_zdos(dsm_op op, dsm_handle handle, Size request_size,
++			  void **impl_private, void **mapped_address, Size *mapped_size,
++			  int elevel)
++{
++	void	   *address;
++	Size		size;
++
++	switch (op)
++	{
++		case DSM_OP_CREATE:
++			if (IsUnderPostmaster)
++			{
++				ereport(elevel,
++						(errcode(ERRCODE_OUT_OF_MEMORY),
++						 errmsg("could not create shared memory segment \"%u\": no room left in min_dynamic_shared_memory",
++								handle),
++						 errhint("Raise min_dynamic_shared_memory: on ZDOS only the postmaster creates other segments.")));
++				return false;
++			}
++			address = mmap(NULL, request_size, PROT_READ | PROT_WRITE,
++						   MAP_SHARED | MAP_ANONYMOUS, -1, 0);
++			if (address == MAP_FAILED)
++			{
++				ereport(elevel,
++						(errcode(ERRCODE_OUT_OF_MEMORY),
++						 errmsg("could not create shared memory segment \"%u\": %m",
++								handle)));
++				return false;
++			}
++			if (!zdos_dsm_register(handle, address, request_size))
++			{
++				munmap(address, request_size);
++				ereport(elevel,
++						(errcode(ERRCODE_OUT_OF_MEMORY),
++						 errmsg("could not create shared memory segment \"%u\": too many segments",
++								handle)));
++				return false;
++			}
++			*mapped_address = address;
++			*mapped_size = request_size;
++			return true;
++		case DSM_OP_ATTACH:
++			if (!zdos_dsm_find(handle, &address, &size))
++			{
++				errno = ENOENT;
++				ereport(elevel,
++						(errcode_for_dynamic_shared_memory(),
++						 errmsg("could not open shared memory segment \"%u\": %m",
++								handle)));
++				return false;
++			}
++			*mapped_address = address;
++			*mapped_size = size;
++			return true;
++		case DSM_OP_DETACH:
++			*mapped_address = NULL;
++			*mapped_size = 0;
++			return true;
++		case DSM_OP_DESTROY:
++			if (!IsUnderPostmaster && zdos_dsm_find(handle, &address, &size))
++			{
++				zdos_dsm_forget(handle);
++				munmap(address, size);
++			}
++			*mapped_address = NULL;
++			*mapped_size = 0;
++			return true;
++	}
++	return false;
++}
++#endif
++
+ /*
+  * Implementation-specific actions that must be performed when a segment is to
+  * be preserved even when no backend has it attached.
+diff --git a/src/backend/utils/fmgr/dfmgr.c b/src/backend/utils/fmgr/dfmgr.c
+index b85d52c..297ca14 100644
+--- a/src/backend/utils/fmgr/dfmgr.c
++++ b/src/backend/utils/fmgr/dfmgr.c
+@@ -30,6 +30,16 @@
+ #endif
+ #endif							/* !WIN32 */
+ 
++#ifdef __zdos__
++/* No library files: modules are linked in, found by name (zdos_modules.c) */
++extern void *zdos_module_open(const char *path);
++extern void *zdos_module_sym(void *module, const char *name);
++#define dlopen(file, mode) zdos_module_open(file)
++#define dlsym(handle, name) zdos_module_sym(handle, name)
++#define dlclose(handle) ((void) 0)
++#define dlerror() "not built into postgres (no libraries are loaded on ZDOS)"
++#endif
++
+ #include "fmgr.h"
+ #include "lib/stringinfo.h"
+ #include "miscadmin.h"
+@@ -203,6 +213,15 @@ internal_load_library(const char *libname)
+ 		/*
+ 		 * Check for same files - different paths (ie, symlink or link)
+ 		 */
++#ifdef __zdos__
++		/* a built-in module: its table as its inode */
++		if (zdos_module_open(libname) != NULL)
++		{
++			memset(&stat_buf, 0, sizeof(stat_buf));
++			stat_buf.st_ino = (ino_t) (uintptr_t) zdos_module_open(libname);
++		}
++		else
++#endif
+ 		if (stat(libname, &stat_buf) == -1)
+ 			ereport(ERROR,
+ 					(errcode_for_file_access(),
+@@ -407,6 +426,10 @@ file_exists(const char *name)
+ 
+ 	Assert(name != NULL);
+ 
++#ifdef __zdos__
++	if (zdos_module_open(name) != NULL)
++		return true;
++#endif
+ 	if (stat(name, &st) == 0)
+ 		return !S_ISDIR(st.st_mode);
+ 	else if (!(errno == ENOENT || errno == ENOTDIR || errno == EACCES))
+diff --git a/src/backend/utils/init/miscinit.c b/src/backend/utils/init/miscinit.c
+index c4d065c..8c78628 100644
+--- a/src/backend/utils/init/miscinit.c
++++ b/src/backend/utils/init/miscinit.c
+@@ -389,7 +389,7 @@ checkDataDir(void)
+ 	 * be proper support for Unix-y file permissions.  Need to think of a
+ 	 * reasonable check to apply on Windows.
+ 	 */
+-#if !defined(WIN32) && !defined(__CYGWIN__)
++#if !defined(WIN32) && !defined(__CYGWIN__) && !defined(__zdos__)	/* ZDOS: FAT has no modes */
+ 	if (stat_buf.st_mode & PG_MODE_MASK_GROUP)
+ 		ereport(FATAL,
+ 				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+diff --git a/src/backend/utils/misc/guc_tables.c b/src/backend/utils/misc/guc_tables.c
+index e3ddb8b..226da23 100644
+--- a/src/backend/utils/misc/guc_tables.c
++++ b/src/backend/utils/misc/guc_tables.c
+@@ -2466,7 +2466,11 @@ struct config_int ConfigureNamesInt[] =
+ 			NULL
+ 		},
+ 		&max_files_per_process,
++#ifdef __zdos__
++		128, 64, INT_MAX,		/* ZDOS: 256 handles a program */
++#else
+ 		1000, 64, INT_MAX,
++#endif
+ 		NULL, NULL, NULL
+ 	},
+ 
+diff --git a/src/bin/initdb/initdb.c b/src/bin/initdb/initdb.c
+index f2ee1d9..71d86d6 100644
+--- a/src/bin/initdb/initdb.c
++++ b/src/bin/initdb/initdb.c
+@@ -809,7 +809,9 @@ get_id(void)
+ {
+ 	const char *username;
+ 
+-#ifndef WIN32
++#if defined(__zdos__)
++	/* ZDOS: the console and services run as root */
++#elif !defined(WIN32)
+ 	if (geteuid() == 0)			/* 0 is root's uid */
+ 	{
+ 		pg_log_error("cannot be run as root");
+@@ -1066,7 +1068,9 @@ set_null_conf(void)
+ static const char *
+ choose_dsm_implementation(void)
+ {
+-#if defined(HAVE_SHM_OPEN) && !defined(__sun__)
++#if defined(__zdos__)
++	return "zdos";
++#elif defined(HAVE_SHM_OPEN) && !defined(__sun__)
+ 	int			ntries = 10;
+ 	pg_prng_state prng_state;
+ 
+@@ -1326,6 +1330,11 @@ setup_config(void)
+ 
+ 	conflines = replace_guc_value(conflines, "dynamic_shared_memory_type",
+ 								  dynamic_shared_memory_type, false);
++#ifdef __zdos__
++	/* The backends' segments come from here (dsm_impl_zdos) */
++	conflines = replace_guc_value(conflines, "min_dynamic_shared_memory",
++								  "32MB", false);
++#endif
+ 
+ 	/* Caution: these depend on wal_segment_size_mb, they're not constants */
+ 	conflines = replace_guc_value(conflines, "min_wal_size",
+diff --git a/src/bin/pg_ctl/pg_ctl.c b/src/bin/pg_ctl/pg_ctl.c
+index 20e3038..11d4f97 100644
+--- a/src/bin/pg_ctl/pg_ctl.c
++++ b/src/bin/pg_ctl/pg_ctl.c
+@@ -12,6 +12,9 @@
+ #include "postgres_fe.h"
+ 
+ #include <fcntl.h>
++#ifdef __zdos__
++#include <spawn.h>
++#endif
+ #include <signal.h>
+ #include <time.h>
+ #include <sys/resource.h>
+@@ -441,7 +444,64 @@ start_postmaster(void)
+ {
+ 	char	   *cmd;
+ 
+-#ifndef WIN32
++#ifdef __zdos__
++	/*
++	 * No fork or /bin/sh: the server started directly, its options split as
++	 * a shell would (double quotes), its output appended to the log.
++	 */
++	char	   *args[64];
++	char	   *p,
++			   *out;
++	int			n = 0;
++	pid_t		pm_pid;
++	posix_spawn_file_actions_t fa;
++
++	cmd = psprintf("%s%s", pgdata_opt, post_opts);
++	args[n++] = exec_path;
++	for (p = cmd; *p && n < lengthof(args) - 1;)
++	{
++		while (*p == ' ')
++			p++;
++		if (*p == '\0')
++			break;
++		args[n++] = out = p;
++		while (*p && *p != ' ')
++		{
++			if (*p == '"')
++			{
++				for (p++; *p && *p != '"'; p++)
++					*out++ = *p;
++				if (*p)
++					p++;
++			}
++			else
++				*out++ = *p++;
++		}
++		if (*p)
++			p++;
++		*out = '\0';
++	}
++	args[n] = NULL;
++
++	posix_spawn_file_actions_init(&fa);
++	posix_spawn_file_actions_addopen(&fa, 0, DEVNULL, O_RDONLY, 0);
++	if (log_file != NULL)
++	{
++		posix_spawn_file_actions_addopen(&fa, 1, log_file,
++										 O_WRONLY | O_CREAT | O_APPEND, pg_file_create_mode);
++		posix_spawn_file_actions_adddup2(&fa, 1, 2);
++	}
++	fflush(NULL);
++	errno = posix_spawn(&pm_pid, exec_path, &fa, NULL, args, environ);
++	posix_spawn_file_actions_destroy(&fa);
++	if (errno != 0)
++	{
++		write_stderr(_("%s: could not start server: %s\n"),
++					 progname, strerror(errno));
++		exit(1);
++	}
++	return pm_pid;
++#elif !defined(WIN32)
+ 	pid_t		pm_pid;
+ 
+ 	/* Flush stdio channels just before fork, to avoid double-output problems */
+@@ -2244,7 +2304,9 @@ main(int argc, char **argv)
+ 	/*
+ 	 * Disallow running as root, to forestall any possible security holes.
+ 	 */
+-#ifndef WIN32
++#if defined(__zdos__)
++	/* ZDOS: the console and services run as root */
++#elif !defined(WIN32)
+ 	if (geteuid() == 0)
+ 	{
+ 		write_stderr(_("%s: cannot be run as root\n"
+diff --git a/src/bin/pg_resetwal/pg_resetwal.c b/src/bin/pg_resetwal/pg_resetwal.c
+index c6129d3..defd722 100644
+--- a/src/bin/pg_resetwal/pg_resetwal.c
++++ b/src/bin/pg_resetwal/pg_resetwal.c
+@@ -335,7 +335,9 @@ main(int argc, char *argv[])
+ 	 * -- any other user won't have sufficient permissions to modify files in
+ 	 * the data directory.
+ 	 */
+-#ifndef WIN32
++#if defined(__zdos__)
++	/* ZDOS: the console and services run as root */
++#elif !defined(WIN32)
+ 	if (geteuid() == 0)
+ 	{
+ 		pg_log_error("cannot be executed by \"root\"");
+diff --git a/src/bin/pg_rewind/pg_rewind.c b/src/bin/pg_rewind/pg_rewind.c
+index c2c0f0b..ea5d14a 100644
+--- a/src/bin/pg_rewind/pg_rewind.c
++++ b/src/bin/pg_rewind/pg_rewind.c
+@@ -267,7 +267,9 @@ main(int argc, char **argv)
+ 	 * -- any other user won't have sufficient permissions to modify files in
+ 	 * the data directory.
+ 	 */
+-#ifndef WIN32
++#if defined(__zdos__)
++	/* ZDOS: the console and services run as root */
++#elif !defined(WIN32)
+ 	if (geteuid() == 0)
+ 	{
+ 		pg_log_error("cannot be executed by \"root\"");
+diff --git a/src/common/exec.c b/src/common/exec.c
+index f209b93..6cda7db 100644
+--- a/src/common/exec.c
++++ b/src/common/exec.c
+@@ -89,15 +89,15 @@ validate_exec(const char *path)
+ 	int			is_r;
+ 	int			is_x;
+ 
+-#ifdef WIN32
+-	char		path_exe[MAXPGPATH + sizeof(".exe") - 1];
++#if defined(WIN32) || defined(__zdos__)
++	char		path_exe[MAXPGPATH + sizeof(EXE) - 1];
+ 
+-	/* Win32 requires a .exe suffix for stat() */
+-	if (strlen(path) < strlen(".exe") ||
+-		pg_strcasecmp(path + strlen(path) - strlen(".exe"), ".exe") != 0)
++	/* Win32 requires a .exe suffix for stat() (ZDOS: .app) */
++	if (strlen(path) < strlen(EXE) ||
++		pg_strcasecmp(path + strlen(path) - strlen(EXE), EXE) != 0)
+ 	{
+-		strlcpy(path_exe, path, sizeof(path_exe) - 4);
+-		strcat(path_exe, ".exe");
++		strlcpy(path_exe, path, sizeof(path_exe) - strlen(EXE));
++		strcat(path_exe, EXE);
+ 		path = path_exe;
+ 	}
+ #endif
+@@ -173,7 +173,7 @@ find_my_exec(const char *argv0, char *retpath)
+ 		return -1;
+ 	}
+ 
+-#ifdef WIN32
++#if defined(WIN32) || defined(__zdos__)
+ 	/* Win32 checks the current directory first for names without slashes */
+ 	if (validate_exec(retpath) == 0)
+ 		return normalize_exec_path(retpath);
+@@ -254,7 +254,7 @@ normalize_exec_path(char *path)
+ 	strlcpy(path, abspath, MAXPGPATH);
+ 	free(abspath);
+ 
+-#ifdef WIN32
++#if defined(WIN32) || defined(__zdos__)
+ 	/* On Windows, be sure to convert '\' to '/' */
+ 	canonicalize_path(path);
+ #endif
+diff --git a/src/include/port.h b/src/include/port.h
+index d869bff..55a3a4f 100644
+--- a/src/include/port.h
++++ b/src/include/port.h
+@@ -100,10 +100,10 @@ extern void pgfnames_cleanup(char **filenames);
+  *
+  *	By using macros here we avoid needing to include path.c in libpq.
+  */
+-#ifndef WIN32
++#if !defined(WIN32) && !defined(__zdos__)
+ #define IS_DIR_SEP(ch) IS_NONWINDOWS_DIR_SEP(ch)
+ #define is_absolute_path(filename) is_nonwindows_absolute_path(filename)
+-#else
++#else								/* ZDOS: C:\DATA as on Windows */
+ #define IS_DIR_SEP(ch) IS_WINDOWS_DIR_SEP(ch)
+ #define is_absolute_path(filename) is_windows_absolute_path(filename)
+ #endif
+@@ -152,6 +152,8 @@ extern int	pg_disable_aslr(void);
+ 
+ #if defined(WIN32) || defined(__CYGWIN__)
+ #define EXE ".exe"
++#elif defined(__zdos__)
++#define EXE ".app"
+ #else
+ #define EXE ""
+ #endif
+diff --git a/src/include/storage/dsm_impl.h b/src/include/storage/dsm_impl.h
+index daf07bd..e7ffb9d 100644
+--- a/src/include/storage/dsm_impl.h
++++ b/src/include/storage/dsm_impl.h
+@@ -18,6 +18,7 @@
+ #define DSM_IMPL_SYSV			2
+ #define DSM_IMPL_WINDOWS		3
+ #define DSM_IMPL_MMAP			4
++#define DSM_IMPL_ZDOS			5
+ 
+ /*
+  * Determine which dynamic shared memory implementations will be supported
+@@ -26,6 +27,11 @@
+ #ifdef WIN32
+ #define USE_DSM_WINDOWS
+ #define DEFAULT_DYNAMIC_SHARED_MEMORY_TYPE		DSM_IMPL_WINDOWS
++#elif defined(__zdos__)
++/* The postmaster's memory (zdos_shmem.c); backends' segments come from
++ * min_dynamic_shared_memory */
++#define USE_DSM_ZDOS
++#define DEFAULT_DYNAMIC_SHARED_MEMORY_TYPE		DSM_IMPL_ZDOS
+ #else
+ #ifdef HAVE_SHM_OPEN
+ #define USE_DSM_POSIX
+diff --git a/src/include/storage/pmsignal.h b/src/include/storage/pmsignal.h
+index 92dc764..51d6310 100644
+--- a/src/include/storage/pmsignal.h
++++ b/src/include/storage/pmsignal.h
+@@ -83,8 +83,9 @@ extern void PostmasterDeathSignalInit(void);
+  * the parent dies.  Checking the flag first makes PostmasterIsAlive() a lot
+  * cheaper in usual case that the postmaster is alive.
+  */
+-#if (defined(HAVE_SYS_PRCTL_H) && defined(PR_SET_PDEATHSIG)) || \
+-	(defined(HAVE_SYS_PROCCTL_H) && defined(PROC_PDEATHSIG_CTL))
++#if ((defined(HAVE_SYS_PRCTL_H) && defined(PR_SET_PDEATHSIG)) || \
++	(defined(HAVE_SYS_PROCCTL_H) && defined(PROC_PDEATHSIG_CTL))) && \
++	!defined(__zdos__)			/* ZDOS: the pipe tells */
+ #define USE_POSTMASTER_DEATH_SIGNAL
+ #endif
+ 
+diff --git a/src/port/path.c b/src/port/path.c
+index 58732b1..34fbe4c 100644
+--- a/src/port/path.c
++++ b/src/port/path.c
+@@ -39,13 +39,18 @@
+ #include "pg_config_paths.h"
+ 
+ 
+-#ifndef WIN32
++/* ZDOS: paths as on Windows (drive letters, \ and /, ; in PATH) */
++#if defined(WIN32) || defined(__zdos__)
++#define PG_WINDOWS_PATHS
++#endif
++
++#ifndef PG_WINDOWS_PATHS
+ #define IS_PATH_VAR_SEP(ch) ((ch) == ':')
+ #else
+ #define IS_PATH_VAR_SEP(ch) ((ch) == ';')
+ #endif
+ 
+-#ifdef WIN32
++#ifdef PG_WINDOWS_PATHS
+ static void debackslash_path(char *path, int encoding);
+ static int	pg_sjis_mblen(const unsigned char *s);
+ #endif
+@@ -62,7 +67,7 @@ static char *append_subdir_to_path(char *path, char *subdir);
+  * On Windows, a path may begin with "C:" or "//network/".  Advance over
+  * this and point to the effective start of the path.
+  */
+-#ifdef WIN32
++#ifdef PG_WINDOWS_PATHS
+ 
+ static char *
+ skip_drive(const char *path)
+@@ -92,7 +97,7 @@ skip_drive(const char *path)
+ bool
+ has_drive_prefix(const char *path)
+ {
+-#ifdef WIN32
++#ifdef PG_WINDOWS_PATHS
+ 	return skip_drive(path) != path;
+ #else
+ 	return false;
+@@ -153,7 +158,7 @@ last_dir_separator(const char *filename)
+ }
+ 
+ 
+-#ifdef WIN32
++#ifdef PG_WINDOWS_PATHS
+ 
+ /*
+  * Convert '\' to '/' within the given path, assuming the path
+@@ -211,7 +216,7 @@ pg_sjis_mblen(const unsigned char *s)
+ 	return len;
+ }
+ 
+-#endif							/* WIN32 */
++#endif							/* PG_WINDOWS_PATHS */
+ 
+ 
+ /*
+@@ -351,7 +356,7 @@ canonicalize_path_enc(char *path, int encoding)
+ 	canonicalize_state state;
+ 	int			pathdepth = 0;	/* counts collected regular directory names */
+ 
+-#ifdef WIN32
++#ifdef PG_WINDOWS_PATHS
+ 
+ 	/*
+ 	 * The Windows command processor will accept suitably quoted paths with
+@@ -607,7 +612,7 @@ path_is_relative_and_below_cwd(const char *path)
+ 	/* don't allow anything above the cwd */
+ 	else if (path_contains_parent_reference(path))
+ 		return false;
+-#ifdef WIN32
++#ifdef PG_WINDOWS_PATHS
+ 
+ 	/*
+ 	 * On Win32, a drive letter _not_ followed by a slash, e.g. 'E:abc', is
+@@ -687,8 +692,8 @@ get_progname(const char *argv0)
+ 		abort();				/* This could exit the postmaster */
+ 	}
+ 
+-#if defined(__CYGWIN__) || defined(WIN32)
+-	/* strip ".exe" suffix, regardless of case */
++#if defined(__CYGWIN__) || defined(PG_WINDOWS_PATHS)
++	/* strip ".exe" (ZDOS: ".app") suffix, regardless of case */
+ 	if (strlen(progname) > sizeof(EXE) - 1 &&
+ 		pg_strcasecmp(progname + strlen(progname) - (sizeof(EXE) - 1), EXE) == 0)
+ 		progname[strlen(progname) - (sizeof(EXE) - 1)] = '\0';
+@@ -708,7 +713,7 @@ dir_strcmp(const char *s1, const char *s2)
+ 	while (*s1 && *s2)
+ 	{
+ 		if (
+-#ifndef WIN32
++#ifndef PG_WINDOWS_PATHS
+ 			*s1 != *s2
+ #else
+ 		/* On windows, paths are case-insensitive */
+diff --git a/src/port/pg_strong_random.c b/src/port/pg_strong_random.c
+index 862c84a..66a3d42 100644
+--- a/src/port/pg_strong_random.c
++++ b/src/port/pg_strong_random.c
+@@ -137,6 +137,34 @@ pg_strong_random(void *buf, size_t len)
+ 	return false;
+ }
+ 
++#elif defined(__zdos__)
++
++/* ZDOS: no /dev/urandom; the kernel's random bytes (getrandom) */
++#include <sys/random.h>
++
++void
++pg_strong_random_init(void)
++{
++	/* No initialization needed */
++}
++
++bool
++pg_strong_random(void *buf, size_t len)
++{
++	char	   *p = buf;
++
++	while (len > 0)
++	{
++		ssize_t		n = getrandom(p, len, 0);
++
++		if (n <= 0)
++			return false;
++		p += n;
++		len -= n;
++	}
++	return true;
++}
++
+ #else							/* not USE_OPENSSL or WIN32 */
+ 
+ /*
+diff --git a/src/port/pgmkdirp.c b/src/port/pgmkdirp.c
+index 3e6b06f..4ce2ef2 100644
+--- a/src/port/pgmkdirp.c
++++ b/src/port/pgmkdirp.c
+@@ -65,7 +65,7 @@ pg_mkdir_p(char *path, int omode)
+ 	retval = 0;
+ 	p = path;
+ 
+-#ifdef WIN32
++#if defined(WIN32) || defined(__zdos__)
+ 	/* skip network and drive specifiers for win32 */
+ 	if (strlen(p) >= 2)
+ 	{

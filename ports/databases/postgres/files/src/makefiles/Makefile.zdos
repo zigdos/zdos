@@ -1,0 +1,2 @@
+# No shared libraries: no rpath
+rpath =

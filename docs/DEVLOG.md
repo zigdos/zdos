@@ -95,7 +95,7 @@
 - [x] USB audio.
 - [x] USB gamepads.
 - [x] Direct3D 7, `.x` files.
-- [x] Ports: Go, Git.
+- [x] Ports: Go, Git, PostgreSQL.
 - [x] Unix-domain sockets.
 - [x] FreeType rewritten in Zig.
 - [x] `.ZDL` libraries export names.

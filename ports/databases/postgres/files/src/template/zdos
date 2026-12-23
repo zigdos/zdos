@@ -1,0 +1,7 @@
+# src/template/zdos
+
+# Unnamed POSIX semaphores, in the shared memory (futexes)
+PREFERRED_SEMAPHORES=UNNAMED_POSIX
+
+# No shared libraries: no -fPIC
+CFLAGS_SL=""
