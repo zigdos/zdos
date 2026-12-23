@@ -691,10 +691,35 @@ pub const FilesApi = extern struct {
     // Nothing is inherited: a handle for another program. share
     // keeps its object for a token (0: an error); claim, in any
     // program, makes it a handle there, once (kind 1: a socket,
-    // else 0). Tokens not claimed go when the sharer ends.
+    // 2: a local socket, else 0). Tokens not claimed go when the
+    // sharer ends.
     share: *const fn (handle: i32) callconv(cc) u32,
     claim: *const fn (token: u32, kind: *u32) callconv(cc) i32,
     reserved_handover: [2]Reserved,
+
+    // LOCAL SOCKETS
+
+    // AF_UNIX streams between programs: names in a table of
+    // the kernel's, not files. A handle reads, writes, polls,
+    // dups and closes as a pipe end.
+    local_socket: *const fn () callconv(cc) i32,
+    local_bind: *const fn (handle: i32, name: [*]const u8, len: usize) callconv(cc) bool,
+    local_listen: *const fn (handle: i32, backlog: u32) callconv(cc) bool,
+    // wait false: would_block while none waits
+    local_accept: *const fn (handle: i32, wait: bool) callconv(cc) i32,
+    local_connect: *const fn (handle: i32, name: [*]const u8, len: usize) callconv(cc) bool,
+    local_pair: *const fn (handles: *[2]i32) callconv(cc) bool,
+    // how: 0 reading, 1 writing, 2 both
+    local_shutdown: *const fn (handle: i32, how: u32) callconv(cc) bool,
+    // Its name (peer: the other side's) into buf: its length
+    local_name: *const fn (handle: i32, peer: bool, buf: [*]u8, len: usize) callconv(cc) usize,
+    // on: reads, writes, and accept fail with would_block
+    // rather than wait
+    local_nonblocking: *const fn (handle: i32, on: bool) callconv(cc) bool,
+    // send and recv with SocketFlags
+    local_send: *const fn (handle: i32, buf: [*]const u8, len: usize, flags: u32) callconv(cc) i64,
+    local_recv: *const fn (handle: i32, buf: [*]u8, len: usize, flags: u32) callconv(cc) i64,
+    reserved_local: [1]Reserved,
 };
 
 // Drive letters, their volumes and where they are (group "drives")
@@ -2051,7 +2076,7 @@ pub fn slotsOf(comptime T: type) usize {
 comptime {
     if (slotsOf(ConsoleApi) != 22) @compileError("group console: shrink the reserve the new function went into");
     if (slotsOf(MemoryApi) != 6) @compileError("group memory: shrink the reserve the new function went into");
-    if (slotsOf(FilesApi) != 46) @compileError("group files: shrink the reserve the new function went into");
+    if (slotsOf(FilesApi) != 58) @compileError("group files: shrink the reserve the new function went into");
     if (@sizeOf(SerialConfig) != 32) @compileError("SerialConfig: as zdos_serial_config");
     if (slotsOf(DrivesApi) != 16) @compileError("group drives: shrink the reserve the new function went into");
     if (slotsOf(TimeApi) != 12) @compileError("group time: shrink the reserve the new function went into");

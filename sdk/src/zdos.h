@@ -544,10 +544,30 @@ typedef struct {
     zdos_reserved reserved_other[1];
     /* Handing over (nothing is inherited): share keeps the handle's object
        for a token (0: an error); claim makes it a handle in the calling
-       program, once (kind 1: a socket, else 0) */
+       program, once (kind 1: a socket, 2: a local socket, else 0) */
     uint32_t (ZDOS_CALL *share)(int32_t handle);
     int32_t (ZDOS_CALL *claim)(uint32_t token, uint32_t *kind);
     zdos_reserved reserved_handover[2];
+
+    /* Local sockets (AF_UNIX streams): names in a table of the kernel's,
+       not files; a handle reads, writes, polls and closes as a pipe's end */
+    int32_t (ZDOS_CALL *local_socket)(void);
+    bool (ZDOS_CALL *local_bind)(int32_t handle, const char *name, size_t len);
+    bool (ZDOS_CALL *local_listen)(int32_t handle, uint32_t backlog);
+    /* wait false: would_block while none waits */
+    int32_t (ZDOS_CALL *local_accept)(int32_t handle, bool wait);
+    bool (ZDOS_CALL *local_connect)(int32_t handle, const char *name, size_t len);
+    bool (ZDOS_CALL *local_pair)(int32_t handles[2]);
+    /* how: 0 reading, 1 writing, 2 both */
+    bool (ZDOS_CALL *local_shutdown)(int32_t handle, uint32_t how);
+    /* Its name (peer: the other side's) into buf: its length */
+    size_t (ZDOS_CALL *local_name)(int32_t handle, bool peer, char *buf, size_t len);
+    /* on: reads, writes, and accept fail with would_block rather than wait */
+    bool (ZDOS_CALL *local_nonblocking)(int32_t handle, bool on);
+    /* send and recv with ZDOS_SOCKET_ flags */
+    int64_t (ZDOS_CALL *local_send)(int32_t handle, const void *buf, size_t len, uint32_t flags);
+    int64_t (ZDOS_CALL *local_recv)(int32_t handle, void *buf, size_t len, uint32_t flags);
+    zdos_reserved reserved_local[1];
 } zdos_files_api;
 
 /* Drive letters, their volumes and where they are (group "drives") */
@@ -1538,7 +1558,7 @@ typedef struct {
 #endif
 ZDOS_ASSERT(sizeof(zdos_console_api) == (22 + 1) * sizeof(void *), "group console: shrink the reserve the new function went into");
 ZDOS_ASSERT(sizeof(zdos_memory_api) == (6 + 1) * sizeof(void *), "group memory: shrink the reserve the new function went into");
-ZDOS_ASSERT(sizeof(zdos_files_api) == (46 + 1) * sizeof(void *), "group files: shrink the reserve the new function went into");
+ZDOS_ASSERT(sizeof(zdos_files_api) == (58 + 1) * sizeof(void *), "group files: shrink the reserve the new function went into");
 ZDOS_ASSERT(sizeof(zdos_drives_api) == (16 + 1) * sizeof(void *), "group drives: shrink the reserve the new function went into");
 ZDOS_ASSERT(sizeof(zdos_time_api) == (12 + 1) * sizeof(void *), "group time: shrink the reserve the new function went into");
 ZDOS_ASSERT(sizeof(zdos_programs_api) == (18 + 1) * sizeof(void *), "group programs: shrink the reserve the new function went into");

@@ -154,6 +154,9 @@ pub const Channel = struct {
     readers: u32 = 0,
     writers: u32 = 0,
     waiters: tasks.WaitQueue = .{}, // readers and writers waiting
+    // A local socket's two ends (local.zig): writer's, reader's;
+    // told of what changes, as the channel's own watchers are
+    owners: [2]?*const anyopaque = .{ null, null },
 
     pub const capacity = 64 * 1024; // unread bytes before writers wait
 
@@ -191,7 +194,7 @@ pub const Channel = struct {
             done += n;
         }
         tasks.wake(self); // room for writers
-        events.notify(self);
+        self.notify();
         return done;
     }
 
@@ -210,7 +213,7 @@ pub const Channel = struct {
             const n = try self.append(data[done..][0..@min(room, data.len - done)]);
             done += n;
             tasks.wake(self); // data for readers
-            events.notify(self);
+            self.notify();
         }
         return done;
     }
@@ -239,6 +242,11 @@ pub const Channel = struct {
         return bytes.len;
     }
 
+    fn notify(self: *Channel) void {
+        events.notify(self);
+        for (self.owners) |o| if (o) |owner| events.notify(owner);
+    }
+
     pub fn closeReader(self: *Channel) void {
         self.readers -= 1;
         self.ended();
@@ -253,7 +261,7 @@ pub const Channel = struct {
     // data, broken pipe); both closed: freed
     fn ended(self: *Channel) void {
         tasks.wake(self);
-        events.notify(self);
+        self.notify();
         if (self.readers > 0 or self.writers > 0) return;
         var c = self.first;
         while (c) |chunk| {

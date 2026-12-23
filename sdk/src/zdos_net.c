@@ -1,5 +1,6 @@
-/* sys/socket.h: IPv4 TCP and UDP sockets on ZDOS's group "net". A socket is
- * a descriptor like a file's (zdos_fs.c): read, write, close, poll, select
+/* sys/socket.h: IPv4 TCP and UDP sockets on ZDOS's group "net", AF_UNIX
+ * streams on the kernel's local sockets (group "files"). A socket is a
+ * descriptor like a file's (zdos_fs.c): read, write, close, poll, select
  * and fcntl O_NONBLOCK work on it. */
 #include "zdos.h"
 #include "zdos_errno.h"
@@ -12,8 +13,11 @@
 #include <netinet/tcp.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stddef.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <sys/un.h>
+#include <unistd.h>
 
 static int fail(int e) {
     errno = e;
@@ -54,6 +58,110 @@ static void from_net(const zdos_net_address *n, struct sockaddr *a, socklen_t *l
     *len = sizeof(sin);
 }
 
+// LOCAL SOCKETS (AF_UNIX streams)
+
+// Its name in a sockaddr_un: from sun_path to its NUL, or all of it
+// for an abstract name (a NUL first, as Linux has); -1 for a bad one
+static int local_name(const struct sockaddr *a, socklen_t len, const char **name) {
+    size_t at = offsetof(struct sockaddr_un, sun_path);
+    if (a == NULL || len <= at || a->sa_family != AF_UNIX) {
+        return fail(EINVAL);
+    }
+    const char *path = ((const struct sockaddr_un *)a)->sun_path;
+    size_t n = len - at;
+    if (n > sizeof(((struct sockaddr_un *)0)->sun_path)) {
+        n = sizeof(((struct sockaddr_un *)0)->sun_path);
+    }
+    if (path[0] != 0) {
+        n = strnlen(path, n);
+    }
+    *name = path;
+    return n == 0 ? fail(EINVAL) : (int)n;
+}
+
+// Into a, cut to *len; *len gets the whole size
+static void put_local(int32_t h, bool peer, struct sockaddr *a, socklen_t *len) {
+    if (a == NULL || len == NULL) {
+        return;
+    }
+    struct sockaddr_un un;
+    memset(&un, 0, sizeof(un));
+    un.sun_family = AF_UNIX;
+    size_t n = zdos->files->local_name(h, peer, un.sun_path, sizeof(un.sun_path));
+    if (n > sizeof(un.sun_path)) n = sizeof(un.sun_path);
+    socklen_t whole = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + n + (n < sizeof(un.sun_path) && un.sun_path[0] != 0 ? 1 : 0));
+    memcpy(a, &un, *len < whole ? *len : whole);
+    *len = whole;
+}
+
+static int local_socket(int type) {
+    if ((type & ~(SOCK_NONBLOCK | SOCK_CLOEXEC)) != SOCK_STREAM) {
+        return fail(EPROTONOSUPPORT); /* streams only */
+    }
+    int32_t h = zdos->files->local_socket();
+    if (h < 0) {
+        return fail_last();
+    }
+    int fd = zdos_fd_for_local(h);
+    if (fd >= 0 && (type & SOCK_NONBLOCK)) {
+        fcntl(fd, F_SETFL, O_NONBLOCK);
+    }
+    return fd;
+}
+
+static int local_bind(int32_t h, const struct sockaddr *addr, socklen_t len) {
+    const char *name;
+    int n = local_name(addr, len, &name);
+    if (n < 0) {
+        return -1;
+    }
+    if (!zdos->files->local_bind(h, name, (size_t)n)) {
+        return fail_last();
+    }
+    // A file there too, as Unix has, for chmod, stat and unlink:
+    char path[sizeof(((struct sockaddr_un *)0)->sun_path) + 1];
+    if (name[0] != 0) {
+        memcpy(path, name, (size_t)n);
+        path[n] = 0;
+        int f = open(path, O_WRONLY | O_CREAT, 0666);
+        if (f >= 0) close(f);
+    }
+    return 0;
+}
+
+static int local_connect(int32_t h, const struct sockaddr *addr, socklen_t len) {
+    const char *name;
+    int n = local_name(addr, len, &name);
+    if (n < 0) {
+        return -1;
+    }
+    if (zdos->files->local_connect(h, name, (size_t)n)) {
+        return 0;
+    }
+    fail_last();
+    if (errno == ECONNREFUSED) {
+        errno = ENOENT; /* no listener: no socket file, as Linux has it */
+    }
+    return -1;
+}
+
+static int local_accept(int fd, int32_t h, struct sockaddr *addr, socklen_t *len, int flags) {
+    int nonblock = fcntl(fd, F_GETFL) & O_NONBLOCK;
+    int32_t c = zdos->files->local_accept(h, nonblock == 0);
+    if (c < 0) {
+        return fail_last();
+    }
+    int n = zdos_fd_for_local(c);
+    if (n < 0) {
+        return -1;
+    }
+    put_local(c, true, addr, len);
+    if (flags & SOCK_NONBLOCK) {
+        fcntl(n, F_SETFL, O_NONBLOCK);
+    }
+    return n;
+}
+
 /* Weak: a Win32 program linking WS2.ZDL's stubs gets Windows' (same names) */
 #ifndef ZDOS_WS2_NAME
 #define ZDOS_WS2_NAME __attribute__((weak))
@@ -61,6 +169,9 @@ static void from_net(const zdos_net_address *n, struct sockaddr *a, socklen_t *l
 
 ZDOS_WS2_NAME int socket(int domain, int type, int protocol) {
     (void)protocol;
+    if (domain == AF_UNIX) {
+        return local_socket(type);
+    }
     if (domain != AF_INET) {
         return fail(EAFNOSUPPORT);
     }
@@ -80,14 +191,39 @@ ZDOS_WS2_NAME int socket(int domain, int type, int protocol) {
 }
 
 int socketpair(int domain, int type, int protocol, int fds[2]) {
-    (void)domain;
-    (void)type;
     (void)protocol;
-    (void)fds;
-    return fail(EAFNOSUPPORT); /* AF_UNIX: none */
+    if (domain != AF_UNIX) {
+        return fail(EAFNOSUPPORT);
+    }
+    if ((type & ~(SOCK_NONBLOCK | SOCK_CLOEXEC)) != SOCK_STREAM) {
+        return fail(EPROTONOSUPPORT);
+    }
+    int32_t h[2];
+    if (!zdos->files->local_pair(h)) {
+        return fail_last();
+    }
+    fds[0] = zdos_fd_for_local(h[0]);
+    if (fds[0] < 0) {
+        zdos->files->close(h[1]);
+        return -1;
+    }
+    fds[1] = zdos_fd_for_local(h[1]);
+    if (fds[1] < 0) {
+        close(fds[0]);
+        return -1;
+    }
+    if (type & SOCK_NONBLOCK) {
+        fcntl(fds[0], F_SETFL, O_NONBLOCK);
+        fcntl(fds[1], F_SETFL, O_NONBLOCK);
+    }
+    return 0;
 }
 
 ZDOS_WS2_NAME int bind(int fd, const struct sockaddr *addr, socklen_t len) {
+    int32_t l = zdos_fd_local(fd);
+    if (l >= 0) {
+        return local_bind(l, addr, len);
+    }
     int32_t h = zdos_fd_socket(fd);
     zdos_net_address a;
     if (h < 0 || to_net(addr, len, &a) < 0) {
@@ -97,6 +233,10 @@ ZDOS_WS2_NAME int bind(int fd, const struct sockaddr *addr, socklen_t len) {
 }
 
 ZDOS_WS2_NAME int listen(int fd, int backlog) {
+    int32_t l = zdos_fd_local(fd);
+    if (l >= 0) {
+        return zdos->files->local_listen(l, backlog < 1 ? 1 : (uint32_t)backlog) ? 0 : fail_last();
+    }
     int32_t h = zdos_fd_socket(fd);
     if (h < 0) {
         return -1;
@@ -105,6 +245,10 @@ ZDOS_WS2_NAME int listen(int fd, int backlog) {
 }
 
 int accept4(int fd, struct sockaddr *addr, socklen_t *len, int flags) {
+    int32_t l = zdos_fd_local(fd);
+    if (l >= 0) {
+        return local_accept(fd, l, addr, len, flags);
+    }
     int32_t h = zdos_fd_socket(fd);
     if (h < 0) {
         return -1;
@@ -130,6 +274,10 @@ ZDOS_WS2_NAME int accept(int fd, struct sockaddr *addr, socklen_t *len) {
 }
 
 ZDOS_WS2_NAME int connect(int fd, const struct sockaddr *addr, socklen_t len) {
+    int32_t l = zdos_fd_local(fd);
+    if (l >= 0) {
+        return local_connect(l, addr, len);
+    }
     int32_t h = zdos_fd_socket(fd);
     zdos_net_address a;
     if (h < 0 || to_net(addr, len, &a) < 0) {
@@ -147,6 +295,11 @@ static uint32_t flags_of(int flags) {
 }
 
 ZDOS_WS2_NAME ssize_t send(int fd, const void *buf, size_t len, int flags) {
+    int32_t l = zdos_fd_local(fd);
+    if (l >= 0) {
+        int64_t n = zdos->files->local_send(l, buf, len, flags_of(flags));
+        return n < 0 ? fail_last() : (ssize_t)n;
+    }
     int32_t h = zdos_fd_socket(fd);
     if (h < 0) {
         return -1;
@@ -156,6 +309,11 @@ ZDOS_WS2_NAME ssize_t send(int fd, const void *buf, size_t len, int flags) {
 }
 
 ZDOS_WS2_NAME ssize_t recv(int fd, void *buf, size_t len, int flags) {
+    int32_t l = zdos_fd_local(fd);
+    if (l >= 0) {
+        int64_t n = zdos->files->local_recv(l, buf, len, flags_of(flags));
+        return n < 0 ? fail_last() : (ssize_t)n;
+    }
     int32_t h = zdos_fd_socket(fd);
     if (h < 0) {
         return -1;
@@ -165,7 +323,7 @@ ZDOS_WS2_NAME ssize_t recv(int fd, void *buf, size_t len, int flags) {
 }
 
 ZDOS_WS2_NAME ssize_t sendto(int fd, const void *buf, size_t len, int flags, const struct sockaddr *to, socklen_t tolen) {
-    if (to == NULL) {
+    if (to == NULL || zdos_fd_local(fd) >= 0) { /* a stream: no address */
         return send(fd, buf, len, flags);
     }
     int32_t h = zdos_fd_socket(fd);
@@ -178,6 +336,12 @@ ZDOS_WS2_NAME ssize_t sendto(int fd, const void *buf, size_t len, int flags, con
 }
 
 ZDOS_WS2_NAME ssize_t recvfrom(int fd, void *buf, size_t len, int flags, struct sockaddr *from, socklen_t *fromlen) {
+    int32_t l = zdos_fd_local(fd);
+    if (l >= 0) {
+        ssize_t n = recv(fd, buf, len, flags);
+        if (n >= 0) put_local(l, true, from, fromlen);
+        return n;
+    }
     int32_t h = zdos_fd_socket(fd);
     if (h < 0) {
         return -1;
@@ -263,6 +427,10 @@ ssize_t sendmsg(int fd, const struct msghdr *m, int flags) {
         at += m->msg_iov[i].iov_len;
     }
     zdos_net_via via;
+    if (zdos_fd_local(fd) >= 0 && m->msg_control != NULL && m->msg_controllen > 0) {
+        free(buf);
+        return fail(EOPNOTSUPP); /* no descriptors passed: zdos_fd_share */
+    }
     ssize_t n = via_of(m, &via) ? send_via(fd, buf, total, flags, m, &via)
                                 : sendto(fd, buf, total, flags, m->msg_name, m->msg_namelen);
     free(buf);
@@ -270,7 +438,8 @@ ssize_t sendmsg(int fd, const struct msghdr *m, int flags) {
 }
 
 ssize_t recvmsg(int fd, struct msghdr *m, int flags) {
-    int32_t h = zdos_fd_socket(fd);
+    int32_t l = zdos_fd_local(fd);
+    int32_t h = l >= 0 ? l : zdos_fd_socket(fd);
     if (h < 0) {
         return -1;
     }
@@ -282,9 +451,10 @@ ssize_t recvmsg(int fd, struct msghdr *m, int flags) {
     }
     zdos_net_address from;
     zdos_net_via via;
-    bool info = *zdos_fd_pktinfo(fd);
-    int64_t n = info ? zdos->net->recv_via(h, buf, total, flags_of(flags), &from, &via)
-                     : zdos->net->recv_from(h, buf, total, flags_of(flags), &from);
+    bool info = l < 0 && *zdos_fd_pktinfo(fd);
+    int64_t n = l >= 0 ? zdos->files->local_recv(l, buf, total, flags_of(flags))
+                : info ? zdos->net->recv_via(h, buf, total, flags_of(flags), &from, &via)
+                       : zdos->net->recv_from(h, buf, total, flags_of(flags), &from);
     if (n < 0) {
         fail_last();
         free(buf);
@@ -297,7 +467,9 @@ ssize_t recvmsg(int fd, struct msghdr *m, int flags) {
         at += part;
     }
     free(buf);
-    if (m->msg_name != NULL) {
+    if (m->msg_name != NULL && l >= 0) {
+        put_local(l, true, m->msg_name, &m->msg_namelen);
+    } else if (m->msg_name != NULL) {
         from_net(&from, m->msg_name, &m->msg_namelen);
     }
     size_t room = m->msg_controllen;
@@ -310,17 +482,26 @@ ssize_t recvmsg(int fd, struct msghdr *m, int flags) {
 }
 
 ZDOS_WS2_NAME int shutdown(int fd, int how) {
-    int32_t h = zdos_fd_socket(fd);
+    int32_t l = zdos_fd_local(fd);
+    int32_t h = l >= 0 ? l : zdos_fd_socket(fd);
     if (h < 0) {
         return -1;
     }
     if (how < SHUT_RD || how > SHUT_RDWR) {
         return fail(EINVAL);
     }
+    if (l >= 0) {
+        return zdos->files->local_shutdown(l, (uint32_t)how) ? 0 : fail_last();
+    }
     return zdos->net->shutdown(h, (uint32_t)how) ? 0 : fail_last();
 }
 
 static int address(int fd, bool peer, struct sockaddr *addr, socklen_t *len) {
+    int32_t l = zdos_fd_local(fd);
+    if (l >= 0) {
+        put_local(l, peer, addr, len);
+        return 0;
+    }
     int32_t h = zdos_fd_socket(fd);
     if (h < 0) {
         return -1;
@@ -363,6 +544,9 @@ static uint32_t option_of(int level, int name, bool *ms) {
 }
 
 ZDOS_WS2_NAME int setsockopt(int fd, int level, int name, const void *value, socklen_t len) {
+    if (zdos_fd_local(fd) >= 0) {
+        return level == SOL_SOCKET ? 0 : fail(ENOPROTOOPT); /* none apply: accepted */
+    }
     int32_t h = zdos_fd_socket(fd);
     if (h < 0) {
         return -1;
@@ -400,6 +584,18 @@ ZDOS_WS2_NAME int setsockopt(int fd, int level, int name, const void *value, soc
 }
 
 ZDOS_WS2_NAME int getsockopt(int fd, int level, int name, void *value, socklen_t *len) {
+    if (zdos_fd_local(fd) >= 0) {
+        if (level != SOL_SOCKET || *len < sizeof(int)) return fail(level != SOL_SOCKET ? ENOPROTOOPT : EINVAL);
+        switch (name) {
+            case SO_ERROR: *(int *)value = 0; break; /* connect never waits */
+            case SO_TYPE: *(int *)value = SOCK_STREAM; break;
+            case SO_RCVBUF:
+            case SO_SNDBUF: *(int *)value = 65536; break; /* the kernel's channel */
+            default: return fail(ENOPROTOOPT);
+        }
+        *len = sizeof(int);
+        return 0;
+    }
     int32_t h = zdos_fd_socket(fd);
     if (h < 0) {
         return -1;

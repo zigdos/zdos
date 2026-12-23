@@ -28,6 +28,7 @@ const record = @import("record.zig");
 const services = @import("services.zig");
 const rtheap = @import("rtheap.zig");
 const queues = @import("events.zig");
+const local = @import("local.zig");
 const comports = @import("comports.zig");
 const ver = @import("version.zig");
 
@@ -311,6 +312,18 @@ const files_group: abi.FilesApi = .{
     .share = shareHandle,
     .claim = claimHandle,
     .reserved_handover = @splat(&notSupported),
+    .local_socket = localSocket,
+    .local_bind = localBind,
+    .local_listen = localListen,
+    .local_accept = localAccept,
+    .local_connect = localConnect,
+    .local_pair = localPair,
+    .local_shutdown = localShutdown,
+    .local_name = localName,
+    .local_nonblocking = localNonblocking,
+    .local_send = localSend,
+    .local_recv = localRecv,
+    .reserved_local = @splat(&notSupported),
 };
 
 const drives_group: abi.DrivesApi = .{
@@ -681,7 +694,7 @@ fn inputOf(code: i32) Error!stdio.Input {
             .reader => |c| .{ .channel = c },
             .null_dev => .nul,
             .tty => .none,
-            .dir, .writer, .socket, .term, .queue, .counter, .com, .latmode => error.InvalidHandle,
+            .dir, .writer, .socket, .term, .queue, .counter, .com, .latmode, .local => error.InvalidHandle,
         },
     };
 }
@@ -699,7 +712,7 @@ fn outputOf(code: i32) Error!stdio.Output {
             .null_dev => .nul,
             .tty => .screen,
             .latmode => .latmode,
-            .dir, .reader, .socket, .term, .queue, .counter, .com => error.InvalidHandle,
+            .dir, .reader, .socket, .term, .queue, .counter, .com, .local => error.InvalidHandle,
         },
     };
 }
@@ -2583,6 +2596,7 @@ const Open = union(enum) {
     queue: *queues.Queue,
     counter: *queues.Counter,
     com: *comports.Port, // COM1 ... COM9
+    local: *local.Socket, // AF_UNIX (local.zig)
 };
 
 // A handle goes: its object loses a user (the last closes or frees it)
@@ -2603,6 +2617,7 @@ fn releaseOpen(o: Open) Error!void {
         .queue => |q| queues.releaseQueue(q),
         .counter => |c| queues.releaseCounter(c),
         .com => |p| comports.release(p),
+        .local => |s| local.release(s),
     }
 }
 fn freeSlot() Error!usize {
@@ -2928,6 +2943,7 @@ fn read(handle: i32, buf: [*]u8, len: usize) callconv(abi.cc) i64 {
         return @intCast(n);
     }
     if (o == .socket) return socketRecv(o.socket, buf[0..len], 0, null, null);
+    if (o == .local) return localCount(local.read(o.local, buf[0..len], false, false), true);
     if (o == .counter) return counterResult(o.counter.read(buf[0..len]));
     if (o == .term) {
         const n = o.term.output.read(buf[0..len]) catch return failInt(.interrupted);
@@ -2957,6 +2973,7 @@ fn write(handle: i32, buf: [*]const u8, len: usize) callconv(abi.cc) i64 {
     const o = byHandle(handle) catch |err| return result(i64, err, -1);
     if (o == .writer) return writeChannel(o.writer, buf[0..len]);
     if (o == .socket) return socketSend(o.socket, buf[0..len], 0, null, null);
+    if (o == .local) return localCount(local.write(o.local, buf[0..len], false), true);
     if (o == .counter) return counterResult(o.counter.write(buf[0..len]));
     if (o == .term) {
         errorSlot().* = .none;
@@ -3048,6 +3065,7 @@ fn fileSize(handle: i32) Error!i64 {
         .file => |f| @intCast(try platform.storage.size(f.handle)),
         .pipe => |pipe| @intCast(pipe.buf.len),
         .reader, .writer => |c| @intCast(c.unread),
+        .local => |s| @intCast(local.unread(s)),
         .null_dev, .tty, .com, .latmode => 0,
         .dir, .socket, .term, .queue, .counter => error.InvalidHandle,
     };
@@ -3379,7 +3397,7 @@ fn fstatHandle(handle: i32, info: *abi.StatEx) Error!void {
             var x: abi.StatEx = .{ .size = 0, .mode = char_device_mode, .links = 1 };
             copyStatEx(&x, info);
         },
-        .socket => {
+        .socket, .local => {
             var x: abi.StatEx = .{ .size = 0, .mode = 0o140000 | 0o666, .links = 1 };
             copyStatEx(&x, info);
         },
@@ -4043,7 +4061,7 @@ fn unredirect(slot: *Open) void {
             if (tasks.world().output == .channel and tasks.world().output.channel == c) tasks.world().output = p.start_output;
             if (tasks.world().errout == .channel and tasks.world().errout.channel == c) tasks.world().errout = p.start_errout;
         },
-        .dir, .null_dev, .tty, .socket, .term, .queue, .counter, .com, .latmode => {}, // streams set from these are NUL, the keyboard, the screen: nothing to undo
+        .dir, .null_dev, .tty, .socket, .term, .queue, .counter, .com, .latmode, .local => {}, // streams set from these are NUL, the keyboard, the screen: nothing to undo
     }
 }
 
@@ -4094,6 +4112,7 @@ fn retainOpen(o: Open) Error!void {
         .queue => |q| q.refs += 1,
         .counter => |c| c.refs += 1,
         .com => |p| p.refs += 1,
+        .local => |s| s.refs += 1,
         .null_dev, .latmode => {},
         .dir => return error.NotSupported,
     }
@@ -4136,8 +4155,146 @@ fn claimOpen(token: u32, kind: *u32) Error!i32 {
     const o = s.*.?.o;
     s.* = null;
     prog().handles[slot] = o;
-    kind.* = if (std.meta.activeTag(o) == .socket) 1 else 0;
+    kind.* = switch (o) {
+        .socket => 1,
+        .local => 2,
+        else => 0,
+    };
     return @intCast(slot);
+}
+
+// LOCAL SOCKETS (local.zig)
+
+fn localCode(err: local.Error) abi.ErrorCode {
+    return switch (err) {
+        error.OutOfMemory => .out_of_memory,
+        error.InvalidArgument => .invalid_argument,
+        error.AddressInUse => .address_in_use,
+        error.ConnectionRefused => .connection_refused,
+        error.NotConnected => .not_connected,
+        error.IsConnected => .is_connected,
+        error.WouldBlock => .would_block,
+        error.Interrupted => .interrupted,
+        error.BrokenPipe => .broken_pipe,
+    };
+}
+
+// signal: SIGPIPE for a broken connection
+fn localCount(r: local.Error!usize, signal: bool) i64 {
+    const n = r catch |err| {
+        if (err == error.BrokenPipe and signal) tasks.kill(tasks.currentId(), abi.Signal.pipe) catch {};
+        return failInt(localCode(err));
+    };
+    errorSlot().* = .none;
+    return @intCast(n);
+}
+
+fn localOf(handle: i32) ?*local.Socket {
+    const o = byHandle(handle) catch {
+        errorSlot().* = .invalid_handle;
+        return null;
+    };
+    return switch (o) {
+        .local => |s| s,
+        else => blk: {
+            errorSlot().* = .not_a_socket;
+            break :blk null;
+        },
+    };
+}
+
+fn localHandle(s: *local.Socket) i32 {
+    const slot = freeSlot() catch {
+        local.release(s);
+        return failInt(.too_many_open);
+    };
+    prog().handles[slot] = .{ .local = s };
+    errorSlot().* = .none;
+    return @intCast(slot);
+}
+
+fn localSocket() callconv(abi.cc) i32 {
+    const s = local.create() orelse return failInt(.out_of_memory);
+    return localHandle(s);
+}
+
+fn localBind(handle: i32, name: [*]const u8, len: usize) callconv(abi.cc) bool {
+    const s = localOf(handle) orelse return false;
+    local.bind(s, name[0..len]) catch |err| return fail(localCode(err));
+    errorSlot().* = .none;
+    return true;
+}
+
+fn localListen(handle: i32, backlog: u32) callconv(abi.cc) bool {
+    const s = localOf(handle) orelse return false;
+    local.listen(s, backlog) catch |err| return fail(localCode(err));
+    errorSlot().* = .none;
+    return true;
+}
+
+fn localAccept(handle: i32, wait: bool) callconv(abi.cc) i32 {
+    const l = localOf(handle) orelse return -1;
+    const s = local.accept(l, wait and !l.nonblock) catch |err| return failInt(localCode(err));
+    return localHandle(s);
+}
+
+fn localConnect(handle: i32, name: [*]const u8, len: usize) callconv(abi.cc) bool {
+    const s = localOf(handle) orelse return false;
+    local.connect(s, name[0..len]) catch |err| return fail(localCode(err));
+    errorSlot().* = .none;
+    return true;
+}
+
+fn localPair(handles: *[2]i32) callconv(abi.cc) bool {
+    const p = local.pair() catch |err| return fail(localCode(err));
+    const a = localHandle(p[0]);
+    if (a < 0) {
+        local.release(p[1]);
+        return false;
+    }
+    const b = localHandle(p[1]);
+    if (b < 0) {
+        _ = closeHandle(a) catch {};
+        return false;
+    }
+    handles.* = .{ a, b };
+    return true;
+}
+
+fn localShutdown(handle: i32, how: u32) callconv(abi.cc) bool {
+    const s = localOf(handle) orelse return false;
+    local.shutdown(s, how) catch |err| return fail(localCode(err));
+    errorSlot().* = .none;
+    return true;
+}
+
+fn localSend(handle: i32, buf: [*]const u8, len: usize, flags: u32) callconv(abi.cc) i64 {
+    const F = abi.SocketFlags;
+    const s = localOf(handle) orelse return -1;
+    return localCount(local.write(s, buf[0..len], flags & F.dont_wait != 0), flags & F.no_signal == 0);
+}
+
+fn localRecv(handle: i32, buf: [*]u8, len: usize, flags: u32) callconv(abi.cc) i64 {
+    const F = abi.SocketFlags;
+    const s = localOf(handle) orelse return -1;
+    return localCount(local.read(s, buf[0..len], flags & F.peek != 0, flags & F.dont_wait != 0), false);
+}
+
+fn localNonblocking(handle: i32, on: bool) callconv(abi.cc) bool {
+    const s = localOf(handle) orelse return false;
+    s.nonblock = on;
+    errorSlot().* = .none;
+    return true;
+}
+
+// Its name, or the peer's, into buf: its length (0: none)
+fn localName(handle: i32, peer: bool, buf: [*]u8, len: usize) callconv(abi.cc) usize {
+    const s = localOf(handle) orelse return 0;
+    const name = if (peer) s.peer[0..s.peer_len] else s.name[0..s.name_len];
+    const n = @min(len, name.len);
+    @memcpy(buf[0..n], name[0..n]);
+    errorSlot().* = .none;
+    return name.len;
 }
 
 // What p shared and no one claimed
@@ -4252,6 +4409,7 @@ fn pollObject(handle: i32, obj: *?*const anyopaque) PollKind {
     const o = byHandle(handle) catch return .object;
     switch (o) {
         .socket => |sock| obj.* = sock.z,
+        .local => |s| obj.* = s,
         .reader, .writer => |c| obj.* = c,
         .counter => |c| obj.* = c,
         .term => |t| obj.* = t.output,
@@ -4281,6 +4439,7 @@ fn readiness(handle: i32, events: u16) u16 {
         .null_dev, .latmode => always,
         .tty => (if (con.keyWaiting()) events & P.in else 0) | (events & P.out),
         .socket => |sock| net.readiness(sock, events),
+        .local => |s| local.readiness(s, events),
         .term => |t| channelIn(t.output, events) | (events & P.out),
         .queue => 0,
         .counter => |c| @as(u16, @truncate(c.readiness())) & events,
@@ -4338,6 +4497,7 @@ fn counterCreate(value: u32, flags: u32) callconv(abi.cc) i32 {
 fn watchedObject(o: Open) ?*const anyopaque {
     return switch (o) {
         .socket => |sock| sock.z,
+        .local => |s| s,
         .reader, .writer => |c| c,
         .term => |t| t.output, // the holder's side: what its tasks write
         .counter => |c| c,
@@ -4351,6 +4511,7 @@ fn queueReadiness(handle: i32, obj: *const anyopaque) ?u32 {
     if (watchedObject(o) != obj) return null;
     return switch (o) {
         .socket => |sock| net.queueReadiness(sock),
+        .local => |s| local.queueReadiness(s),
         .reader => |c| (if (c.unread > 0) B.in else 0) | (if (c.writers == 0) B.hup else 0),
         .term => |t| (if (t.output.unread > 0) B.in else 0) | (if (t.output.writers == 0) B.hup else 0),
         .writer => |c| if (c.readers == 0) B.err else if (c.unread < stdio.Channel.capacity) B.out else 0,

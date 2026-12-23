@@ -141,6 +141,10 @@ int32_t zdos_fd_spawn_handle(int fd);
    EBADF, ENOTSOCK) */
 int zdos_fd_for_socket(int32_t handle);
 int32_t zdos_fd_socket(int fd);
+/* Local (AF_UNIX) sockets: a descriptor for a handle, and the handle of a
+   descriptor (-1, errno untouched, for any other) */
+int zdos_fd_for_local(int32_t handle);
+int32_t zdos_fd_local(int fd);
 /* Its IP_PKTINFO option (a socket's descriptor) */
 bool *zdos_fd_pktinfo(int fd);
 /* A descriptor for another handle read and written as it

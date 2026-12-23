@@ -54,6 +54,7 @@ static uint8_t zdos_file_alias[MAX_ZDOS_FILES];
 static bool zdos_file_nonblock[MAX_ZDOS_FILES]; /* O_NONBLOCK: a pipe read doesn't wait */
 static bool zdos_file_tty[MAX_ZDOS_FILES]; /* opened as /dev/tty: a terminal */
 static bool zdos_file_socket[MAX_ZDOS_FILES]; /* a socket (zdos_net.c) */
+static bool zdos_file_local[MAX_ZDOS_FILES]; /* a local (AF_UNIX) socket */
 static bool zdos_file_pktinfo[MAX_ZDOS_FILES]; /* with IP_PKTINFO */
 
 /* Standard streams moved by dup2: a handle of ours for each (-1:
@@ -686,6 +687,7 @@ static int fd_for_handle(int32_t handle, bool readable, bool writable, int min_f
             zdos_file_nonblock[i] = false;
             zdos_file_tty[i] = false;
             zdos_file_socket[i] = false;
+            zdos_file_local[i] = false;
             zdos_file_pktinfo[i] = false;
             return i;
         }
@@ -700,6 +702,19 @@ int zdos_fd_for_socket(int32_t handle) {
         zdos_file_socket[fd] = true;
     }
     return fd;
+}
+
+int zdos_fd_for_local(int32_t handle) {
+    int fd = fd_for_handle(handle, true, true, 3);
+    if (fd >= 0) {
+        zdos_file_local[fd] = true;
+    }
+    return fd;
+}
+
+int32_t zdos_fd_local(int fd) {
+    fd = resolve_fd(fd);
+    return valid_fd(fd) && zdos_file_local[fd] ? zdos_file_handles[fd] : -1;
 }
 
 int zdos_fd_for_handle(int32_t handle) {
@@ -727,7 +742,9 @@ int zdos_fd_claim(unsigned int token) {
     if (handle < 0) {
         return fail_last();
     }
-    return kind == 1 ? zdos_fd_for_socket(handle) : zdos_fd_for_handle(handle);
+    return kind == 1   ? zdos_fd_for_socket(handle)
+           : kind == 2 ? zdos_fd_for_local(handle)
+                       : zdos_fd_for_handle(handle);
 }
 
 int32_t zdos_fd_socket(int fd) {
@@ -812,6 +829,8 @@ static int open_file(const char *pathname, int flags) {
             zdos_file_mem[i] = NULL;
             zdos_file_alias[i] = 0;
             zdos_file_nonblock[i] = false;
+            zdos_file_socket[i] = false;
+            zdos_file_local[i] = false;
             zdos_file_tty[i] = strcmp(pathname, "/dev/tty") == 0;
             if (zdos_file_append[i]) {
                 int64_t end = zdos->files->size(handle);
@@ -1684,6 +1703,7 @@ static int dup_at_least(int fd, int min_fd) {
         zdos_file_append[n] = zdos_file_append[src];
         zdos_file_drive[n] = zdos_file_drive[src];
         zdos_file_socket[n] = zdos_file_socket[src];
+        zdos_file_local[n] = zdos_file_local[src];
         zdos_file_pktinfo[n] = zdos_file_pktinfo[src];
         zdos_file_nonblock[n] = zdos_file_nonblock[src];
         if (zdos_dirfd_dup_hook != NULL) {
@@ -1848,6 +1868,8 @@ int fcntl(int fd, int cmd, ...) {
                 if (zdos_file_socket[r]) {
                     /* The kernel's too: connect and accept don't wait then */
                     zdos->net->set_option(zdos_file_handles[r], ZDOS_SO_NONBLOCKING, (arg & O_NONBLOCK) != 0);
+                } else if (zdos_file_local[r]) {
+                    zdos->files->local_nonblocking(zdos_file_handles[r], (arg & O_NONBLOCK) != 0);
                 }
             }
             return 0;

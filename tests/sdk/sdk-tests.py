@@ -3,6 +3,7 @@
 # results (st.h) on the serial console and in RESULTS.TXT.
 #   LIBC      the C library
 #   CXXPATH   std::filesystem with ZDOS paths
+#   UNIXSOCK  AF_UNIX stream sockets
 #   sdk-tests.py [SUITE...]   metal x86_64; any edition (tests/common.py)
 #   ZDOS_EDITION=bios ZDOS_ARCH=x86 python3 tests/sdk/sdk-tests.py
 # Needs the edition built. Results: build/sdk-tests-<edition>/RESULTS.md.
@@ -22,7 +23,7 @@ OUT = h.suite_dir("sdk-tests")
 DISK = os.path.join(OUT, "test.img")
 MIB = 2048
 PART_START, PART_SECTORS = 2048, 32 * MIB
-SUITES = [("LIBC", "libc.c"), ("CXXPATH", "cxxpath.cpp")]
+SUITES = [("LIBC", "libc.c"), ("CXXPATH", "cxxpath.cpp"), ("UNIXSOCK", "unixsock.c")]
 LIMIT = 3  # minutes a suite may take (emulated: SLOW times)
 
 
