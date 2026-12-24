@@ -49,10 +49,27 @@ for arch in $(arches "$@"); do
     } >"$tree/config.mak"
     # Else config.mak.uname takes the host settings:
     uname=(uname_S=ZDOS uname_O=ZDOS uname_R=0 uname_V=0 uname_M="$arch" uname_P="$arch")
-    make -C "$tree" -j"$(cpus)" "${uname[@]}" all >"$obj/make.log" 2>&1 ||
+    # Its Rust part (libgitcore) for ZDOS, not the build machine: cargo
+    # as zdos-cargo, the library where the target puts it:
+    case $arch in
+        x86) triple=i586-unknown-linux-musl ;;
+        x86_64) triple=x86_64-unknown-linux-musl ;;
+        arm64) triple=aarch64-unknown-linux-musl ;;
+        riscv64) triple=riscv64gc-unknown-linux-musl ;;
+    esac
+    mkdir -p "$obj/bin"
+    # (rustup's cargo for zdos-cargo, not this one again):
+    printf '#!/bin/sh\nPATH="%s" exec "%s" --arch=%s "$@"\n' "$HOME/.cargo/bin:$PATH" "$SDK/bin/zdos-cargo" "$arch" >"$obj/bin/cargo"
+    chmod +x "$obj/bin/cargo"
+    uname+=(CARGO_BUILD_TARGET="$triple")
+    # its std unwinds with Rust's libunwind (as zdos-cargo links):
+    unwind="$("$HOME/.cargo/bin/rustc" --print sysroot)/lib/rustlib/$triple/lib/self-contained/libunwind.a"
+    [ -f "$unwind" ] || die "no $unwind: rustup target add $triple"
+    echo "EXTLIBS += $unwind" >>"$tree/config.mak"
+    PATH="$obj/bin:$PATH" make -C "$tree" -j"$(cpus)" "${uname[@]}" all >"$obj/make.log" 2>&1 ||
         die "Git failed for $arch: build/git/$arch/make.log"
     rm -rf "$obj/stage"
-    make -C "$tree" "${uname[@]}" DESTDIR="$obj/stage" install >"$obj/install.log" 2>&1 ||
+    PATH="$obj/bin:$PATH" make -C "$tree" "${uname[@]}" DESTDIR="$obj/stage" install >"$obj/install.log" 2>&1 ||
         die "Git's install failed for $arch: build/git/$arch/install.log"
 
     # INSTALL
