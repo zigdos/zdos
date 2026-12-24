@@ -98,6 +98,7 @@
 - [x] Ports: Go, Git, PostgreSQL.
 - [x] Unix-domain sockets.
 - [x] Libraries loaded by path (`dlopen`), with data, `thread_local`, C++, and Rust.
+- [x] Python modules as libraries, multiprocessing; multiple precompiled packages.
 - [x] FreeType rewritten in Zig.
 - [x] `.ZDL` libraries export names.
 - [x] Groups: `GROUPADD`, `GROUPDEL`, main groups; sticky bit and setgid.

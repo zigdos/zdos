@@ -1,0 +1,22 @@
+--- a/psycopg_c/_psycopg.c
++++ b/psycopg_c/_psycopg.c
+@@ -1390,7 +1390,7 @@
+ 
+ #endif
+ 
+-#if defined(__linux__) || defined(__CYGWIN__)
++#if defined(__linux__) || defined(__CYGWIN__) || defined(__zdos__)
+ 
+ #   include <endian.h>
+ 
+--- a/psycopg_c/_psycopg/endian.pxd
++++ b/psycopg_c/_psycopg/endian.pxd
+@@ -31,7 +31,7 @@
+ 
+ #endif
+ 
+-#if defined(__linux__) || defined(__CYGWIN__)
++#if defined(__linux__) || defined(__CYGWIN__) || defined(__zdos__)
+ 
+ #   include <endian.h>
+ 

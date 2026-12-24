@@ -97,10 +97,16 @@ for arch in $(arches "$@"); do
     done
     add_service POSTGRES "the PostgreSQL server (data in C:\\DATA\\PGSQL, made by initdb)" \
         "false -c -D C:\\DATA\\PGSQL -c logging_collector=on"
+    # libpq and the parts of the server it takes (-lpq, then
+    # -lpgcommon_shlib and -lpgport_shlib):
     install_file "$obj/src/interfaces/libpq/libpq.a" "sdk-ports/lib/$arch"
+    install_file "$obj/src/common/libpgcommon_shlib.a" "sdk-ports/lib/$arch"
+    install_file "$obj/src/port/libpgport_shlib.a" "sdk-ports/lib/$arch"
     for h in libpq-fe.h libpq-events.h; do
         install_file "$obj/stage/PROGRAMS/PostgreSQL/include/$h" sdk-ports/include
     done
     install_file "$STAGED/src/include/postgres_ext.h" sdk-ports/include
     install_file "$obj/src/include/pg_config_ext.h" sdk-ports/include
+    # the build's settings (PG_VERSION_NUM ...), this CPU's:
+    install_file "$obj/src/include/pg_config.h" "sdk-ports/include/$arch"
 done
