@@ -4,12 +4,15 @@
 
 #include <stddef.h>
 
-/* zdos_python.c: ZDOS's paths in their own form, "C:\DOCS": */
+/* zdos_python.c: ZDOS's paths in their own form, "C:\DOCS", in
+   PYTHON.ZDL (_Py_ZDOS_CORE), not in the modules built for it: */
+#ifdef _Py_ZDOS_CORE
 char *_Py_zdos_getcwd(char *buf, size_t size);
 char *_Py_zdos_realpath(const char *path, char *resolved);
 char *_Py_zdos_program_path(const char *path);
 #define getcwd _Py_zdos_getcwd
 #define realpath _Py_zdos_realpath
+#endif
 
 /* Paths as on Windows: C:\DOCS\X.PY, / too; lists ;-separated, as
    ZDOS's PATH: */

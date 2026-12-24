@@ -18,7 +18,3 @@ ac_cv_func_sendfile=no
 ac_cv_func_splice=no
 # selectors takes epoll; kqueue has no more than reading and writing:
 ac_cv_func_kqueue=no
-# No AF_UNIX sockets: socket.socketpair is then socket.py's own, over
-# TCP on 127.0.0.1 (asyncio's wake-up channel):
-ac_cv_header_sys_un_h=no
-ac_cv_func_socketpair=no

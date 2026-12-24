@@ -31,6 +31,14 @@
  	*)
  		# for now, limit cross builds to known configurations
  		MACHDEP="unknown"
+@@ -1204,6 +1210,7 @@
+ dnl the PLATFORM_TRIPLET that will be used in binary module extensions.
+ AS_CASE([$ac_sys_system],
+   [iOS], [SOABI_PLATFORM=`echo "$PLATFORM_TRIPLET" | cut -d '-' -f2`],
++  [ZDOS], [SOABI_PLATFORM=$host_cpu-zdos],
+   [SOABI_PLATFORM=$PLATFORM_TRIPLET]
+ )
+ 
 --- a/configure
 +++ b/configure
 @@ -4132,6 +4132,9 @@
@@ -53,6 +61,15 @@
  	*)
  		# for now, limit cross builds to known configurations
  		MACHDEP="unknown"
+@@ -7210,6 +7216,8 @@
+ case $ac_sys_system in #(
+   iOS) :
+     SOABI_PLATFORM=`echo "$PLATFORM_TRIPLET" | cut -d '-' -f2` ;; #(
++  ZDOS) :
++    SOABI_PLATFORM=$host_cpu-zdos ;; #(
+   *) :
+     SOABI_PLATFORM=$PLATFORM_TRIPLET
+  ;;
 --- a/pyconfig.h.in
 +++ b/pyconfig.h.in
 @@ -2113,5 +2113,9 @@
@@ -323,7 +340,23 @@
  __all__ = ["normcase","isabs","join","splitdrive","splitroot","split","splitext",
             "basename","dirname","commonprefix","getsize","getmtime",
             "getatime","getctime", "islink","exists","lexists","isdir","isfile",
-@@ -361,6 +366,8 @@
+@@ -76,6 +81,15 @@
+             return os.fsencode(os.fsdecode(s).replace('/', '\\').lower())
+         return s.replace('/', '\\').lower()
+ 
++# ZDOS: Unix file systems tell case apart; slashes only:
++if sys.platform == 'zdos':
++    def normcase(s):
++        """Normalize slashes of pathname, keeping its case."""
++        s = os.fspath(s)
++        if isinstance(s, bytes):
++            return s.replace(b'/', b'\\')
++        return s.replace('/', '\\')
++
+ 
+ def isabs(s):
+     """Test whether a path is absolute"""
+@@ -361,6 +375,8 @@
  
      if 'USERPROFILE' in os.environ:
          userhome = os.environ['USERPROFILE']
@@ -332,6 +365,16 @@
      elif 'HOMEPATH' not in os.environ:
          return path
      else:
+@@ -519,6 +535,9 @@
+     def abspath(path):
+         """Return the absolute version of a path."""
+         path = os.fspath(path)
++        # ZDOS: /dev/null is no folder of the current drive:
++        if path in ('/dev/null', b'/dev/null'):
++            return path
+         if not isabs(path):
+             if isinstance(path, bytes):
+                 cwd = os.getcwdb()
 --- a/Lib/importlib/_bootstrap_external.py
 +++ b/Lib/importlib/_bootstrap_external.py
 @@ -31,6 +31,8 @@
@@ -365,7 +408,17 @@
  path_sep_tuple = tuple(path_separators)
  path_separators = ''.join(path_separators)
  _pathseps_with_colon = {f':{s}' for s in path_separators}
-@@ -97,7 +106,7 @@
+@@ -52,7 +61,8 @@
+ 
+ # Bootstrap-related code ######################################################
+ _CASE_INSENSITIVE_PLATFORMS_STR_KEY = 'win',
+-_CASE_INSENSITIVE_PLATFORMS_BYTES_KEY = 'cygwin', 'darwin', 'ios', 'tvos', 'watchos'
++# (ZDOS: case-insensitive paths, posix's environment: bytes keys)
++_CASE_INSENSITIVE_PLATFORMS_BYTES_KEY = 'cygwin', 'darwin', 'ios', 'tvos', 'watchos', 'zdos'
+ _CASE_INSENSITIVE_PLATFORMS =  (_CASE_INSENSITIVE_PLATFORMS_BYTES_KEY
+                                 + _CASE_INSENSITIVE_PLATFORMS_STR_KEY)
+ 
+@@ -97,7 +107,7 @@
      return int.from_bytes(data, 'little')
  
  
@@ -374,7 +427,7 @@
      def _path_join(*path_parts):
          """Replacement for os.path.join()."""
          if not path_parts:
-@@ -106,7 +115,7 @@
+@@ -106,7 +116,7 @@
              return path_parts[0]
          root = ""
          path = []
@@ -383,7 +436,7 @@
              if new_root.startswith(path_sep_tuple) or new_root.endswith(path_sep_tuple):
                  root = new_root.rstrip(path_separators) or root
                  path = [path_sep + tail]
-@@ -173,12 +182,12 @@
+@@ -173,12 +183,12 @@
      return _path_is_mode_type(path, 0o040000)
  
  
@@ -398,6 +451,15 @@
          return len(root) > 1 and (root.startswith('\\\\') or root.endswith('\\'))
  
  else:
+@@ -1420,7 +1430,7 @@
+             contents = []
+         # We store two cached versions, to handle runtime changes of the
+         # PYTHONCASEOK environment variable.
+-        if not sys.platform.startswith('win'):
++        if not sys.platform.startswith(('win', 'zdos')):
+             self._path_cache = set(contents)
+         else:
+             # Windows users can import modules with case-insensitive file
 --- a/Lib/pathlib/__init__.py
 +++ b/Lib/pathlib/__init__.py
 @@ -15,6 +15,9 @@
@@ -583,7 +645,27 @@
  }
 --- a/Lib/site.py
 +++ b/Lib/site.py
-@@ -405,7 +405,8 @@
+@@ -305,7 +305,8 @@
+     def joinuser(*args):
+         return os.path.expanduser(os.path.join(*args))
+ 
+-    if os.name == "nt":
++    # zdos: user packages as on Windows, APPDATA or HOME:
++    if os.name == "nt" or sys.platform == "zdos":
+         base = os.environ.get("APPDATA") or "~"
+         return joinuser(base, _get_implementation())
+ 
+@@ -329,6 +330,9 @@
+     if os.name == 'nt':
+         ver_nodot = sys.winver.replace('.', '')
+         return f'{userbase}\\{implementation}{ver_nodot}\\site-packages'
++    if sys.platform == 'zdos':
++        ver_nodot = f'{version[0]}{version[1]}{abi_thread}'
++        return f'{userbase}\\{implementation}{ver_nodot}\\site-packages'
+ 
+     if sys.platform == 'darwin' and sys._framework:
+         return f'{userbase}/lib/{implementation_lower}/site-packages'
+@@ -405,7 +409,8 @@
              abi_thread = 't'
          else:
              abi_thread = ''
@@ -593,3 +675,250 @@
              libdirs = [sys.platlibdir]
              if sys.platlibdir != "lib":
                  libdirs.append("lib")
+--- a/Include/Python.h
++++ b/Include/Python.h
+@@ -70,6 +70,11 @@
+ 
+ // Include Python header files
+ #include "pyport.h"
++// ZDOS: a module reaches PYTHON.ZDL's data through pointers
++// (_Py_ZDOS_CORE: what goes into PYTHON.ZDL)
++#if defined(__zdos__) && !defined(Py_BUILD_CORE) && !defined(_Py_ZDOS_CORE)
++#  include "zdos_pydata.h"
++#endif
+ #include "pymacro.h"
+ #include "pymath.h"
+ #include "pymem.h"
+--- a/Python/dynload_zdos.c
++++ b/Python/dynload_zdos.c
+@@ -0,0 +1,39 @@
++/* Extension modules as ZDOS libraries (.zdl): dlopen by path, the
++   module's PyInit_ function by name from its export table */
++
++#include "Python.h"
++#include "pycore_importdl.h"
++
++#include <dlfcn.h>
++
++const char *_PyImport_DynLoadFiletab[] = {
++    "." SOABI ".zdl",
++    ".abi" PYTHON_ABI_STRING ".zdl",
++    ".zdl",
++    NULL,
++};
++
++dl_funcptr
++_PyImport_FindSharedFuncptr(const char *prefix,
++                            const char *shortname,
++                            const char *pathname, FILE *fp)
++{
++    char funcname[258];
++    (void)fp;
++    PyOS_snprintf(funcname, sizeof(funcname), "%.20s_%.200s", prefix, shortname);
++    void *handle = dlopen(pathname, RTLD_NOW);
++    if (handle == NULL) {
++        const char *error = dlerror();
++        PyObject *error_ob = PyUnicode_FromString(error != NULL ? error : "can't load the library");
++        PyObject *mod_name = PyUnicode_FromString(shortname);
++        PyObject *path = PyUnicode_DecodeFSDefault(pathname);
++        if (error_ob != NULL && mod_name != NULL && path != NULL) {
++            PyErr_SetImportError(error_ob, mod_name, path);
++        }
++        Py_XDECREF(error_ob);
++        Py_XDECREF(mod_name);
++        Py_XDECREF(path);
++        return NULL;
++    }
++    return (dl_funcptr)dlsym(handle, funcname);
++}
+--- a/Lib/sysconfig/__init__.py
++++ b/Lib/sysconfig/__init__.py
+@@ -125,7 +125,8 @@
+     def joinuser(*args):
+         return os.path.expanduser(os.path.join(*args))
+ 
+-    if os.name == "nt":
++    # zdos: user packages as on Windows, APPDATA or HOME:
++    if os.name == "nt" or sys.platform == "zdos":
+         base = os.environ.get("APPDATA") or "~"
+         return joinuser(base,  _get_implementation())
+ 
+@@ -299,6 +300,12 @@
+             'home': 'posix_home',
+             'user': 'osx_framework_user',
+         }
++    if sys.platform == 'zdos':
++        return {
++            'prefix': 'posix_prefix',
++            'home': 'posix_home',
++            'user': 'nt_user',
++        }
+ 
+     return {
+         'prefix': 'posix_prefix',
+@@ -551,7 +558,12 @@
+     try:
+         _CONFIG_VARS['py_version_nodot_plat'] = sys.winver.replace('.', '')
+     except AttributeError:
+-        _CONFIG_VARS['py_version_nodot_plat'] = ''
++        # zdos: Python314 as for Windows user packages:
++        if sys.platform == 'zdos':
++            thread = 't' if 't' in abiflags else ''
++            _CONFIG_VARS['py_version_nodot_plat'] = _PY_VERSION_SHORT_NO_DOT + thread
++        else:
++            _CONFIG_VARS['py_version_nodot_plat'] = ''
+ 
+     if os.name == 'nt':
+         _init_non_posix(_CONFIG_VARS)
+@@ -718,6 +730,9 @@
+         # i386, etc.
+         # XXX what about Alpha, SPARC, etc?
+         return  f"{osname}-{machine}"
++    elif osname == "zdos":
++        # ZDOS: wheels' platform tag (zdos_x86_64):
++        return f"{osname}-{machine}"
+     elif osname[:5] == "sunos":
+         if release[0] >= "5":           # SunOS 5 == Solaris 2
+             osname = "solaris"
+--- a/Makefile.pre.in
++++ b/Makefile.pre.in
+@@ -1971,6 +1971,11 @@
+ 		-DSOABI='"$(SOABI)"' \
+ 		-o $@ $(srcdir)/Python/dynload_shlib.c
+ 
++Python/dynload_zdos.o: $(srcdir)/Python/dynload_zdos.c Makefile
++	$(CC) -c $(PY_CORE_CFLAGS) \
++		-DSOABI='"$(SOABI)"' \
++		-o $@ $(srcdir)/Python/dynload_zdos.c
++
+ Python/dynload_hpux.o: $(srcdir)/Python/dynload_hpux.c Makefile
+ 	$(CC) -c $(PY_CORE_CFLAGS) \
+ 		-DSHLIB_EXT='"$(EXT_SUFFIX)"' \
+--- a/Lib/multiprocessing/synchronize.py
++++ b/Lib/multiprocessing/synchronize.py
+@@ -50,7 +50,8 @@
+         if ctx is None:
+             ctx = context._default_context.get_context()
+         self._is_fork_ctx = ctx.get_start_method() == 'fork'
+-        unlink_now = sys.platform == 'win32' or self._is_fork_ctx
++        # (ZDOS: children use the semaphore by its handle, not its name):
++        unlink_now = sys.platform in ('win32', 'zdos') or self._is_fork_ctx
+         for i in range(100):
+             try:
+                 sl = self._semlock = _multiprocessing.SemLock(
+--- a/Lib/multiprocessing/popen_spawn_zdos.py
++++ b/Lib/multiprocessing/popen_spawn_zdos.py
+@@ -0,0 +1,61 @@
++# ZDOS: spawn without fork or inherited descriptors. The child starts
++# with posix_spawn; descriptors reach it as tokens (_zdos.share), which
++# it claims, as Windows duplicates handles.
++import io
++import os
++
++from .context import reduction, set_spawning_popen
++from . import popen_fork
++from . import spawn
++from . import util
++
++import _zdos
++
++__all__ = ['Popen']
++
++
++class _DupFd(object):
++    def __init__(self, token):
++        self.token = token
++
++    def detach(self):
++        return _zdos.claim(self.token)
++
++
++class Popen(popen_fork.Popen):
++    method = 'spawn'
++    DupFd = _DupFd
++
++    def duplicate_for_child(self, fd):
++        return _zdos.share(fd)
++
++    def _launch(self, process_obj):
++        prep_data = spawn.get_preparation_data(process_obj._name)
++        fp = io.BytesIO()
++        set_spawning_popen(self)
++        try:
++            reduction.dump(prep_data, fp)
++            reduction.dump(process_obj, fp)
++        finally:
++            set_spawning_popen(None)
++
++        parent_r = child_w = child_r = parent_w = None
++        try:
++            parent_r, child_w = os.pipe()
++            child_r, parent_w = os.pipe()
++            cmd = spawn.get_command_line(pipe_handle=_zdos.share(child_r),
++                                         sentinel=_zdos.share(child_w))
++            self.pid = os.posix_spawn(spawn.get_executable(), cmd, os.environ)
++            self.sentinel = parent_r
++            with open(parent_w, 'wb', closefd=False) as f:
++                f.write(fp.getbuffer())
++        finally:
++            fds_to_close = []
++            for fd in (parent_r, parent_w):
++                if fd is not None:
++                    fds_to_close.append(fd)
++            self.finalizer = util.Finalize(self, util.close_fds, fds_to_close)
++
++            for fd in (child_r, child_w):
++                if fd is not None:
++                    os.close(fd)
+--- a/Lib/multiprocessing/spawn.py
++++ b/Lib/multiprocessing/spawn.py
+@@ -95,7 +95,7 @@
+         return [exe] + opts + ['-c', prog, '--multiprocessing-fork']
+ 
+ 
+-def spawn_main(pipe_handle, parent_pid=None, tracker_fd=None):
++def spawn_main(pipe_handle, parent_pid=None, tracker_fd=None, sentinel=None):
+     '''
+     Run code specified by data received over pipe
+     '''
+@@ -114,6 +114,14 @@
+                                          source_process=source_process)
+         fd = msvcrt.open_osfhandle(new_handle, os.O_RDONLY)
+         parent_sentinel = source_process
++    elif sys.platform == 'zdos':
++        # ZDOS: the pipe's ends as tokens (popen_spawn_zdos); the
++        # sentinel's write end stays open until this process ends:
++        import _zdos
++        fd = _zdos.claim(pipe_handle)
++        if sentinel is not None:
++            _zdos.claim(sentinel)
++        parent_sentinel = os.dup(fd)
+     else:
+         from . import resource_tracker
+         resource_tracker._resource_tracker._fd = tracker_fd
+--- a/Lib/multiprocessing/context.py
++++ b/Lib/multiprocessing/context.py
+@@ -300,7 +300,10 @@
+         _start_method = 'spawn'
+         @staticmethod
+         def _Popen(process_obj):
+-            from .popen_spawn_posix import Popen
++            if sys.platform == 'zdos':
++                from .popen_spawn_zdos import Popen
++            else:
++                from .popen_spawn_posix import Popen
+             return Popen(process_obj)
+ 
+         @staticmethod
+--- a/Modules/_multiprocessing/semaphore.c
++++ b/Modules/_multiprocessing/semaphore.c
+@@ -563,7 +563,8 @@
+         strcpy(name_copy, name);
+     }
+ 
+-#ifndef MS_WINDOWS
++/* ZDOS: one address space, the parent's semaphore at its handle: */
++#if !defined(MS_WINDOWS) && !defined(__zdos__)
+     if (name != NULL) {
+         handle = sem_open(name, 0);
+         if (handle == SEM_FAILED) {
