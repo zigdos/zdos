@@ -1,6 +1,5 @@
 /* <richedit.h>: the Rich Edit control (formatted text, MSFTEDIT's
-   RICHEDIT50W): its class names, messages and records. The control
-   itself isn't in ZDOS yet (creating one fails). */
+   RICHEDIT50W): its class names, messages and records */
 #pragma once
 #pragma GCC system_header
 #include "windows.h"
@@ -212,6 +211,8 @@ typedef struct _selchange { NMHDR nmhdr; CHARRANGE chrg; WORD seltyp; } SELCHANG
 #define GT_DEFAULT 0
 #define GT_USECRLF 1
 #define GT_SELECTION 2
+#define GT_RAWTEXT 4
+#define GT_NOHIDDENTEXT 8
 #define GTL_DEFAULT 0
 #define GTL_USECRLF 1
 #define GTL_PRECISE 2

@@ -191,7 +191,7 @@ As on Windows: `InvalidateRect` takes in the children too unless the window has 
 
 System colors (`GetSysColor`, `COLOR_x + 1` as a brush) are the roles of the theme, so programs using them follow the ZDOS theme with the controls; a theme change comes as `WM_SETTINGCHANGE` (`ImmersiveColorSet`). Labels, check boxes, radio buttons, group boxes and the room around push buttons take the brush and text color the parent gives in `WM_CTLCOLORSTATIC` / `WM_CTLCOLORBTN`; dialogs erase with the brush of `WM_CTLCOLORDLG`. `SetSysColors` changes them for the program alone (`WM_SYSCOLORCHANGE`, its windows painted again); on Windows it changes them for all.
 
-The dark mode of a program works as on Windows: a control given a `DarkMode_*` theme class (`SetWindowTheme`) draws in the dark theme; a window with `DWMWA_USE_IMMERSIVE_DARK_MODE` (`DwmSetWindowAttribute`) is dark or light with its controls, menu bar and menus (a control without a look of its own takes that of its dialog, else that of the system); toolbars and rebars send `NM_CUSTOMDRAW`.
+The dark mode of a program works as on Windows: a control given a `DarkMode_*` theme class (`SetWindowTheme`) draws in the dark theme; a window with `DWMWA_USE_IMMERSIVE_DARK_MODE` (`DwmSetWindowAttribute`) is dark or light with its controls, menu bar and menus (a control without a look of its own takes that of its dialog, else that of the system); toolbars, rebars, and list views send `NM_CUSTOMDRAW`.
 
 ### GDI
 
@@ -201,14 +201,14 @@ Fonts take `lfHeight` in pixels and an installed family by its name, else one wi
 
 ### Controls
 
-`BUTTON` (push, default, check boxes, three-state, radio buttons, group boxes), `STATIC` (text, icons and bitmaps, rectangles, frames, etched lines), `EDIT` (one line or several, password, numbers, read-only; one step of Undo and the context menu of Windows: Undo, Cut, Copy, Paste, Delete, Select All), `LISTBOX`, `COMBOBOX` (a list that drops down, with `CBS_DROPDOWN` an edit field to type in) and `SCROLLBAR`. Buttons, statics and list boxes may be owner-drawn (`WM_MEASUREITEM`, `WM_DRAWITEM`); controls draw with the font they are given (`WM_SETFONT`). They show hover, pressed and focus states; focus rings only once the keyboard moved the focus, till the next click. The pointer is the arrow, over an edit control the I-beam; `IDC_HAND` and `IDC_IBEAM` are the ZDOS pointers. Raw input (`RegisterRawInputDevices`, `WM_INPUT`, `GetRawInputData`, `GetRawInputBuffer`) gives the mouse movement itself and the keys.
+`BUTTON` (push, default, check boxes, three-state, radio buttons, group boxes), `STATIC` (text, icons and bitmaps, rectangles, frames, etched lines), `EDIT` (one line or several, password, numbers, read-only; one step of Undo and the context menu of Windows: Undo, Cut, Copy, Paste, Delete, Select All), `LISTBOX`, `COMBOBOX` (a list that drops down, with `CBS_DROPDOWN` an edit field to type in) and `SCROLLBAR`. Buttons, statics and list boxes may be owner-drawn (`WM_MEASUREITEM`, `WM_DRAWITEM`); controls draw with the font they are given (`WM_SETFONT`). They show hover, pressed and focus states; focus rings only once the keyboard moved the focus, till the next click. The pointer is the arrow, over an edit control the I-beam; `IDC_HAND` and `IDC_IBEAM` are the ZDOS pointers. The rich edit (`RICHEDIT50W`) is an edit of several lines with character formats: color, background, bold, italic, and underline. Raw input (`RegisterRawInputDevices`, `WM_INPUT`, `GetRawInputData`, `GetRawInputBuffer`) gives the mouse movement itself and the keys.
 
 `InitCommonControls(Ex)` in `COMCTL.ZDL` registers the progress bar and status bar (along the bottom of its parent, in parts, owner-drawn too); a rebar with no band shown takes no room. `USER.ZDL` registers the rest for it (`zdos_user_common`):
 
 - `msctls_trackbar32`: horizontal or vertical, ticks, drag, keys, wheel.
 - `msctls_updown32`: a buddy by `UDS_AUTOBUDDY` or `UDM_SETBUDDY`, inside its edge, `UDS_SETBUDDYINT`, `UDS_WRAP`, `UDS_ARROWKEYS`, 16- and 32-bit ranges.
 - `SysTabControl32`: tabs along the top; owner-drawn tabs as wide as their text (the width from `TCM_SETITEMSIZE` their least), measured without `WM_SETFONT` in a bold 16 px font, as the System font of Windows.
-- `SysListView32`: `LVS_REPORT` with a header and columns, or `LVS_LIST`; selection by click, Ctrl, Shift, keys and Ctrl+A; sorting, grid lines, check boxes, full row selection, hot items and activation by one click. No icons yet.
+- `SysListView32`: `LVS_REPORT` with a header (`SysHeader32`: sort arrows, column sizing) and columns, or `LVS_LIST`; selection by click, Ctrl, Shift, keys and Ctrl+A; sorting, grid lines, check boxes, full row selection, hot items, activation by one click, custom draw by item and cell, and owner data (`LVS_OWNERDATA`). No icons yet.
 
 ### Menus and dialogs
 
@@ -386,11 +386,9 @@ While a window server runs, Alt+Tab and Win+Tab from another tab bring its tab f
 - [ ] Win32: mnemonics in dialogs.
 - [ ] Win32: a queue per thread.
 - [ ] Win32: `WM_NCCALCSIZE` and `WM_NCHITTEST` for programs drawing their own title bar, with tabs in it.
-- [ ] Win32: the header control.
 - [ ] Win32: certificate stores (CRYPT32), SSPI and Schannel, SETUPAPI and HID, DirectWrite.
 - [ ] Win32: list view icons and labels edited in place.
 - [ ] Win32: visual styles; `OpenThemeData` gives none.
-- [ ] Win32: formatting in the rich edit; now holds text only.
 - [ ] ZWIN: filtered scaling of DPI-unaware windows at 1.25× and 1.5× - likely not needed.
 - [ ] ZWIN: the "sharp text" DPI mode.
 - [ ] ZWIN: several monitors.

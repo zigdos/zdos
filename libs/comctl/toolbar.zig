@@ -9,6 +9,7 @@ const std = @import("std");
 const zdos = @import("zdos");
 const core = @import("../comctl.zig");
 const images = @import("images.zig");
+const stdicons = @import("stdicons.zig");
 const w = zdos.win32;
 const cc = core.cc;
 const HWND = w.HWND;
@@ -439,24 +440,35 @@ fn setState(h: HWND, b: *Bar, cmd: WPARAM, bit: u8, on: bool) LRESULT {
 }
 
 // TB_ADDBITMAP: the program's bitmap (images of the bitmap size,
-// light gray transparent), or COMCTL's standard ones: blank but the
-// parent folder's arrow
+// light gray transparent), or the COMCTL pictures (16 or 24 pixels
+// square, unless the program set the size)
 fn addBitmap(h: HWND, b: *Bar, n: usize, ab: *const TBADDBITMAP) LRESULT {
+    const own = ab.hInst == HINST_COMMCTRL;
     if (b.own == 0) {
+        if (own and b.bmp_cx == 16 and b.bmp_cy == 15) {
+            const side: i32 = if (ab.nID & 1 != 0) 24 else 16;
+            b.bmp_cx = side;
+            b.bmp_cy = side;
+        }
         b.own = images.ImageList_Create(b.bmp_cx, b.bmp_cy, 0x21, 16, 16);
         if (b.list == 0) b.list = b.own;
     }
     const l = images.listOf(b.own) orelse return -1;
     const first: i32 = @intCast(l.count);
-    if (ab.hInst == HINST_COMMCTRL) {
-        const count: usize = switch (ab.nID) {
-            0, 1 => 15, // IDB_STD_*
-            4, 5 => 13, // IDB_VIEW_*
-            8, 9 => 5, // IDB_HIST_*
-            else => 0,
+    if (own) {
+        const set: stdicons.Set = switch (ab.nID) {
+            0, 1 => .std, // IDB_STD_*
+            4, 5 => .view, // IDB_VIEW_*
+            8, 9 => .hist, // IDB_HIST_*
+            else => return first,
         };
+        const count = stdicons.count(set);
         _ = images.ImageList_SetImageCount(b.own, @intCast(l.count + count));
-        if (ab.nID == 4 or ab.nID == 5) upArrow(l, @intCast(first + 8));
+        const size: usize = @intCast(l.cx * l.cy);
+        for (0..count) |k| {
+            const at = (@as(usize, @intCast(first)) + k) * size;
+            stdicons.render(a, set, k, l.cx, l.cy, l.image.bits[at..][0..size], l.mask.bits[at..][0..size]);
+        }
         return first;
     }
     const hbm: HANDLE = if (ab.hInst == 0) ab.nID else core.user.LoadBitmapW(ab.hInst, ab.nID);
@@ -471,23 +483,6 @@ fn addBitmap(h: HWND, b: *Bar, n: usize, ab: *const TBADDBITMAP) LRESULT {
     _ = n;
     _ = h;
     return at;
-}
-
-// VIEW_PARENTFOLDER: an arrow up, in the text color
-fn upArrow(l: *images.List, i: usize) void {
-    const cx: usize = @intCast(l.cx);
-    const cy: usize = @intCast(l.cy);
-    const base = i * cx * cy;
-    const color = w.rgb(core.gdi.zdos_gdi_sys_color(w.COLOR_BTNTEXT));
-    const mid = cx / 2;
-    for (0..cy) |y| for (0..cx) |x| {
-        const head = y >= 2 and y < 2 + mid and x + y + 1 >= mid + 2 and x <= mid + y - 2 and (x + y == mid + 1 or x + y == mid + 2 or x == mid + y - 2 or x == mid + y - 3);
-        const shaft = y >= 3 and y + 2 < cy and (x == mid or x + 1 == mid);
-        const on = head or shaft;
-        // opaque: the list's pixels are drawn by their alpha:
-        l.image.bits[base + y * cx + x] = if (on) color | 0xFF000000 else 0;
-        l.mask.bits[base + y * cx + x] = if (on) 0 else 0xFFFFFF;
-    };
 }
 
 // PAINTING

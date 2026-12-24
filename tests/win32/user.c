@@ -2,7 +2,8 @@
    The messages windows get, in Windows' order (made, shown, moved,
    sized, hidden, destroyed; text, painting, focus), checked as a log;
    the message loop (posting, timers, quitting, another thread's
-   sends, subclassing); controls and their notices; dialogs from a
+   sends, subclassing); controls and their notices (a rich edit's
+   formats); dialogs from a
    template; a message box answered; sizes, the clipboard, classes,
    properties; then what needs no window: wsprintf, OEM text, the
    keyboard, DrawState, ScrollDC, desktops, raw input, menus */
@@ -10,6 +11,7 @@
 #include <windowsx.h>
 #include <dbt.h>
 #include <imm.h>
+#include <richedit.h>
 #include <stdint.h>
 #include "wt.h"
 #include "zdos.h"
@@ -409,6 +411,80 @@ static DWORD WINAPI presser(LPVOID arg) {
     return 0;
 }
 
+/* EDITS OF MANY LINES: WM_SETTEXT tells nothing, as Windows; a rich
+   edit's character formats and its text with \r between lines */
+static int changes(HWND p) {
+    int n = 0;
+    for (int i = 0; i < nmsgs; i++)
+        n += msgs[i].h == p && msgs[i].m == WM_COMMAND && HIWORD(msgs[i].w) == EN_CHANGE;
+    return n;
+}
+
+static const char *rich_edit(void) {
+    HWND p = top(WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+    HWND ml = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_MULTILINE, 5, 5, 200, 60, p, (HMENU)16, inst, NULL);
+    LoadLibraryW(L"Msftedit.dll");
+    HWND re = CreateWindowExW(0, MSFTEDIT_CLASS, L"", WS_CHILD | WS_VISIBLE | ES_MULTILINE, 5, 70, 300, 100, p, (HMENU)17, inst, NULL);
+    CHECK(ml && re, "the edits made");
+    pump();
+    log_clear();
+    SetWindowTextW(ml, L"one\r\ntwo");
+    pump();
+    CHECK(changes(p) == 0, "EN_CHANGE for a multi-line edit's WM_SETTEXT");
+    SetWindowTextW(re, L"select 1\r\nfrom t");
+    CHARFORMAT2W cf = {sizeof cf};
+    cf.dwMask = CFM_COLOR | CFM_BOLD;
+    cf.dwEffects = CFE_AUTOCOLOR;
+    CHECK(SendMessageW(re, EM_SETCHARFORMAT, SCF_ALL, (LPARAM)&cf), "EM_SETCHARFORMAT, SCF_ALL");
+    SendMessageW(re, EM_SETSEL, 0, 6);
+    cf.dwEffects = CFE_BOLD;
+    cf.crTextColor = RGB(0, 0, 200);
+    CHECK(SendMessageW(re, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf), "EM_SETCHARFORMAT, SCF_SELECTION");
+    CHARFORMAT2W got = {sizeof got};
+    SendMessageW(re, EM_SETSEL, 1, 3);
+    SendMessageW(re, EM_GETCHARFORMAT, SCF_SELECTION, (LPARAM)&got);
+    CHECK((got.dwMask & CFM_BOLD) && (got.dwEffects & CFE_BOLD) && !(got.dwEffects & CFE_AUTOCOLOR) && got.crTextColor == RGB(0, 0, 200),
+          "EM_GETCHARFORMAT: %lx %lx %lx", got.dwMask, got.dwEffects, got.crTextColor);
+    SendMessageW(re, EM_SETSEL, 4, 9);
+    SendMessageW(re, EM_GETCHARFORMAT, SCF_SELECTION, (LPARAM)&got);
+    CHECK(!(got.dwMask & CFM_BOLD), "a selection of both: %lx", got.dwMask);
+    WCHAR t[64];
+    GETTEXTEX gt = {sizeof t, GT_DEFAULT, 1200, NULL, NULL};
+    LRESULT n = SendMessageW(re, EM_GETTEXTEX, (WPARAM)&gt, (LPARAM)t);
+    CHECK(n == 15 && wcscmp(t, L"select 1\rfrom t") == 0, "EM_GETTEXTEX: %d %ls", (int)n, t);
+    gt.flags = GT_USECRLF;
+    CHECK(SendMessageW(re, EM_GETTEXTEX, (WPARAM)&gt, (LPARAM)t) == 16, "EM_GETTEXTEX, GT_USECRLF");
+    DestroyWindow(p);
+    return NULL;
+}
+
+/* EDIT EXTRAS: a sideways bar over long lines, a combo after typing */
+static const char *edit_extras(void) {
+    HWND p = top(WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+    HWND ed = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_AUTOHSCROLL | WS_HSCROLL, 5, 5, 200, 80, p,
+                            (HMENU)18, inst, NULL);
+    HWND cb = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWN, 5, 100, 150, 120, p, (HMENU)19, inst, NULL);
+    CHECK(ed && cb, "the controls made");
+    SetWindowTextW(ed, L"0123456789012345678901234567890123456789012345678901234567890123456789\r\nshort");
+    pump();
+    SCROLLINFO si = {sizeof si, SIF_ALL};
+    CHECK(GetScrollInfo(ed, SB_HORZ, &si) && si.nMax > (int)si.nPage, "a sideways bar: max %d, page %u", si.nMax, si.nPage);
+    SendMessageW(ed, WM_HSCROLL, SB_RIGHT, 0);
+    pump();
+    GetScrollInfo(ed, SB_HORZ, &si);
+    CHECK(si.nPos > 0, "SB_RIGHT moved it: %d", si.nPos);
+    SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)L"INTEGER");
+    SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)L"TEXT");
+    SendMessageW(cb, CB_SETCURSEL, 0, 0);
+    HWND in = FindWindowExW(cb, NULL, L"Edit", NULL);
+    CHECK(in != NULL, "the combo edit");
+    SendMessageW(in, WM_CHAR, 'X', 0);
+    pump();
+    CHECK(SendMessageW(cb, CB_GETCURSEL, 0, 0) == CB_ERR, "CB_GETCURSEL after typing: %d", (int)SendMessageW(cb, CB_GETCURSEL, 0, 0));
+    DestroyWindow(p);
+    return NULL;
+}
+
 static const char *dialogs(void) {
     INT_PTR r = DialogBoxIndirectParamW(inst, (LPCDLGTEMPLATEW)dialog_template(), NULL, dlg_proc, 42);
     CHECK(r == 7, "DialogBoxIndirectParamW's result %ld", (long)r);
@@ -738,7 +814,7 @@ static const char *dpi_awareness(void) {
 
 static const struct wt_case cases[] = {
     CASE(msgs_create), CASE(msgs_show_move_size), CASE(msgs_destroy), CASE(msgs_text_paint_focus), CASE(message_loop),
-    CASE(controls),    CASE(dialogs),             CASE(geometry),     CASE(clipboard),             CASE(classes_props),
+    CASE(controls),    CASE(rich_edit),           CASE(edit_extras),           CASE(dialogs),             CASE(geometry),     CASE(clipboard),             CASE(classes_props),
     CASE(menus),       CASE(wsprintf_),           CASE(oem_text),     CASE(keyboard),              CASE(drawing_helpers),
     CASE(desktops_input), CASE(dpi_awareness),
 };

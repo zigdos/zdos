@@ -1009,11 +1009,23 @@ const Edit = struct {
     undo_anchor: usize = 0,
     can_undo: bool = false,
     typing: bool = false, // the last change was typed
+    // RichEdit character formats: a style per text byte (none until
+    // the first EM_SETCHARFORMAT), the styles (0: the default)
+    styles: std.ArrayListUnmanaged(CharStyle) = .empty,
+    marks: std.ArrayListUnmanaged(u8) = .empty,
+    undo_marks: std.ArrayListUnmanaged(u8) = .empty,
+    next_style: ?u8 = null, // at the caret (SCF_SELECTION, none selected)
+    format_gen: u64 = 0, // counts the format changes
+    widest: i32 = 0, // the longest line in pixels (WS_HSCROLL)
+    widest_key: u64 = 0,
 
     fn deinit(e: *Edit) void {
         e.buf.deinit(a);
         e.starts.deinit(a);
         e.undo.deinit(a);
+        e.styles.deinit(a);
+        e.marks.deinit(a);
+        e.undo_marks.deinit(a);
     }
 
     fn text(e: *const Edit) []const u8 {
@@ -1092,6 +1104,7 @@ fn shown(x: *const Wnd, t: []const u8, buf: []u8) []const u8 {
 
 // The width of t[start..i] as shown, its tabs to their stops
 fn widthTo(x: *const Wnd, f: *gdi.Font, t: []const u8, start: usize, i: usize) i32 {
+    if (state(Edit, @constCast(x))) |e| if (styled(e) and t.ptr == e.buf.items.ptr) return styledRow(e, f, t, start, i, .{});
     var buf: [4096]u8 = undefined;
     return tabbed(f, shown(x, t[start..i], &buf), null);
 }
@@ -1171,7 +1184,8 @@ fn editRowStarts(x: *Wnd, e: *Edit) []const usize {
     const t = e.text();
     const f = editFont(x) orelse return &.{0};
     const width: i32 = if (wraps(x, e)) wrapWidth(x, geo(x, f)) else 0;
-    const key = std.hash.Wyhash.hash(@bitCast(@as(i64, width)), t);
+    // the formats too (their fonts' widths):
+    const key = std.hash.Wyhash.hash(@bitCast(@as(i64, width)), t) ^ (if (styled(e)) std.hash.Wyhash.hash(e.format_gen, e.marks.items) else 0);
     if (e.starts.items.len > 0 and e.starts_key == key) return e.starts.items;
     e.starts.clearRetainingCapacity();
     e.starts_key = key;
@@ -1239,6 +1253,7 @@ fn deleteSel(e: *Edit) bool {
     const hi = e.selHi();
     if (lo == hi) return false;
     e.buf.replaceRange(a, lo, hi - lo, &.{}) catch return false;
+    cutMarks(e, lo, hi - lo);
     e.caret = lo;
     e.anchor = lo;
     return true;
@@ -1263,6 +1278,7 @@ fn insert(x: *Wnd, e: *Edit, raw: []const u8) void {
     if (cpCount(take) > room) take = take[0..byteOfCp(take, room)];
     if (take.len > 0) {
         e.buf.insertSlice(a, e.caret, take) catch return;
+        growMarks(e, e.caret, take.len);
         e.caret += take.len;
         e.anchor = e.caret;
         changed = true;
@@ -1289,6 +1305,10 @@ fn remember(e: *Edit, typed: bool) void {
     e.undo_caret = e.caret;
     e.undo_anchor = e.anchor;
     e.can_undo = true;
+    if (e.styles.items.len > 0) {
+        e.undo_marks.clearRetainingCapacity();
+        e.undo_marks.appendSlice(a, e.marks.items) catch {};
+    }
     e.typing = typed;
 }
 
@@ -1297,6 +1317,8 @@ fn remember(e: *Edit, typed: bool) void {
 fn undo(x: *Wnd, e: *Edit) bool {
     if (!e.can_undo or x.style & w.ES_READONLY != 0) return false;
     std.mem.swap(std.ArrayListUnmanaged(u8), &e.buf, &e.undo);
+    std.mem.swap(std.ArrayListUnmanaged(u8), &e.marks, &e.undo_marks);
+    fitMarks(e);
     const c = e.caret;
     const n = e.anchor;
     e.caret = @min(e.undo_caret, e.text().len);
@@ -1366,6 +1388,7 @@ fn editMenu(x: *Wnd, e: *Edit, lp: LPARAM) void {
 
 fn moved(x: *Wnd, e: *Edit, keep: bool) void {
     if (!keep) e.anchor = e.caret;
+    e.next_style = null;
     e.typing = false;
     e.blink = true;
     e.reveal = true;
@@ -1403,7 +1426,9 @@ fn editScroll(x: *Wnd, e: *Edit, by: isize) void {
 }
 
 fn editBar(x: *Wnd, e: *Edit) void {
-    if (x.style & w.WS_VSCROLL == 0 or !multi(x)) return;
+    if (!multi(x)) return;
+    editHBar(x, e);
+    if (x.style & w.WS_VSCROLL == 0) return;
     const n: i32 = @intCast(editLines(x, e));
     const rows: u32 = @intCast(editRows(x));
     const top: i32 = @intCast(e.top_line);
@@ -1415,6 +1440,32 @@ fn editBar(x: *Wnd, e: *Edit) void {
     si.nPage = rows;
     si.nPos = top;
     _ = scroll.SetScrollInfo(x.hwnd, scroll.SB_VERT, &si, 1);
+}
+
+// WS_HSCROLL, lines not wrapped: a bar over the longest line
+fn editHBar(x: *Wnd, e: *Edit) void {
+    if (x.style & w.WS_HSCROLL == 0 or wraps(x, e)) return;
+    const f = editFont(x) orelse return;
+    const g = geo(x, f);
+    const room = g.inner.inset(g.pad - core.scale().line(1)).width();
+    const t = e.text();
+    const key = std.hash.Wyhash.hash(@intFromPtr(f) ^ e.format_gen, t);
+    if (key != e.widest_key) {
+        const r = editRowStarts(x, e);
+        var widest: i32 = 0;
+        for (r, 0..) |start, k| widest = @max(widest, widthTo(x, f, t, start, rowEnd(t, r, k)));
+        e.widest = widest;
+        e.widest_key = key;
+    }
+    const page: u32 = @intCast(@max(1, room));
+    if (x.hbar) |b| if (b.min == 0 and b.max == e.widest and b.page == page and b.pos == e.scroll_x) return;
+    var si = std.mem.zeroes(w.SCROLLINFO);
+    si.cbSize = @sizeOf(w.SCROLLINFO);
+    si.fMask = 1 | 2 | 4; // SIF_RANGE | SIF_PAGE | SIF_POS
+    si.nMax = e.widest;
+    si.nPage = page;
+    si.nPos = e.scroll_x;
+    _ = scroll.SetScrollInfo(x.hwnd, scroll.SB_HORZ, &si, 1);
 }
 
 // RichEdit's: wrapped by default; EM_SETTARGETDEVICE's width 1: not
@@ -1433,6 +1484,7 @@ pub fn editSetAll(h: HWND, t: []const u8) void {
     const x = core.wndOf(h) orelse return;
     const e = state(Edit, x) orelse return;
     e.buf.clearRetainingCapacity();
+    e.marks.clearRetainingCapacity();
     e.caret = 0;
     e.anchor = 0;
     e.scroll_x = 0;
@@ -1505,7 +1557,9 @@ fn editKey(x: *Wnd, e: *Edit, vk: usize) void {
             if (e.selLo() == e.selHi() and e.caret >= t.len) return;
             remember(e, false);
             if (!deleteSel(e)) {
-                e.buf.replaceRange(a, e.caret, nextCp(t, e.caret) - e.caret, &.{}) catch return;
+                const k = nextCp(t, e.caret) - e.caret;
+                e.buf.replaceRange(a, e.caret, k, &.{}) catch return;
+                cutMarks(e, e.caret, k);
             }
             edited(x, e);
         },
@@ -1516,6 +1570,7 @@ fn editKey(x: *Wnd, e: *Edit, vk: usize) void {
             if (!deleteSel(e)) {
                 const p = if (c) wordEdge(t, e.caret, false) else prevCp(t, e.caret);
                 e.buf.replaceRange(a, p, e.caret - p, &.{}) catch return;
+                cutMarks(e, p, e.caret - p);
                 e.caret = p;
                 e.anchor = p;
             }
@@ -1649,27 +1704,25 @@ fn editMessage(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) LRESULT {
             return code;
         },
         w.WM_SETTEXT => {
-            var buf: [8192]u8 = undefined;
-            const t = wideArg(lp, &buf);
             e.buf.clearRetainingCapacity();
+            e.marks.clearRetainingCapacity();
             e.caret = 0;
             e.anchor = 0;
             e.scroll_x = 0;
             e.top_line = 0;
             e.can_undo = false;
-            insertRaw(x, e, t);
+            if (lp != 0) insertWide(x, e, @ptrFromInt(ptr(lp)));
             inval(x);
-            notify(x, w.EN_CHANGE);
+            // not by a plain edit of many lines, as Windows:
+            if (!multi(x) or e.rich) notify(x, w.EN_CHANGE);
             return 1;
         },
         w.WM_GETTEXT => {
-            var buf: [8192]u8 = undefined;
-            return wideOut(crlf(x, e.text(), &buf), wp, lp);
+            if (lp == 0 or wp == 0) return 0;
+            const out: [*]u16 = @ptrFromInt(ptr(lp));
+            return @intCast(editWide(e.text(), multi(x), out[0..wp]));
         },
-        w.WM_GETTEXTLENGTH => {
-            var buf: [8192]u8 = undefined;
-            return wideLen(crlf(x, e.text(), &buf));
-        },
+        w.WM_GETTEXTLENGTH => return @intCast(wideCount(e.text(), multi(x))),
         w.EM_GETSEL => {
             const lo: u32 = @intCast(cpCount(e.text()[0..e.selLo()]));
             const hi: u32 = @intCast(cpCount(e.text()[0..e.selHi()]));
@@ -1742,6 +1795,24 @@ fn editMessage(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) LRESULT {
                 else => {},
             }
         },
+        scroll.WM_HSCROLL => if (multi(x) and !wraps(x, e)) {
+            const b = x.hbar orelse return 0;
+            const page: i32 = @intCast(b.page);
+            const step = if (editFont(x)) |f| f.line else 16;
+            const to: i32 = switch (wp & 0xFFFF) {
+                0 => e.scroll_x - step, // SB_LINELEFT
+                1 => e.scroll_x + step,
+                2 => e.scroll_x - page, // SB_PAGELEFT
+                3 => e.scroll_x + page,
+                4, 5 => b.track, // SB_THUMBPOSITION, SB_THUMBTRACK
+                6 => 0, // SB_LEFT
+                7 => b.max,
+                else => return 0,
+            };
+            e.scroll_x = std.math.clamp(to, 0, @max(0, b.max - page + 1));
+            e.reveal = false;
+            inval(x);
+        },
         w.WM_COPY => copySel(e),
         w.WM_CUT => if (x.style & w.ES_READONLY == 0 and e.selLo() != e.selHi()) {
             copySel(e);
@@ -1764,6 +1835,7 @@ fn editMessage(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) LRESULT {
 }
 
 fn insertRaw(x: *Wnd, e: *Edit, t: []const u8) void {
+    defer fitMarks(e);
     for (t) |ch| {
         if (ch == '\r') continue;
         if (ch == '\n' and !multi(x)) continue;
@@ -1771,20 +1843,56 @@ fn insertRaw(x: *Wnd, e: *Edit, t: []const u8) void {
     }
 }
 
-// Several lines' text as Windows gives it: \r\n
-fn crlf(x: *Wnd, t: []const u8, buf: []u8) []const u8 {
-    if (!multi(x)) return t;
-    var n: usize = 0;
-    for (t) |ch| {
-        if (n + 2 > buf.len) break;
-        if (ch == '\n') {
-            buf[n] = '\r';
-            n += 1;
-        }
-        buf[n] = ch;
-        n += 1;
+// A W string appended, any length (\r dropped; one line: \n too)
+fn insertWide(x: *Wnd, e: *Edit, p: [*:0]const u16) void {
+    defer fitMarks(e);
+    var i: usize = 0;
+    while (p[i] != 0) : (i += 1) {
+        var cp: u21 = p[i];
+        if (cp >= 0xD800 and cp < 0xDC00 and p[i + 1] >= 0xDC00 and p[i + 1] < 0xE000) {
+            cp = 0x10000 + ((cp - 0xD800) << 10) + (p[i + 1] - 0xDC00);
+            i += 1;
+        } else if (cp >= 0xD800 and cp < 0xE000) cp = 0xFFFD;
+        if (cp == '\r' or (cp == '\n' and !multi(x))) continue;
+        var b: [4]u8 = undefined;
+        const k = std.unicode.utf8Encode(cp, &b) catch continue;
+        e.buf.appendSlice(a, b[0..k]) catch return;
     }
-    return buf[0..n];
+}
+
+// The text as UTF-16 into out (its last unit the 0), lines ended
+// \r\n (else, eol given, by it alone); the units written
+fn editWideEol(t: []const u8, eol: []const u16, out: []u16) usize {
+    if (out.len == 0) return 0;
+    var n: usize = 0;
+    var it = std.unicode.Utf8View.initUnchecked(t).iterator();
+    while (it.nextCodepoint()) |cp| {
+        var units: [2]u16 = undefined;
+        const part: []const u16 = if (cp == '\n') eol else if (cp >= 0x10000) blk: {
+            units = .{ @intCast(0xD800 + ((cp - 0x10000) >> 10)), @intCast(0xDC00 + ((cp - 0x10000) & 0x3FF)) };
+            break :blk &units;
+        } else blk: {
+            units[0] = @intCast(cp);
+            break :blk units[0..1];
+        };
+        if (n + part.len >= out.len) break;
+        @memcpy(out[n..][0..part.len], part);
+        n += part.len;
+    }
+    out[n] = 0;
+    return n;
+}
+
+fn editWide(t: []const u8, crlf_: bool, out: []u16) usize {
+    return editWideEol(t, if (crlf_) &.{ '\r', '\n' } else &.{'\n'}, out);
+}
+
+// Its UTF-16 length, \n as \r\n when crlf_
+fn wideCount(t: []const u8, crlf_: bool) usize {
+    var n: usize = 0;
+    var it = std.unicode.Utf8View.initUnchecked(t).iterator();
+    while (it.nextCodepoint()) |cp| n += if (cp >= 0x10000) 2 else if (cp == '\n' and crlf_) 2 else 1;
+    return n;
 }
 
 fn paintEdit(x: *Wnd, e: *Edit) void {
@@ -1813,12 +1921,15 @@ fn paintEdit(x: *Wnd, e: *Edit) void {
     const text = e.text();
     const room = g.inner.inset(g.pad - s.line(1));
     const content = Rect{ .left = g.inner.left + s.px(2), .top = g.inner.top, .right = g.inner.right - s.px(2), .bottom = g.inner.bottom };
-    // the caret in view (wrapped: no sideways scrolling):
+    // the caret in view (wrapped: no sideways scrolling; with a
+    // WS_HSCROLL bar only once the caret moved):
     const r = if (multi(x)) editRowStarts(x, e) else &[_]usize{0};
     const cs = if (multi(x)) r[rowOf(r, e.caret)] else 0;
     const caret_x = widthTo(x, f, text, cs, e.caret);
-    if (caret_x - e.scroll_x > room.width()) e.scroll_x = caret_x - room.width();
-    if (caret_x < e.scroll_x) e.scroll_x = caret_x;
+    if (!multi(x) or x.hbar == null or e.reveal) {
+        if (caret_x - e.scroll_x > room.width()) e.scroll_x = caret_x - room.width();
+        if (caret_x < e.scroll_x) e.scroll_x = caret_x;
+    }
     if (wraps(x, e)) e.scroll_x = 0;
     if (!multi(x)) {
         var sbuf: [4096]u8 = undefined;
@@ -1859,10 +1970,10 @@ fn paintEdit(x: *Wnd, e: *Edit) void {
             if (e.selHi() > end) ex += s.px(4); // the line's end selected
             const sel = Rect{ .left = sx, .top = ly, .right = ex, .bottom = ly + g.line };
             d.canvas.fill(d.r(sel.intersect(content)), sel_bg);
-            _ = tabbed(f, line_shown, .{ .d = &d, .x = x0, .y = base, .color = ink, .clip = (Rect{ .left = content.left, .top = content.top, .right = sel.left, .bottom = content.bottom }).intersect(content) });
-            _ = tabbed(f, line_shown, .{ .d = &d, .x = x0, .y = base, .color = ink, .clip = (Rect{ .left = sel.right, .top = content.top, .right = content.right, .bottom = content.bottom }).intersect(content) });
-            _ = tabbed(f, line_shown, .{ .d = &d, .x = x0, .y = base, .color = sel_ink, .clip = sel.intersect(content) });
-        } else _ = tabbed(f, line_shown, .{ .d = &d, .x = x0, .y = base, .color = ink, .clip = content });
+            rowText(&d, e, f, text[0..end], start, line_shown, .{ x0, base, ly, g.line }, ink, null, (Rect{ .left = content.left, .top = content.top, .right = sel.left, .bottom = content.bottom }).intersect(content));
+            rowText(&d, e, f, text[0..end], start, line_shown, .{ x0, base, ly, g.line }, ink, null, (Rect{ .left = sel.right, .top = content.top, .right = content.right, .bottom = content.bottom }).intersect(content));
+            rowText(&d, e, f, text[0..end], start, line_shown, .{ x0, base, ly, g.line }, ink, sel_ink, sel.intersect(content));
+        } else rowText(&d, e, f, text[0..end], start, line_shown, .{ x0, base, ly, g.line }, ink, null, content);
         if (has_focus and e.blink and e.caret >= start and e.caret <= end and (e.caret != end or end == text.len or text[end] == '\n')) {
             const cx = x0 + widthTo(x, f, text, start, e.caret);
             const caret = Rect.xywh(cx, ly + s.px(1), s.line(1), g.line - s.px(2));
@@ -1870,6 +1981,238 @@ fn paintEdit(x: *Wnd, e: *Edit) void {
         }
         if (end >= text.len) break;
     }
+}
+
+// RICH TEXT: RichEdit character formats (EM_SETCHARFORMAT), each run
+// drawn in its font and colors
+
+pub const CharStyle = struct { color: ?u32 = null, back: ?u32 = null, bold: bool = false, italic: bool = false, underline: bool = false };
+pub const fmt_color: u8 = 1;
+pub const fmt_back: u8 = 2;
+pub const fmt_bold: u8 = 4;
+pub const fmt_italic: u8 = 8;
+pub const fmt_underline: u8 = 16;
+pub const fmt_all: u8 = 31;
+pub const FormatRange = enum { default, selection, all };
+
+fn styled(e: *const Edit) bool {
+    return e.styles.items.len > 0 and e.marks.items.len == e.buf.items.len and e.marks.items.len > 0;
+}
+
+// A style per byte again after the text changed whole (new ones:
+// the default)
+fn fitMarks(e: *Edit) void {
+    if (e.styles.items.len == 0) return;
+    const had = e.marks.items.len;
+    e.marks.resize(a, e.buf.items.len) catch return dropFormats(e);
+    if (e.marks.items.len > had) @memset(e.marks.items[had..], 0);
+}
+
+fn dropFormats(e: *Edit) void {
+    e.styles.clearRetainingCapacity();
+    e.marks.clearRetainingCapacity();
+    e.undo_marks.clearRetainingCapacity();
+    e.next_style = null;
+}
+
+fn cutMarks(e: *Edit, at: usize, n: usize) void {
+    if (e.styles.items.len == 0 or at + n > e.marks.items.len) return;
+    e.marks.replaceRange(a, at, n, &.{}) catch dropFormats(e);
+}
+
+// Inserted text: the caret style, else the style before it
+fn growMarks(e: *Edit, at: usize, n: usize) void {
+    if (e.styles.items.len == 0) return;
+    const k = e.next_style orelse styleBefore(e, at);
+    const room = e.marks.addManyAt(a, @min(at, e.marks.items.len), n) catch return dropFormats(e);
+    @memset(room, k);
+}
+
+fn styleBefore(e: *const Edit, at: usize) u8 {
+    if (e.marks.items.len == 0) return 0;
+    return e.marks.items[if (at > 0) @min(at, e.marks.items.len) - 1 else 0];
+}
+
+fn merged(st: CharStyle, set: CharStyle, fields: u8) CharStyle {
+    var r = st;
+    if (fields & fmt_color != 0) r.color = set.color;
+    if (fields & fmt_back != 0) r.back = set.back;
+    if (fields & fmt_bold != 0) r.bold = set.bold;
+    if (fields & fmt_italic != 0) r.italic = set.italic;
+    if (fields & fmt_underline != 0) r.underline = set.underline;
+    return r;
+}
+
+// The index of a style (added; when all 256 are taken, unused ones
+// are dropped first)
+fn styleIndex(e: *Edit, st: CharStyle) u8 {
+    for (e.styles.items, 0..) |o, i| if (std.meta.eql(o, st)) return @intCast(i);
+    if (e.styles.items.len == 256) compact(e);
+    if (e.styles.items.len == 256) return 0;
+    e.styles.append(a, st) catch return 0;
+    return @intCast(e.styles.items.len - 1);
+}
+
+fn compact(e: *Edit) void {
+    var used: [256]bool = @splat(false);
+    used[0] = true;
+    for (e.marks.items) |m| used[m] = true;
+    for (e.undo_marks.items) |m| used[m] = true;
+    if (e.next_style) |m| used[m] = true;
+    var to: [256]u8 = undefined;
+    var k: usize = 0;
+    for (0..e.styles.items.len) |i| if (used[i]) {
+        e.styles.items[k] = e.styles.items[i];
+        to[i] = @intCast(k);
+        k += 1;
+    };
+    e.styles.shrinkRetainingCapacity(k);
+    for (e.marks.items) |*m| m.* = to[m.*];
+    for (e.undo_marks.items) |*m| m.* = to[m.*];
+    if (e.next_style) |m| e.next_style = to[m];
+}
+
+// The fields of set (fmt_*) given to the default, the selection or
+// all the text; no selection: the caret style, for what is typed
+pub fn editFormat(h: HWND, range: FormatRange, set: CharStyle, fields: u8) bool {
+    const x = core.wndOf(h) orelse return false;
+    const e = state(Edit, x) orelse return false;
+    if (e.styles.items.len == 0) {
+        e.styles.append(a, .{}) catch return false;
+        fitMarks(e);
+        if (e.styles.items.len == 0) return false;
+    }
+    e.format_gen +%= 1;
+    defer inval(x);
+    if (range == .default) {
+        e.styles.items[0] = merged(e.styles.items[0], set, fields);
+        return true;
+    }
+    const lo = if (range == .all) 0 else e.selLo();
+    const hi = if (range == .all) e.buf.items.len else e.selHi();
+    if (lo == hi) {
+        const old = e.next_style orelse styleBefore(e, e.caret);
+        e.next_style = styleIndex(e, merged(e.styles.items[old], set, fields));
+        return true;
+    }
+    // each style there once to its new one:
+    var map: [256]?u8 = @splat(null);
+    for (e.marks.items[lo..hi]) |*m| {
+        if (map[m.*] == null) map[m.*] = styleIndex(e, merged(e.styles.items[m.*], set, fields));
+        m.* = map[m.*].?;
+    }
+    return true;
+}
+
+// The selection style (none selected: the caret style), else the default;
+// same: the fields (fmt_*) alike in all of it
+pub fn editStyle(h: HWND, selection: bool) struct { style: CharStyle, same: u8 } {
+    const x = core.wndOf(h) orelse return .{ .style = .{}, .same = fmt_all };
+    const e = state(Edit, x) orelse return .{ .style = .{}, .same = fmt_all };
+    if (e.styles.items.len == 0) return .{ .style = .{}, .same = fmt_all };
+    if (!selection or !styled(e)) return .{ .style = e.styles.items[if (selection) e.next_style orelse 0 else 0], .same = fmt_all };
+    const lo = e.selLo();
+    const hi = e.selHi();
+    if (lo == hi) return .{ .style = e.styles.items[e.next_style orelse styleBefore(e, lo)], .same = fmt_all };
+    const first = e.styles.items[e.marks.items[lo]];
+    var same = fmt_all;
+    for (e.marks.items[lo..hi]) |m| {
+        const o = e.styles.items[m];
+        if (!std.meta.eql(o.color, first.color)) same &= ~fmt_color;
+        if (!std.meta.eql(o.back, first.back)) same &= ~fmt_back;
+        if (o.bold != first.bold) same &= ~fmt_bold;
+        if (o.italic != first.italic) same &= ~fmt_italic;
+        if (o.underline != first.underline) same &= ~fmt_underline;
+    }
+    return .{ .style = first, .same = same };
+}
+
+fn styledFont(f: *gdi.Font, st: CharStyle) *gdi.Font {
+    if (!st.bold and !st.italic) return f;
+    var sp = f.spec;
+    if (st.bold) sp.weight = @max(sp.weight, 700);
+    if (st.italic) sp.italic = true;
+    return f.fonts.get(sp, f.dpi) catch f;
+}
+
+// Where a run goes: x, baseline, row top, and height; over: the
+// selection ink in place of the run colors
+const RunDraw = struct { d: ?*Draw = null, x: i32 = 0, base: i32 = 0, top: i32 = 0, height: i32 = 0, ink: u32 = 0, over: ?u32 = null, clip: Rect = .{ .left = 0, .top = 0, .right = 0, .bottom = 0 } };
+
+// Width of t[start..end] in the run fonts (tabs to their stops),
+// drawn if o.d is given
+fn styledRow(e: *const Edit, f: *gdi.Font, t: []const u8, start: usize, end: usize, o: RunDraw) i32 {
+    const stop = tabStop(f);
+    var at: i32 = 0;
+    var k = start;
+    while (k < end) {
+        if (t[k] == '\t') {
+            at = (@divFloor(at, stop) + 1) * stop;
+            k += 1;
+            continue;
+        }
+        var r = k + 1;
+        while (r < end and e.marks.items[r] == e.marks.items[k] and t[r] != '\t') r += 1;
+        const st = e.styles.items[e.marks.items[k]];
+        const rf = styledFont(f, st);
+        const wd = rf.measure(t[k..r]);
+        if (o.d) |d| {
+            const px = o.x + at;
+            if (o.over == null) if (st.back) |b| d.canvas.fill(d.r((Rect{ .left = px, .top = o.top, .right = px + wd, .bottom = o.top + o.height }).intersect(o.clip)), b);
+            const color = o.over orelse st.color orelse o.ink;
+            d.text(rf, px, o.base, t[k..r], color, o.clip);
+            if (st.underline) d.canvas.fill(d.r(Rect.xywh(px, o.base + d.s.line(1), wd, d.s.line(1)).intersect(o.clip)), color);
+        }
+        at += wd;
+        k = r;
+    }
+    return at;
+}
+
+// Row text from at (x, baseline, top, height): its runs, or the
+// plain text shown
+fn rowText(d: *Draw, e: *const Edit, f: *gdi.Font, text: []const u8, start: usize, line_shown: []const u8, at: [4]i32, ink: u32, over: ?u32, clip: Rect) void {
+    if (styled(e)) {
+        _ = styledRow(e, f, text, start, text.len, .{ .d = d, .x = at[0], .base = at[1], .top = at[2], .height = at[3], .ink = ink, .over = over, .clip = clip });
+    } else _ = tabbed(f, line_shown, .{ .d = d, .x = at[0], .y = at[1], .color = over orelse ink, .clip = clip });
+}
+
+// RichEdit text (UTF-8, lines by \n) and selection (bytes)
+pub fn richText(h: HWND) []const u8 {
+    const x = core.wndOf(h) orelse return "";
+    const e = state(Edit, x) orelse return "";
+    return e.text();
+}
+
+pub fn richSelection(h: HWND) [2]usize {
+    const x = core.wndOf(h) orelse return .{ 0, 0 };
+    const e = state(Edit, x) orelse return .{ 0, 0 };
+    return .{ e.selLo(), e.selHi() };
+}
+
+pub fn editToWide(t: []const u8, eol: []const u16, out: []u16) usize {
+    return editWideEol(t, eol, out);
+}
+
+pub fn editWideCount(t: []const u8, crlf_: bool) usize {
+    return wideCount(t, crlf_);
+}
+
+// The view position in pixels (EM_GETSCROLLPOS); set: moved there
+// (EM_SETSCROLLPOS)
+pub fn editScrollPos(h: HWND, set: ?w.POINT) w.POINT {
+    const x = core.wndOf(h) orelse return .{};
+    const e = state(Edit, x) orelse return .{};
+    const f = editFont(x) orelse return .{};
+    const line = @max(1, f.line);
+    if (set) |p| {
+        e.top_line = @min(@as(usize, @intCast(@max(0, @divFloor(p.y, line)))), editLines(x, e) -| editRows(x));
+        e.scroll_x = if (wraps(x, e)) 0 else @max(0, p.x);
+        e.reveal = false;
+        inval(x);
+        editBar(x, e);
+    }
+    return .{ .x = e.scroll_x, .y = @as(i32, @intCast(e.top_line)) * line };
 }
 
 // LIST BOX (and the combo box's items)
@@ -2564,13 +2907,18 @@ fn comboProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
         } else if (c.edit) |e| if (lp == @as(LPARAM, @bitCast(e.hwnd))) {
             switch (w.hiword(wp)) {
                 w.EN_CHANGE => if (!c.quiet) {
-                    // CBS_SIMPLE: the list shows the first item typed so:
+                    // typed text: no item chosen (CB_GETCURSEL -1), but
+                    // CBS_SIMPLE lists the first item typed so:
+                    c.items.sel = -1;
                     if (c.list != null) {
                         var tb: [256]u8 = undefined;
                         const typed = editText(c, &tb);
                         if (typed.len > 0) {
                             const i = c.items.find(-1, typed);
-                            if (i >= 0) syncListSel(c, i);
+                            if (i >= 0) {
+                                syncListSel(c, i);
+                                c.items.sel = i;
+                            }
                         }
                     }
                     notify(x, w.CBN_EDITUPDATE);

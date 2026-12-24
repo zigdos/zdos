@@ -1,5 +1,6 @@
 /* COMCTL: COMCTL.ZDL as programs use it, run under ZWIN: a list view
-   (a file manager's details), a tree view (folders), bars, progress,
+   (a file manager's details; its header, cells, custom draw, owner
+   data), a tree view (folders), bars, progress,
    trackbars, up-downs, tabs, their notices to the parent; image lists
    (in a stream too); subclassing the modern way; a task dialog
    answered by its callback */
@@ -98,6 +99,218 @@ static const char *list_view(void) {
     nnotes = 0;
     CHECK(SendMessageW(lv, LVM_DELETEITEM, 0, 0) && SendMessageW(lv, LVM_GETITEMCOUNT, 0, 0) == 2 && noted(LVN_DELETEITEM) >= 0,
           "LVM_DELETEITEM, LVN_DELETEITEM");
+    DestroyWindow(p);
+    return NULL;
+}
+
+static HWND report(HWND p, DWORD style) {
+    HWND lv = CreateWindowExW(0, WC_LISTVIEWW, L"", WS_CHILD | WS_VISIBLE | LVS_REPORT | style, 0, 0, 400, 300, p, (HMENU)1,
+                              inst, NULL);
+    LVCOLUMNW col = {LVCF_TEXT | LVCF_WIDTH | LVCF_FMT};
+    col.cx = 120;
+    col.pszText = L"Name";
+    SendMessageW(lv, LVM_INSERTCOLUMNW, 0, (LPARAM)&col);
+    col.cx = 80;
+    col.fmt = LVCFMT_RIGHT;
+    col.pszText = L"Size";
+    SendMessageW(lv, LVM_INSERTCOLUMNW, 1, (LPARAM)&col);
+    if (style & LVS_OWNERDATA)
+        return lv;
+    for (int i = 0; i < 3; i++) {
+        LVITEMW it = {LVIF_TEXT};
+        it.iItem = i;
+        it.pszText = L"name";
+        SendMessageW(lv, LVM_INSERTITEMW, 0, (LPARAM)&it);
+        it.iSubItem = 1;
+        it.pszText = L"12";
+        SendMessageW(lv, LVM_SETITEMW, 0, (LPARAM)&it);
+    }
+    return lv;
+}
+
+/* A LIST VIEW'S HEADER: the columns its items; sort arrows, widths
+   either way, a click on a title */
+static const char *list_header(void) {
+    HWND p = parent();
+    HWND lv = report(p, 0);
+    HWND hd = (HWND)SendMessageW(lv, LVM_GETHEADER, 0, 0);
+    CHECK(hd != NULL, "LVM_GETHEADER");
+    WCHAR s[32];
+    GetClassNameW(hd, s, 32);
+    CHECK(_wcsicmp(s, WC_HEADERW) == 0, "the header's class: %ls", s);
+    CHECK(Header_GetItemCount(hd) == 2, "HDM_GETITEMCOUNT");
+    HDITEMW it = {HDI_TEXT | HDI_WIDTH | HDI_FORMAT};
+    it.pszText = s;
+    it.cchTextMax = 32;
+    CHECK(Header_GetItem(hd, 1, &it) && wcscmp(s, L"Size") == 0 && it.cxy == 80 && (it.fmt & HDF_JUSTIFYMASK) == HDF_RIGHT,
+          "HDM_GETITEM: %ls %d %x", s, it.cxy, it.fmt);
+    it.mask = HDI_FORMAT;
+    it.fmt |= HDF_SORTUP;
+    nnotes = 0;
+    CHECK(Header_SetItem(hd, 1, &it), "HDM_SETITEM");
+    CHECK(noted(HDN_ITEMCHANGINGW) >= 0 && noted(HDN_ITEMCHANGEDW) >= 0, "HDN_ITEMCHANGING, HDN_ITEMCHANGED passed on");
+    LVCOLUMNW col = {LVCF_FMT};
+    col.fmt = LVCFMT_CENTER;
+    SendMessageW(lv, LVM_SETCOLUMNW, 1, (LPARAM)&col);
+    it.fmt = 0;
+    Header_GetItem(hd, 1, &it);
+    CHECK((it.fmt & HDF_SORTUP) && (it.fmt & HDF_JUSTIFYMASK) == HDF_CENTER, "the format after LVM_SETCOLUMN: %x", it.fmt);
+    it.mask = HDI_WIDTH;
+    it.cxy = 150;
+    Header_SetItem(hd, 0, &it);
+    CHECK(SendMessageW(lv, LVM_GETCOLUMNWIDTH, 0, 0) == 150, "the column's width after HDM_SETITEM");
+    SendMessageW(lv, LVM_SETCOLUMNWIDTH, 1, 90);
+    RECT r;
+    CHECK(Header_GetItemRect(hd, 1, &r) && r.left == 150 && r.right == 240, "HDM_GETITEMRECT: %ld %ld", r.left, r.right);
+    HDHITTESTINFO ht = {{200, 5}};
+    CHECK(SendMessageW(hd, HDM_HITTEST, 0, (LPARAM)&ht) == 1 && (ht.flags & HHT_ONHEADER), "HDM_HITTEST: %d %x", ht.iItem,
+          ht.flags);
+    RECT rc = {0, 0, 400, 300};
+    WINDOWPOS wp = {0};
+    HDLAYOUT lay = {&rc, &wp};
+    CHECK(Header_Layout(hd, &lay) && wp.cy > 0 && rc.top == wp.cy, "HDM_LAYOUT: %d", wp.cy);
+    /* the mouse on a title, as the header gets it: */
+    nnotes = 0;
+    SendMessageW(hd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(200, 5));
+    SendMessageW(hd, WM_LBUTTONUP, 0, MAKELPARAM(200, 5));
+    CHECK(noted(HDN_ITEMCLICKW) >= 0 && noted(LVN_COLUMNCLICK) >= 0, "HDN_ITEMCLICK, LVN_COLUMNCLICK");
+    DestroyWindow(p);
+    return NULL;
+}
+
+/* REPORT VIEW PARTS: a cell rectangle, a cell hit, the origin */
+static const char *list_parts(void) {
+    HWND p = parent();
+    HWND lv = report(p, 0);
+    RECT cell, row, label;
+    cell.top = 1;
+    cell.left = LVIR_BOUNDS;
+    CHECK(SendMessageW(lv, LVM_GETSUBITEMRECT, 1, (LPARAM)&cell), "LVM_GETSUBITEMRECT");
+    row.left = LVIR_BOUNDS;
+    CHECK(SendMessageW(lv, LVM_GETITEMRECT, 1, (LPARAM)&row), "LVM_GETITEMRECT");
+    CHECK(cell.right - cell.left == 80 && cell.top == row.top && cell.bottom == row.bottom, "the cell: %ld..%ld, %ld..%ld",
+          cell.left, cell.right, cell.top, cell.bottom);
+    label.top = 0;
+    label.left = LVIR_LABEL;
+    CHECK(SendMessageW(lv, LVM_GETSUBITEMRECT, 1, (LPARAM)&label) && label.right == cell.left,
+          "column 0's label to column 1: %ld %ld", label.right, cell.left);
+    LVHITTESTINFO hi = {0};
+    hi.pt.x = cell.left + 5;
+    hi.pt.y = cell.top + 2;
+    CHECK(SendMessageW(lv, LVM_SUBITEMHITTEST, 0, (LPARAM)&hi) == 1 && hi.iItem == 1 && hi.iSubItem == 1 && (hi.flags & LVHT_ONITEM),
+          "LVM_SUBITEMHITTEST: %d %d %x", hi.iItem, hi.iSubItem, hi.flags);
+    POINT o;
+    CHECK(!SendMessageW(lv, LVM_GETORIGIN, 0, (LPARAM)&o), "LVM_GETORIGIN: none in report view");
+    DestroyWindow(p);
+    return NULL;
+}
+
+/* OWNER DATA: a million items, no room kept; their selection; a
+   column sized by the rows shown */
+static const char *owner_data(void) {
+    HWND p = parent();
+    HWND lv = report(p, LVS_OWNERDATA);
+    CHECK(SendMessageW(lv, LVM_SETITEMCOUNT, 1000000, LVSICF_NOSCROLL) && SendMessageW(lv, LVM_GETITEMCOUNT, 0, 0) == 1000000,
+          "LVM_SETITEMCOUNT");
+    LVITEMW st = {0};
+    st.stateMask = LVIS_SELECTED | LVIS_FOCUSED;
+    st.state = LVIS_SELECTED | LVIS_FOCUSED;
+    SendMessageW(lv, LVM_SETITEMSTATE, 500000, (LPARAM)&st);
+    CHECK(SendMessageW(lv, LVM_GETNEXTITEM, -1, LVNI_SELECTED) == 500000 && SendMessageW(lv, LVM_GETSELECTEDCOUNT, 0, 0) == 1 &&
+              SendMessageW(lv, LVM_GETNEXTITEM, -1, LVNI_FOCUSED) == 500000,
+          "one selected");
+    st.stateMask = LVIS_SELECTED;
+    SendMessageW(lv, LVM_SETITEMSTATE, -1, (LPARAM)&st);
+    CHECK(SendMessageW(lv, LVM_GETSELECTEDCOUNT, 0, 0) == 1000000, "all selected");
+    st.state = 0;
+    SendMessageW(lv, LVM_SETITEMSTATE, 500, (LPARAM)&st);
+    CHECK(SendMessageW(lv, LVM_GETSELECTEDCOUNT, 0, 0) == 999999 && !SendMessageW(lv, LVM_GETITEMSTATE, 500, LVIS_SELECTED) &&
+              SendMessageW(lv, LVM_GETITEMSTATE, 501, LVIS_SELECTED),
+          "one inside the selection cleared");
+    SendMessageW(lv, LVM_SETITEMSTATE, -1, (LPARAM)&st);
+    CHECK(SendMessageW(lv, LVM_GETSELECTEDCOUNT, 0, 0) == 0, "none selected");
+    st.state = LVIS_SELECTED;
+    SendMessageW(lv, LVM_SETITEMSTATE, 5, (LPARAM)&st);
+    SendMessageW(lv, LVM_SETITEMSTATE, 50, (LPARAM)&st);
+    SendMessageW(lv, LVM_SETITEMCOUNT, 10, 0);
+    CHECK(SendMessageW(lv, LVM_GETSELECTEDCOUNT, 0, 0) == 1 && SendMessageW(lv, LVM_GETITEMSTATE, 5, LVIS_SELECTED),
+          "the selection within the new count");
+    SendMessageW(lv, LVM_SETITEMCOUNT, 1000000, 0);
+    nnotes = 0;
+    SendMessageW(lv, LVM_SETCOLUMNWIDTH, 0, LVSCW_AUTOSIZE);
+    int asked = 0;
+    for (int i = 0; i < nnotes; i++)
+        asked += notes[i] == LVN_GETDISPINFOW;
+    CHECK(asked > 0 && asked < 100, "LVSCW_AUTOSIZE asked for %d texts", asked);
+    DestroyWindow(p);
+    return NULL;
+}
+
+/* CUSTOM DRAW: the list, each item, each cell asked of the parent */
+static int cd_pre, cd_item, cd_sub, cd_post;
+
+static LRESULT CALLBACK draw_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_NOTIFY && ((NMHDR *)l)->code == NM_CUSTOMDRAW) {
+        NMLVCUSTOMDRAW *cd = (NMLVCUSTOMDRAW *)l;
+        switch (cd->nmcd.dwDrawStage) {
+        case CDDS_PREPAINT:
+            cd_pre++;
+            return CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT;
+        case CDDS_ITEMPREPAINT:
+            cd_item++;
+            return CDRF_NOTIFYSUBITEMDRAW;
+        case CDDS_ITEMPREPAINT | CDDS_SUBITEM:
+            cd_sub += cd->iSubItem == 1;
+            cd->clrText = RGB(200, 0, 0);
+            return CDRF_NEWFONT;
+        case CDDS_POSTPAINT:
+            cd_post++;
+            return CDRF_DODEFAULT;
+        }
+        return CDRF_DODEFAULT;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+
+static const char *custom_draw(void) {
+    HWND p = CreateWindowExW(0, L"WTDraw", L"WT", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 40, 40, 500, 400, NULL, NULL, inst, NULL);
+    HWND lv = report(p, 0);
+    cd_pre = cd_item = cd_sub = cd_post = 0;
+    InvalidateRect(lv, NULL, TRUE);
+    UpdateWindow(lv);
+    for (int i = 0; i < 20 && cd_post == 0; i++) {
+        MSG m;
+        while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&m);
+        Sleep(50);
+    }
+    CHECK(cd_pre > 0 && cd_item >= 3 && cd_sub >= 3 && cd_post > 0, "NM_CUSTOMDRAW: %d, items %d, cells %d, after %d", cd_pre,
+          cd_item, cd_sub, cd_post);
+    DestroyWindow(p);
+    return NULL;
+}
+
+/* THE STANDARD TOOLBAR PICTURES (HINST_COMMCTRL) */
+static const char *toolbar_pictures(void) {
+    HWND p = parent();
+    HWND tb = CreateWindowExW(0, TOOLBARCLASSNAMEW, L"", WS_CHILD | WS_VISIBLE | TBSTYLE_FLAT, 0, 0, 0, 0, p, (HMENU)4, inst, NULL);
+    SendMessageW(tb, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
+    TBADDBITMAP ab = {HINST_COMMCTRL, IDB_STD_SMALL_COLOR};
+    CHECK(SendMessageW(tb, TB_ADDBITMAP, 0, (LPARAM)&ab) == 0, "TB_ADDBITMAP");
+    HIMAGELIST il = (HIMAGELIST)SendMessageW(tb, TB_GETIMAGELIST, 0, 0);
+    int cx = 0, cy = 0;
+    CHECK(il && ImageList_GetImageCount(il) >= STD_PRINT + 1 && ImageList_GetIconSize(il, &cx, &cy) && cx == 16 && cy == 16,
+          "the pictures: %d of %dx%d", il ? ImageList_GetImageCount(il) : 0, cx, cy);
+    IMAGEINFO ii;
+    BITMAP bm;
+    CHECK(ImageList_GetImageInfo(il, STD_FILESAVE, &ii) && GetObjectW(ii.hbmImage, sizeof bm, &bm), "STD_FILESAVE's bitmap");
+    if (bm.bmBits && bm.bmBitsPixel == 32) {
+        int seen = 0;
+        for (int y = ii.rcImage.top; y < ii.rcImage.bottom; y++)
+            for (int x = ii.rcImage.left; x < ii.rcImage.right; x++)
+                seen += (((DWORD *)bm.bmBits)[y * bm.bmWidth + x] >> 24) != 0;
+        CHECK(seen > 64, "STD_FILESAVE drawn: %d pixels", seen);
+    }
     DestroyWindow(p);
     return NULL;
 }
@@ -331,7 +544,9 @@ static const char *image_list_com(void) {
 }
 
 static const struct wt_case cases[] = {
-    CASE(list_view), CASE(tree_view), CASE(bars), CASE(image_lists), CASE(subclass_task), CASE(image_list_com),
+    CASE(list_view),        CASE(list_header),   CASE(list_parts), CASE(owner_data), CASE(custom_draw),
+    CASE(toolbar_pictures), CASE(tree_view),     CASE(bars),       CASE(image_lists), CASE(subclass_task),
+    CASE(image_list_com),
 };
 
 int WINAPI WinMain(HINSTANCE a, HINSTANCE b, LPSTR c, int d) {
@@ -345,6 +560,9 @@ int WINAPI WinMain(HINSTANCE a, HINSTANCE b, LPSTR c, int d) {
     wc.hInstance = inst;
     wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
     wc.lpszClassName = L"WTParent";
+    RegisterClassExW(&wc);
+    wc.lpfnWndProc = draw_proc;
+    wc.lpszClassName = L"WTDraw";
     RegisterClassExW(&wc);
     int r = wt_main("COMCTL", cases, COUNT(cases));
     CoUninitialize();

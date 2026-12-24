@@ -518,19 +518,18 @@ fn proc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) isize {
             if (!c.pickFolders()) {
                 for (c.filters[0..c.filter_count]) |*f| {
                     var wide: [300]u16 = undefined;
-                    var lb: [300]u8 = undefined;
-                    const label = if (f.spec_len > 0 and std.mem.indexOf(u8, f.name[0..f.name_len], f.spec[0..f.spec_len]) == null)
-                        std.fmt.bufPrint(&lb, "{s} ({s})", .{ f.name[0..f.name_len], f.spec[0..f.spec_len] }) catch f.name[0..f.name_len]
-                    else
-                        f.name[0..f.name_len];
-                    _ = w.toWide(label, &wide);
+                    _ = w.toWide(f.name[0..f.name_len], &wide);
                     _ = u.SendDlgItemMessageW(h, ID_TYPE, CB_ADDSTRING, 0, @bitCast(@intFromPtr(&wide)));
                 }
                 if (c.filter_count > 0) _ = u.SendDlgItemMessageW(h, ID_TYPE, CB_SETCURSEL, @min(c.filter_index, c.filter_count) -| 1, 0);
             }
             places.fill(h, ID_PLACES);
             fill(h, c);
-            return 1;
+            // the focus in the name, its text selected, as Windows:
+            const name = u.GetDlgItem(h, ID_NAME);
+            _ = u.SetFocus(name);
+            _ = u.SendMessageW(name, w.EM_SETSEL, 0, -1);
+            return 0;
         },
         0x0134 => return places.color(h, ID_PLACES, lp), // WM_CTLCOLORLISTBOX
         0x002C => { // WM_MEASUREITEM: the items' rows

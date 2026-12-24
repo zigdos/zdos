@@ -34,7 +34,7 @@ comptime {
     w.checkExports(Api, @embedFile("user/exports.def"));
 }
 
-pub const zdos_file_version = [4]u8{ 0, 1, 1, 0 };
+pub const zdos_file_version = [4]u8{ 0, 2, 0, 0 };
 
 pub const cc = w.cc;
 const HWND = w.HWND;
@@ -1520,6 +1520,11 @@ fn dcFor(x: *Wnd, region: *const gdi.Region) HDC {
     return hdc;
 }
 
+// A DC on x with the clip of d (a parent drawing in a control paint)
+pub fn drawDc(x: *Wnd, d: *const Draw) HDC {
+    return dcFor(x, &d.region);
+}
+
 // The DC goes; what it may have drawn is shown
 fn endDc(hdc: HDC) bool {
     for (paints.items, 0..) |p, i| {
@@ -2331,6 +2336,17 @@ fn leave(x: *Wnd) void {
     post(x.hwnd, w.WM_MOUSELEAVE, 0, 0);
 }
 
+// Key state for GetKeyState as a key goes down or up: whether it
+// was down
+fn keyState(code: u32, down: bool) bool {
+    const vk = w.virtualKey(@truncate(code));
+    if (vk == 0) return false;
+    const was = keys_down[vk];
+    keys_down[vk] = down;
+    if (down and !was) toggled[vk] = !toggled[vk];
+    return was;
+}
+
 fn keyLparam(code: u32, down: bool, was: bool) LPARAM {
     var v: u32 = 1 | (code & 0xFF) << 16;
     if (code >= 0xE000) v |= 1 << 24;
@@ -2356,7 +2372,13 @@ pub fn event(e: zwin.Event) void {
             if (ownedEnabled(t)) |d| if (d.zw) |*dz| client.activate(dz) catch {};
             return;
         },
-        K.mouse_move, K.button_up, K.wheel, K.key_down, K.key_up, K.char, K.close => return,
+        // its keys' state kept (Ctrl let go after a Ctrl+O that opened
+        // a modal dialog):
+        K.key_down, K.key_up => {
+            _ = keyState(e.a, e.kind == K.key_down);
+            return;
+        },
+        K.mouse_move, K.button_up, K.wheel, K.char, K.close => return,
         else => {},
     };
     switch (e.kind) {
@@ -2435,9 +2457,7 @@ pub fn event(e: zwin.Event) void {
             const vk = w.virtualKey(@truncate(e.a));
             if (vk == 0) return;
             const down = e.kind == K.key_down;
-            const was = keys_down[vk];
-            keys_down[vk] = down;
-            if (down and !was) toggled[vk] = !toggled[vk];
+            const was = keyState(e.a, down);
             // to the focus if it is in this window, else to the window's
             // own last focus or the window (another window's focus gets
             // none of its keys):

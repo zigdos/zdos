@@ -1,12 +1,13 @@
 // Common controls drawn by USER.ZDL and registered by
 // InitCommonControls in COMCTL.ZDL (zdos_user_common): the trackbar
 // (msctls_trackbar32), the up-down (msctls_updown32), the tab control
-// (SysTabControl32), the list view (SysListView32: report and list) and
-// the tree view (SysTreeView32, tree.zig).
+// (SysTabControl32), the list view (SysListView32: report and list),
+// the header (SysHeader32, header.zig) and the tree view (tree.zig).
 const std = @import("std");
 const core = @import("../user.zig");
 const scroll = @import("scroll.zig");
 const tree = @import("tree.zig");
+const headers = @import("header.zig");
 const controls = @import("controls.zig");
 const zdos = @import("zdos");
 const gdi = zdos.gdi;
@@ -36,6 +37,7 @@ pub fn zdos_user_common() callconv(cc) void {
     core.registerBuiltin("SysTabControl32", 0, tabProc, 0, 0);
     core.registerBuiltin("SysListView32", w.CS_DBLCLKS, listProc, 0, 0);
     tree.register();
+    headers.register();
 }
 
 // HELPERS
@@ -115,7 +117,7 @@ pub fn textOut(t: []const u8, p: usize, room: i32, ansi: bool) void {
     _ = w.toWide(t, out[0..@intCast(room)]);
 }
 
-fn chevron(c: *gdi.Canvas, cx: i32, cy: i32, up: bool, color: u32) void {
+pub fn chevron(c: *gdi.Canvas, cx: i32, cy: i32, up: bool, color: u32) void {
     const s = core.scale();
     const h: f32 = @floatFromInt(s.px(3));
     const fx: f32 = @as(f32, @floatFromInt(cx)) + 0.5;
@@ -1136,13 +1138,14 @@ fn tabProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
     return 0;
 }
 
-// LIST VIEW: report (columns with a header) and list
+// LIST VIEW: report (columns under a header, SysHeader32) and list
 // (names in columns); selection by click, Ctrl, Shift and keys
 // (one with LVS_SINGLESEL), the wheel scrolls; LVN_ITEMCHANGED,
-// NM_CLICK, NM_DBLCLK, NM_RETURN, LVN_COLUMNCLICK. Extended styles:
-// grid lines, check boxes (state images 1 and 2), full row
-// selection, hot items (underlined, selected by hovering:
-// LVS_EX_TRACKSELECT) and activation by one or two clicks
+// NM_CLICK, NM_DBLCLK, NM_RETURN, LVN_COLUMNCLICK, NM_CUSTOMDRAW.
+// Extended styles: grid lines, check boxes (state images 1 and 2),
+// full row selection, hot items (underlined, selected by hovering:
+// LVS_EX_TRACKSELECT) and activation by one or two clicks. Owner data
+// lists (LVS_OWNERDATA) keep no items: their selection as ranges
 
 const LVS_REPORT = 1;
 const LVS_SMALLICON = 2;
@@ -1152,6 +1155,7 @@ const LVS_SINGLESEL = 4;
 const LVS_SHOWSELALWAYS = 8;
 const LVS_OWNERDATA = 0x1000;
 const LVS_NOCOLUMNHEADER = 0x4000;
+const LVS_NOSORTHEADER = 0x8000;
 const LVM_GETBKCOLOR = 0x1000;
 const LVM_SETIMAGELIST = 0x1003;
 const LVM_GETITEMRECT = 0x100E;
@@ -1162,7 +1166,10 @@ const LVM_GETEDITCONTROL = 0x1018;
 const LVM_DELETECOLUMN = 0x101C;
 const LVM_GETHEADER = 0x101F;
 const LVM_GETCOUNTPERPAGE = 0x1028;
+const LVM_GETORIGIN = 0x1029;
 const LVM_SETITEMCOUNT = 0x102F;
+const LVM_GETSUBITEMRECT = 0x1038;
+const LVM_SUBITEMHITTEST = 0x1039;
 const LVM_SETCOLUMNORDERARRAY = 0x103A;
 const LVM_GETCOLUMNORDERARRAY = 0x103B;
 const LVM_GETSELECTIONMARK = 0x1042;
@@ -1243,12 +1250,22 @@ const LVCF_WIDTH = 2;
 const LVCF_TEXT = 4;
 const LVCFMT_RIGHT = 1;
 const LVCFMT_CENTER = 2;
+const LVIR_BOUNDS = 0;
+const LVIR_ICON = 1;
+const LVIR_LABEL = 2;
+const LVIR_SELECTBOUNDS = 3;
+const LVHT_NOWHERE = 0x1;
+const LVHT_ONITEMICON = 0x2;
+const LVHT_ONITEMLABEL = 0x4;
+const LVHT_ONITEMSTATEICON = 0x8;
 const LVN_ITEMCHANGED: i32 = -101;
 const LVN_DELETEITEM: i32 = -103;
 const LVN_DELETEALLITEMS: i32 = -104;
 const LVN_BEGINDRAG: i32 = -109;
 const LVN_BEGINRDRAG: i32 = -111;
 const LVN_COLUMNCLICK: i32 = -108;
+const LVN_ODSTATECHANGED: i32 = -115;
+const LVN_ODFINDITEMW: i32 = -179;
 const NM_CLICK: i32 = -2;
 const NM_DBLCLK: i32 = -3;
 const NM_RETURN: i32 = -4;
@@ -1264,6 +1281,9 @@ const LVITEMFULL = extern struct { mask: u32, iItem: i32, iSubItem: i32, state: 
 const NMLVDISPINFO = extern struct { hdr: NMHDR, item: LVITEMFULL };
 const NMLISTVIEW = extern struct { hdr: NMHDR, iItem: i32, iSubItem: i32, uNewState: u32, uOldState: u32, uChanged: u32, ptAction: w.POINT, lParam: isize };
 const NMITEMACTIVATE = extern struct { hdr: NMHDR, iItem: i32, iSubItem: i32, uNewState: u32, uOldState: u32, uChanged: u32, ptAction: w.POINT, lParam: isize, uKeyFlags: u32 };
+const NMLVODSTATECHANGE = extern struct { hdr: NMHDR, iFrom: i32, iTo: i32, uNewState: u32, uOldState: u32 };
+const NMLVFINDITEM = extern struct { hdr: NMHDR, iStart: i32, lvfi: LVFINDINFO };
+const LVHITTESTINFO = extern struct { pt: w.POINT, flags: u32, iItem: i32, iSubItem: i32, iGroup: i32 };
 const PFNLVCOMPARE = *const fn (isize, isize, isize) callconv(cc) i32;
 
 const Column = struct { text: []u8, width: i32, fmt: i32 };
@@ -1288,28 +1308,106 @@ const Row = struct {
     }
 };
 
+// Owner data selection: sorted ranges [from, to) with gaps between
+const Ranges = struct {
+    list: std.ArrayListUnmanaged([2]usize) = .empty,
+
+    fn has(r: *const Ranges, i: usize) bool {
+        var lo: usize = 0;
+        var hi = r.list.items.len;
+        while (lo < hi) {
+            const mid = (lo + hi) / 2;
+            const g = r.list.items[mid];
+            if (i < g[0]) hi = mid else if (i >= g[1]) lo = mid + 1 else return true;
+        }
+        return false;
+    }
+
+    fn total(r: *const Ranges) usize {
+        var n: usize = 0;
+        for (r.list.items) |g| n += g[1] - g[0];
+        return n;
+    }
+
+    // The first one at or after i
+    fn next(r: *const Ranges, i: usize) ?usize {
+        for (r.list.items) |g| if (g[1] > i) return @max(g[0], i);
+        return null;
+    }
+
+    fn set(r: *Ranges, from: usize, to: usize, on: bool) void {
+        if (from >= to) return;
+        var out: std.ArrayListUnmanaged([2]usize) = .empty;
+        // the parts outside from..to kept (those before it first),
+        // from..to put after the ones before it:
+        var before: usize = 0;
+        for (r.list.items) |g| {
+            if (g[0] < from) {
+                out.append(a, .{ g[0], @min(g[1], from) }) catch {};
+                before = out.items.len;
+            }
+            if (g[1] > to) out.append(a, .{ @max(g[0], to), g[1] }) catch {};
+        }
+        if (on) out.insert(a, before, .{ from, to }) catch {};
+        r.list.deinit(a);
+        r.list = out;
+        r.merge();
+    }
+
+    // Neighbors that touch become one
+    fn merge(r: *Ranges) void {
+        var k: usize = 0;
+        for (r.list.items) |g| {
+            if (g[0] >= g[1]) continue;
+            if (k > 0 and r.list.items[k - 1][1] >= g[0]) {
+                r.list.items[k - 1][1] = @max(r.list.items[k - 1][1], g[1]);
+            } else {
+                r.list.items[k] = g;
+                k += 1;
+            }
+        }
+        r.list.shrinkRetainingCapacity(k);
+    }
+
+    // Item i gone: the ones after it a place back
+    fn remove(r: *Ranges, i: usize) void {
+        for (r.list.items) |*g| {
+            if (g[0] > i) g[0] -= 1;
+            if (g[1] > i) g[1] -= 1;
+        }
+        r.merge();
+    }
+
+    fn clamp(r: *Ranges, n: usize) void {
+        for (r.list.items) |*g| g[1] = @min(g[1], n);
+        r.merge();
+    }
+};
+
 const List = struct {
     cols: std.ArrayListUnmanaged(Column) = .empty,
     rows: std.ArrayListUnmanaged(Row) = .empty,
     top: usize = 0,
     anchor: usize = 0,
-    hot_col: isize = -1,
     images: [3]usize = .{ 0, 0, 0 }, // LVM_SETIMAGELIST's: normal, small, state
-    sizing: ?usize = null, // the column whose right edge is dragged
-    sizing_from: i32 = 0, // where the drag started, the width then
-    sizing_width: i32 = 0,
     ex: u32 = 0, // LVM_SETEXTENDEDLISTVIEWSTYLE's
     hot: ?usize = null, // the item under the mouse (hot tracking)
     hover: i32 = -1, // LVM_SETHOVERTIME's (-1: the default)
     // an item pressed (left or right button): a drag once the mouse
     // goes far enough (LVN_BEGINDRAG, LVN_BEGINRDRAG)
     press: ?struct { item: usize, x: i32, y: i32, right: bool } = null,
+    hdr: HWND = 0, // the header (report view)
+    // owner data: the count, the selection, and the focus
+    count: usize = 0,
+    sel: Ranges = .{},
+    focus: ?usize = null,
 
     fn deinit(l: *List) void {
         for (l.cols.items) |c| a.free(c.text);
         l.cols.deinit(a);
         for (l.rows.items) |*r| r.free();
         l.rows.deinit(a);
+        l.sel.list.deinit(a);
     }
 };
 
@@ -1317,8 +1415,42 @@ fn mode(x: *const Wnd) u32 {
     return x.style & LVS_TYPEMASK;
 }
 
+fn ownerData(x: *const Wnd) bool {
+    return x.style & LVS_OWNERDATA != 0;
+}
+
+fn itemCount(x: *const Wnd, l: *const List) usize {
+    return if (ownerData(x)) l.count else l.rows.items.len;
+}
+
+fn stateOf(x: *const Wnd, l: *const List, i: usize) u32 {
+    if (!ownerData(x)) return l.rows.items[i].state;
+    var s: u32 = 0;
+    if (l.sel.has(i)) s |= LVIS_SELECTED;
+    if (l.focus == i) s |= LVIS_FOCUSED;
+    return s;
+}
+
+fn paramOf(x: *const Wnd, l: *const List, i: usize) isize {
+    return if (ownerData(x)) 0 else l.rows.items[i].param;
+}
+
+fn headerShown(x: *const Wnd) bool {
+    return mode(x) == LVS_REPORT and x.style & LVS_NOCOLUMNHEADER == 0;
+}
+
 fn header(x: *const Wnd) i32 {
-    return if (mode(x) == LVS_REPORT and x.style & LVS_NOCOLUMNHEADER == 0) core.rowHeightOf(x) + core.scale().px(8) else 0;
+    return if (headerShown(x)) core.rowHeightOf(x) + core.scale().px(8) else 0;
+}
+
+// The frame (WS_BORDER, WS_EX_CLIENTEDGE) inside the client area
+fn edgeW(x: *const Wnd) i32 {
+    return if (x.style & w.WS_BORDER != 0 or x.ex & 0x200 != 0) core.scale().line(1) else 0;
+}
+
+// Report view: the columns start inside the frame, as the header
+fn colLeft(x: *const Wnd) i32 {
+    return edgeW(x);
 }
 
 fn lrow(x: *const Wnd) i32 {
@@ -1333,13 +1465,72 @@ fn listColW(x: *Wnd, l: *List) i32 {
     m += stateW(l);
     var buf: [512]u8 = undefined;
     // the first rows' (a long owner data list isn't asked whole):
-    for (0..@min(l.rows.items.len, 2000)) |i| m = @max(m, f.measure(textOf(x, l, i, 0, &buf)));
+    for (0..@min(itemCount(x, l), 2000)) |i| m = @max(m, f.measure(textOf(x, l, i, 0, &buf)));
     return m + core.scale().px(24);
 }
 
 fn rowsShown(x: *Wnd) usize {
     const h = x.clientRect().height() - header(x);
     return @intCast(@max(1, @divFloor(h, lrow(x))));
+}
+
+// THE HEADER: a SysHeader32 child at the top, its items the columns;
+// its notifications go on to the parent
+
+fn placeHeader(x: *Wnd, l: *List) void {
+    if (l.hdr == 0) return;
+    const e = edgeW(x);
+    if (headerShown(x)) {
+        _ = core.MoveWindow(l.hdr, e, e, x.clientRect().width() - 2 * e, header(x) - e, 1);
+        _ = core.ShowWindow(l.hdr, w.SW_SHOW);
+    } else _ = core.ShowWindow(l.hdr, w.SW_HIDE);
+}
+
+fn makeHeader(x: *Wnd, l: *List) void {
+    var st: u32 = w.WS_CHILD | headers.HDS_FULLDRAG | headers.HDS_HOTTRACK;
+    if (x.style & LVS_NOSORTHEADER == 0) st |= headers.HDS_BUTTONS;
+    l.hdr = core.create(0, @intFromPtr("SysHeader32"), "", st, 0, 0, 0, 0, x.hwnd, 0, 0, 0, true);
+    if (l.hdr != 0 and x.hfont != 0) _ = core.SendMessageW(l.hdr, w.WM_SETFONT, x.hfont, 0);
+    placeHeader(x, l);
+}
+
+fn hdrSend(l: *List, msg: UINT, wp: WPARAM, item: *headers.HDITEM) LRESULT {
+    if (l.hdr == 0) return 0;
+    return core.SendMessageW(l.hdr, msg, wp, @bitCast(@intFromPtr(item)));
+}
+
+// Column width i from the header
+fn syncWidth(l: *List, i: usize) void {
+    if (l.hdr == 0 or i >= l.cols.items.len) return;
+    var it: headers.HDITEM = .{ .mask = headers.HDI_WIDTH };
+    if (hdrSend(l, headers.HDM_GETITEMW, i, &it) != 0) l.cols.items[i].width = it.cxy;
+}
+
+fn setWidth(x: *Wnd, l: *List, i: usize, width: i32) void {
+    l.cols.items[i].width = width;
+    var it: headers.HDITEM = .{ .mask = headers.HDI_WIDTH, .cxy = width };
+    _ = hdrSend(l, headers.HDM_SETITEMW, i, &it);
+    syncWidth(l, i);
+    inval(x);
+}
+
+// A header notification: the list part, then the parent
+fn fromHeader(x: *Wnd, l: *List, wp: WPARAM, lp: LPARAM) LRESULT {
+    const nm: *const extern struct { hdr: NMHDR, iItem: i32 } = @ptrFromInt(@as(usize, @bitCast(lp)));
+    const code: i32 = @bitCast(nm.hdr.code);
+    const i: usize = @intCast(@max(0, nm.iItem));
+    switch (code) {
+        headers.HDN_ITEMCLICKW => notifyItem(x, LVN_COLUMNCLICK, -1, nm.iItem, 0, 0),
+        headers.HDN_DIVIDERDBLCLICKW => if (i < l.cols.items.len) setWidth(x, l, i, autoWidth(x, l, i, false)),
+        else => {},
+    }
+    if (core.wndOf(x.hwnd) == null) return 0;
+    const r = if (x.parent) |p| core.send(p, WM_NOTIFY, wp, lp) else 0;
+    if (code == headers.HDN_ITEMCHANGEDW or code == headers.HDN_ENDTRACKW) {
+        syncWidth(l, i);
+        inval(x);
+    }
+    return r;
 }
 
 // EXTENDED STYLES
@@ -1352,8 +1543,8 @@ fn tracksHot(l: *const List) bool {
     return activates(l) or l.ex & LVS_EX_TRACKSELECT != 0;
 }
 
-fn checkIndex(r: *const Row) u32 {
-    return (r.state & LVIS_STATEIMAGEMASK) >> 12;
+fn checkIndex(st: u32) u32 {
+    return (st & LVIS_STATEIMAGEMASK) >> 12;
 }
 
 // The state picture's room before the item's own (check boxes, or
@@ -1382,11 +1573,12 @@ fn stateRect(x: *Wnd, l: *List, i: usize) ?Rect {
 fn drawState(d: *Draw, x: *Wnd, l: *List, i: usize, box: Rect, clip: Rect) void {
     const th = core.themeOf(x);
     const s = d.s;
-    const k = checkIndex(&l.rows.items[i]);
+    const k = checkIndex(stateOf(x, l, i));
     if (l.ex & LVS_EX_CHECKBOXES == 0) {
         if (k > 0) drawClipped(d, clip, l.images[LVSIL_STATE], @intCast(k - 1), box.left, box.top);
         return;
     }
+    if (ownerData(x)) return;
     const rad: f32 = @floatFromInt(s.px(3));
     d.canvas.fillRound(d.r(box), rad, th.face);
     d.canvas.frameRound(d.r(box), rad, @floatFromInt(s.line(1)), th.border);
@@ -1412,7 +1604,7 @@ fn toggleCheck(x: *Wnd, l: *List, i: usize, on: bool) void {
 fn rowPart(x: *Wnd, l: *List, ir: Rect) Rect {
     if (mode(x) != LVS_REPORT or l.ex & LVS_EX_FULLROWSELECT != 0 or l.cols.items.len == 0) return ir;
     var r = ir;
-    r.right = @min(r.right, r.left + l.cols.items[0].width);
+    r.right = @min(r.right, colLeft(x) + l.cols.items[0].width);
     return r;
 }
 
@@ -1479,6 +1671,30 @@ fn gridRows(x: *Wnd, g: Grid) usize {
     return @intCast(@max(1, @divFloor(x.clientRect().height(), g.ch)));
 }
 
+fn colsShown(x: *Wnd, l: *List) usize {
+    return @intCast(@max(1, @divFloor(x.clientRect().width(), listColW(x, l))));
+}
+
+// The items that may be shown: from the top, as many as fit
+fn shownRange(x: *Wnd, l: *List) [2]usize {
+    const n = itemCount(x, l);
+    const first = @min(l.top, n);
+    const room: usize = if (grid(x, l)) |g|
+        g.per * (gridRows(x, g) + 1)
+    else if (mode(x) == LVS_REPORT)
+        rowsShown(x) + 1
+    else
+        rowsShown(x) * (colsShown(x, l) + 1);
+    return .{ first, @min(n, first + room) };
+}
+
+// Report view: the row of item i, shown or not
+fn reportRow(x: *Wnd, l: *List, i: usize) Rect {
+    const r = x.clientRect();
+    const k = @as(i64, @intCast(i)) - @as(i64, @intCast(l.top));
+    return Rect.xywh(r.left, r.top + header(x) + @as(i32, @intCast(std.math.clamp(k, -0x10000, 0x10000))) * lrow(x), r.width(), lrow(x));
+}
+
 // Where item i is (client coordinates), if shown
 fn itemRect(x: *Wnd, l: *List, i: usize) ?Rect {
     const r = x.clientRect();
@@ -1501,42 +1717,129 @@ fn itemRect(x: *Wnd, l: *List, i: usize) ?Rect {
         return Rect.xywh(xx, r.top + @as(i32, @intCast(i % per)) * lrow(x), cw, lrow(x));
     }
     if (i < l.top or i >= l.top + per) return null;
-    return Rect.xywh(r.left, r.top + header(x) + @as(i32, @intCast(i - l.top)) * lrow(x), r.width(), lrow(x));
+    return reportRow(x, l, i);
 }
 
 fn listHit(x: *Wnd, l: *List, px_: i32, py_: i32) ?usize {
-    for (l.rows.items, 0..) |_, i| {
+    const range = shownRange(x, l);
+    for (range[0]..range[1]) |i| {
         if (itemRect(x, l, i)) |r| if (r.contains(px_, py_)) return i;
     }
     return null;
 }
 
-fn setState(x: *Wnd, l: *List, i: usize, new: u32, mask: u32) void {
-    const r = &l.rows.items[i];
-    const old = r.state;
-    r.state = (old & ~mask) | (new & mask);
-    if (r.state == old) return;
-    var nm: NMLISTVIEW = .{ .hdr = undefined, .iItem = @intCast(i), .iSubItem = 0, .uNewState = r.state, .uOldState = old, .uChanged = LVIF_STATE, .ptAction = .{}, .lParam = r.param };
+// REPORT VIEW PARTS: columns, cells, and item pieces
+
+fn colX(x: *const Wnd, l: *const List, k: usize) i32 {
+    var cx = colLeft(x);
+    for (l.cols.items[0..@min(k, l.cols.items.len)]) |c| cx += c.width;
+    return cx;
+}
+
+fn colAt(x: *const Wnd, l: *const List, px_: i32) ?usize {
+    var cx = colLeft(x);
+    for (l.cols.items, 0..) |c, i| {
+        if (px_ >= cx and px_ < cx + c.width) return i;
+        cx += c.width;
+    }
+    return null;
+}
+
+// Cell k in the row (k 0: with the icon and state picture)
+fn cellRect(x: *const Wnd, l: *const List, row: Rect, k: usize) Rect {
+    const left = colX(x, l, k);
+    const width = if (k < l.cols.items.len) l.cols.items[k].width else 0;
+    return .{ .left = left, .top = row.top, .right = left + width, .bottom = row.bottom };
+}
+
+// Pieces for LVM_GETITEMRECT and LVM_GETSUBITEMRECT (LVIR_*)
+fn partRect(x: *Wnd, l: *List, i: usize, sub: usize, code: i32) ?Rect {
+    if (mode(x) != LVS_REPORT) {
+        const ir = itemRect(x, l, i) orelse return null;
+        return ir;
+    }
+    const row = reportRow(x, l, i);
+    const s = core.scale();
+    const small = l.images[LVSIL_SMALL] != 0;
+    const isz: i32 = if (small) iconSize(l, false) else 0;
+    if (sub > 0) {
+        if (sub >= l.cols.items.len) return null;
+        const cell = cellRect(x, l, row, sub);
+        return switch (code) {
+            LVIR_ICON => .{ .left = cell.left, .top = cell.top, .right = cell.left, .bottom = cell.bottom },
+            else => cell,
+        };
+    }
+    var bounds = row;
+    bounds.left = colLeft(x);
+    bounds.right = colX(x, l, l.cols.items.len);
+    const first = cellRect(x, l, row, 0);
+    const icon_l = first.left + stateW(l) + (if (small) s.px(6) else 0);
+    const icon = Rect{ .left = icon_l, .top = row.top, .right = icon_l + isz, .bottom = row.bottom };
+    const label = Rect{ .left = if (small) icon.right + s.px(4) else icon.right, .top = row.top, .right = @max(icon.right, first.right), .bottom = row.bottom };
+    return switch (code) {
+        LVIR_ICON => icon,
+        LVIR_LABEL => label,
+        LVIR_SELECTBOUNDS => if (l.ex & LVS_EX_FULLROWSELECT != 0) bounds else .{ .left = icon.left, .top = row.top, .right = label.right, .bottom = row.bottom },
+        else => bounds,
+    };
+}
+
+// SELECTION AND FOCUS
+
+fn notifyChanged(x: *Wnd, i: i32, new: u32, old: u32, param: isize) void {
+    var nm: NMLISTVIEW = .{ .hdr = undefined, .iItem = i, .iSubItem = 0, .uNewState = new, .uOldState = old, .uChanged = LVIF_STATE, .ptAction = .{}, .lParam = param };
     _ = notifyCode(x, &nm.hdr, LVN_ITEMCHANGED);
+}
+
+fn setState(x: *Wnd, l: *List, i: usize, new: u32, mask: u32) void {
+    const old = stateOf(x, l, i);
+    const now = (old & ~mask) | (new & mask);
+    if (now == old) return;
+    if (ownerData(x)) {
+        if ((now ^ old) & LVIS_SELECTED != 0) l.sel.set(i, i + 1, now & LVIS_SELECTED != 0);
+        if ((now ^ old) & LVIS_FOCUSED != 0) l.focus = if (now & LVIS_FOCUSED != 0) i else null;
+    } else l.rows.items[i].state = now;
+    notifyChanged(x, @intCast(i), now, old, paramOf(x, l, i));
+}
+
+// All items selected or none (owner data: one notification, item -1)
+fn selectAll(x: *Wnd, l: *List, on: bool) void {
+    const n = itemCount(x, l);
+    if (!ownerData(x)) {
+        for (0..n) |k| setState(x, l, k, if (on) LVIS_SELECTED else 0, LVIS_SELECTED);
+        return;
+    }
+    const had = l.sel.total();
+    if ((on and had == n) or (!on and had == 0)) return;
+    l.sel.list.clearRetainingCapacity();
+    if (on) l.sel.set(0, n, true);
+    notifyChanged(x, -1, if (on) LVIS_SELECTED else 0, if (on) 0 else LVIS_SELECTED, 0);
 }
 
 fn clickRow(x: *Wnd, l: *List, i: usize, ct: bool, sh: bool) void {
     const single = x.style & LVS_SINGLESEL != 0;
-    for (l.rows.items, 0..) |r, k| {
-        if (r.state & LVIS_FOCUSED != 0 and k != i) setState(x, l, k, 0, LVIS_FOCUSED);
-    }
+    const n = itemCount(x, l);
+    if (focused(x, l)) |f| if (f != i) setState(x, l, f, 0, LVIS_FOCUSED);
     if (!single and sh) {
         const lo = @min(l.anchor, i);
         const hi = @max(l.anchor, i);
-        for (l.rows.items, 0..) |_, k| {
+        if (ownerData(x)) {
+            if (!ct) selectAll(x, l, false);
+            l.sel.set(lo, hi + 1, true);
+            var nm: NMLVODSTATECHANGE = .{ .hdr = undefined, .iFrom = @intCast(lo), .iTo = @intCast(hi), .uNewState = LVIS_SELECTED, .uOldState = 0 };
+            _ = notifyCode(x, &nm.hdr, LVN_ODSTATECHANGED);
+        } else for (0..n) |k| {
             const inside = k >= lo and k <= hi;
             if (!ct or inside) setState(x, l, k, if (inside) LVIS_SELECTED else 0, LVIS_SELECTED);
         }
     } else if (!single and ct) {
-        setState(x, l, i, l.rows.items[i].state ^ LVIS_SELECTED, LVIS_SELECTED);
+        setState(x, l, i, stateOf(x, l, i) ^ LVIS_SELECTED, LVIS_SELECTED);
         l.anchor = i;
     } else {
-        for (l.rows.items, 0..) |_, k| {
+        if (ownerData(x)) {
+            if (l.sel.total() != @intFromBool(l.sel.has(i))) selectAll(x, l, false);
+        } else for (0..n) |k| {
             if (k != i) setState(x, l, k, 0, LVIS_SELECTED);
         }
         setState(x, l, i, LVIS_SELECTED, LVIS_SELECTED);
@@ -1562,7 +1865,7 @@ fn ensureVisible(x: *Wnd, l: *List, i: usize) void {
         if (i < l.top) l.top = i;
         if (i >= l.top + per) l.top = i + 1 - per;
     } else {
-        const cols_shown: usize = @intCast(@max(1, @divFloor(x.clientRect().width(), listColW(x, l))));
+        const cols_shown = colsShown(x, l);
         const col = i / per;
         const first = l.top / per;
         if (col < first) l.top = col * per;
@@ -1572,7 +1875,7 @@ fn ensureVisible(x: *Wnd, l: *List, i: usize) void {
 
 // The window's bar as the list scrolls: rows (report), else columns
 fn syncBar(x: *Wnd, l: *List) void {
-    const n = l.rows.items.len;
+    const n = itemCount(x, l);
     const per = rowsShown(x);
     var si: w.SCROLLINFO = .{ .cbSize = @sizeOf(w.SCROLLINFO), .fMask = 1 | 2 | 4, .nMin = 0, .nMax = 0, .nPage = 0, .nPos = 0, .nTrackPos = 0 };
     // the bar the view doesn't use: nothing to scroll:
@@ -1598,16 +1901,15 @@ fn syncBar(x: *Wnd, l: *List) void {
     } else {
         _ = scroll.SetScrollInfo(x.hwnd, scroll.SB_VERT, &none, 1);
         const cols = (n + per - 1) / per;
-        const shown_cols: usize = @intCast(@max(1, @divFloor(x.clientRect().width(), listColW(x, l))));
         si.nMax = @as(i32, @intCast(cols)) - 1;
-        si.nPage = @intCast(shown_cols);
+        si.nPage = @intCast(colsShown(x, l));
         si.nPos = @intCast(l.top / per);
         _ = scroll.SetScrollInfo(x.hwnd, scroll.SB_HORZ, &si, 1);
     }
 }
 
 fn listScroll(x: *Wnd, l: *List, code: usize, track: i32) void {
-    const n = l.rows.items.len;
+    const n = itemCount(x, l);
     if (grid(x, l)) |g| {
         const rows = (n + g.per - 1) / g.per;
         const shown = gridRows(x, g);
@@ -1631,7 +1933,7 @@ fn listScroll(x: *Wnd, l: *List, code: usize, track: i32) void {
     const report = mode(x) == LVS_REPORT;
     // in rows (report) or columns:
     const unit: usize = if (report) 1 else per;
-    const page: usize = if (report) per else per * @as(usize, @intCast(@max(1, @divFloor(x.clientRect().width(), listColW(x, l)))));
+    const page: usize = if (report) per else per * colsShown(x, l);
     switch (code) {
         0 => l.top -|= unit,
         1 => l.top += unit,
@@ -1647,11 +1949,94 @@ fn listScroll(x: *Wnd, l: *List, code: usize, track: i32) void {
     inval(x);
 }
 
-fn focused(l: *List) ?usize {
+fn focused(x: *const Wnd, l: *const List) ?usize {
+    if (ownerData(x)) return l.focus;
     for (l.rows.items, 0..) |r, i| {
         if (r.state & LVIS_FOCUSED != 0) return i;
     }
     return null;
+}
+
+// CUSTOM DRAW (NM_CUSTOMDRAW): parent colors and font for the
+// whole list, an item or (report view) a cell, or its own drawing
+
+const NM_CUSTOMDRAW: i32 = -12;
+const CDDS_PREPAINT: u32 = 0x1;
+const CDDS_POSTPAINT: u32 = 0x2;
+const CDDS_ITEM: u32 = 0x10000;
+const CDDS_SUBITEM: u32 = 0x20000;
+const CDRF_NEWFONT: LRESULT = 0x2;
+const CDRF_SKIPDEFAULT: LRESULT = 0x4;
+const CDRF_NOTIFYPOSTPAINT: LRESULT = 0x10;
+const CDRF_NOTIFYITEMDRAW: LRESULT = 0x20;
+const CDIS_SELECTED: u32 = 0x1;
+const CDIS_FOCUS: u32 = 0x10;
+const CDIS_HOT: u32 = 0x40;
+const CLR_NONE: u32 = 0xFFFFFFFF;
+const CLR_DEFAULT: u32 = 0xFF000000;
+
+const NMCUSTOMDRAW = extern struct { hdr: NMHDR, dwDrawStage: u32, hdc: w.HDC, rc: w.RECT, dwItemSpec: usize, uItemState: u32, lItemlParam: isize };
+const NMLVCUSTOMDRAW = extern struct {
+    nmcd: NMCUSTOMDRAW,
+    clrText: u32,
+    clrTextBk: u32,
+    iSubItem: i32 = 0,
+    dwItemType: u32 = 0,
+    clrFace: u32 = 0,
+    iIconEffect: i32 = 0,
+    iIconPhase: i32 = 0,
+    iPartId: i32 = 0,
+    iStateId: i32 = 0,
+    rcText: w.RECT = .{ .left = 0, .top = 0, .right = 0, .bottom = 0 },
+    uAlign: u32 = 0,
+};
+
+// What the parent asked for an item or cell: its font and colors
+const Look = struct {
+    font: *gdi.Font,
+    text: ?u32 = null,
+    back: ?u32 = null,
+    selected: bool,
+    skip: bool = false,
+    asked: LRESULT = 0,
+};
+
+const Custom = struct {
+    dc: w.HDC,
+    font: w.HANDLE, // the list font, selected before each question
+    asked: LRESULT = 0,
+
+    fn ask(cd: *const Custom, x: *Wnd, stage: u32, i: usize, sub: i32, r: Rect, st: u32, param: isize, look: *Look, dflt_text: u32, dflt_back: u32) void {
+        _ = core.gdi_t.SelectObject(cd.dc, cd.font);
+        var nm: NMLVCUSTOMDRAW = .{
+            .nmcd = .{ .hdr = undefined, .dwDrawStage = stage, .hdc = cd.dc, .rc = r, .dwItemSpec = i, .uItemState = st, .lItemlParam = param },
+            .clrText = w.colorref(dflt_text),
+            .clrTextBk = w.colorref(dflt_back),
+            .iSubItem = sub,
+        };
+        look.asked = notifyCode(x, &nm.nmcd.hdr, NM_CUSTOMDRAW);
+        look.skip = look.asked & CDRF_SKIPDEFAULT != 0;
+        if (look.asked & CDRF_NEWFONT != 0) {
+            const hf = core.gdi_t.GetCurrentObject(cd.dc, 6); // OBJ_FONT
+            if (core.fontOfHandle(hf, core.theme.text_weight)) |f| look.font = f;
+        }
+        look.selected = nm.nmcd.uItemState & CDIS_SELECTED != 0;
+        if (nm.clrText != w.colorref(dflt_text) and nm.clrText != CLR_DEFAULT) look.text = rgbOf(nm.clrText);
+        if (nm.clrTextBk != w.colorref(dflt_back) and nm.clrTextBk != CLR_NONE and nm.clrTextBk != CLR_DEFAULT) look.back = rgbOf(nm.clrTextBk);
+    }
+
+    fn post(cd: *const Custom, x: *Wnd, stage: u32, i: usize, r: Rect, param: isize) void {
+        var nm: NMLVCUSTOMDRAW = .{
+            .nmcd = .{ .hdr = undefined, .dwDrawStage = stage, .hdc = cd.dc, .rc = r, .dwItemSpec = i, .uItemState = 0, .lItemlParam = param },
+            .clrText = 0,
+            .clrTextBk = 0,
+        };
+        _ = notifyCode(x, &nm.nmcd.hdr, NM_CUSTOMDRAW);
+    }
+};
+
+fn rgbOf(c: u32) u32 {
+    return (c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16 & 0xFF);
 }
 
 fn paintList(x: *Wnd, l: *List) void {
@@ -1661,54 +2046,67 @@ fn paintList(x: *Wnd, l: *List) void {
     const th = core.themeOf(x);
     const s = d.s;
     const r = x.clientRect();
-    d.canvas.fill(d.r(r), th.list);
+    const hh = header(x);
+    // under the header: the header child's:
+    d.canvas.fill(d.r(.{ .left = r.left, .top = r.top + hh, .right = r.right, .bottom = r.bottom }), th.list);
     // WS_BORDER, WS_EX_CLIENTEDGE: a frame, over the rows (last):
-    defer if (x.style & w.WS_BORDER != 0 or x.ex & 0x200 != 0) d.canvas.frame(d.r(r), s.line(1), th.border);
+    defer if (edgeW(x) > 0) d.canvas.frame(d.r(r), s.line(1), th.border);
     const f = core.fontOf(x, core.theme.text_weight) orelse return;
     const has_focus = core.focus == x;
-    const hh = header(x);
-    if (hh > 0) {
-        const hr = Rect.xywh(r.left, r.top, r.width(), hh);
-        d.canvas.fill(d.r(hr), th.background);
-        d.canvas.fill(d.r(.{ .left = hr.left, .top = hr.bottom - s.line(1), .right = hr.right, .bottom = hr.bottom }), th.border);
-        var cx = r.left;
-        for (l.cols.items, 0..) |c, i| {
-            const cr = Rect.xywh(cx, hr.top, c.width, hh);
-            if (l.hot_col == @as(isize, @intCast(i))) d.canvas.fill(d.r(cr), th.face_hover);
-            // in the list's font, aligned as the column (LVCFMT_*):
-            const tw = f.measure(c.text);
-            const tx = switch (c.fmt & 3) {
-                LVCFMT_RIGHT => cr.right - s.px(6) - tw,
-                LVCFMT_CENTER => cr.left + @divFloor(cr.width() - tw, 2),
-                else => cr.left + s.px(6),
-            };
-            textMid(&d, f, cr.intersect(hr), tx, c.text, th.text);
-            d.canvas.fill(d.r(.{ .left = cr.right - s.line(1), .top = cr.top + s.px(5), .right = cr.right, .bottom = cr.bottom - s.px(5) }), th.border);
-            cx += c.width;
-        }
-    }
+    const dc = core.drawDc(x, &d);
+    defer if (dc != 0) {
+        _ = core.ReleaseDC(x.hwnd, dc);
+    };
+    const cd: Custom = .{ .dc = dc, .font = if (x.hfont != 0) x.hfont else core.gdi_t.GetStockObject(w.DEFAULT_GUI_FONT) };
+    var whole: Look = .{ .font = f, .selected = false };
+    if (dc != 0) cd.ask(x, CDDS_PREPAINT, 0, 0, r, 0, 0, &whole, th.text, th.list);
+    if (whole.skip) return;
     const sw = stateW(l);
-    for (l.rows.items, 0..) |*row, i| {
+    const range = shownRange(x, l);
+    for (range[0]..range[1]) |i| {
         const ir = itemRect(x, l, i) orelse continue;
-        const sel = row.state & LVIS_SELECTED != 0;
-        const show_sel = sel and (has_focus or x.style & LVS_SHOWSELALWAYS != 0);
+        const st = stateOf(x, l, i);
+        const param = paramOf(x, l, i);
         const hot = l.hot == i and tracksHot(l);
-        // hot items in the link colour, underlined as asked:
+        const item_st = (if (st & LVIS_SELECTED != 0) CDIS_SELECTED else 0) | (if (st & LVIS_FOCUSED != 0 and has_focus) CDIS_FOCUS else 0) | (if (hot) CDIS_HOT else 0);
+        var look: Look = .{ .font = f, .selected = st & LVIS_SELECTED != 0 };
+        if (dc != 0 and whole.asked & CDRF_NOTIFYITEMDRAW != 0) {
+            const br = if (mode(x) == LVS_REPORT) partRect(x, l, i, 0, LVIR_BOUNDS).? else ir;
+            cd.ask(x, CDDS_ITEM | CDDS_PREPAINT, i, 0, br, item_st, param, &look, th.text, th.list);
+            if (look.skip) continue;
+        }
+        const sel = look.selected;
+        const show_sel = sel and (has_focus or x.style & LVS_SHOWSELALWAYS != 0);
+        // hot items in the link color, underlined as asked:
         const under = activates(l) and l.ex & (if (hot) LVS_EX_UNDERLINEHOT else LVS_EX_UNDERLINECOLD) != 0;
-        const ink = if (show_sel and has_focus) th.selection_text else if (hot and activates(l)) th.focus else th.text;
+        const ink = if (show_sel and has_focus) th.selection_text else if (hot and activates(l)) th.focus else look.text orelse th.text;
+        const ink_sel = if (has_focus) th.selection_text else th.text;
         const part = rowPart(x, l, ir).inset(s.px(1));
         const rad: f32 = @floatFromInt(s.px(Theme.radius));
+        if (!show_sel) if (look.back) |b| d.canvas.fill(d.r(rowPart(x, l, ir)), b);
         if (show_sel) {
             d.canvas.fillRound(d.r(part), rad, if (has_focus) th.selection else gdi.mix(th.list, th.text, 40));
         } else if (hot) d.canvas.fillRound(d.r(part), rad, gdi.mix(th.list, th.text, 20));
-        if (row.state & LVIS_FOCUSED != 0 and has_focus and core.cues) d.canvas.frameRound(d.r(part), rad, @floatFromInt(s.line(1)), th.focus);
-        if (stateRect(x, l, i)) |box| drawState(&d, x, l, i, box, if (mode(x) == LVS_REPORT and l.cols.items.len > 0) Rect.xywh(r.left, ir.top, l.cols.items[0].width, ir.height()) else ir);
+        if (st & LVIS_FOCUSED != 0 and has_focus and core.cues) d.canvas.frameRound(d.r(part), rad, @floatFromInt(s.line(1)), th.focus);
+        if (stateRect(x, l, i)) |box| drawState(&d, x, l, i, box, if (mode(x) == LVS_REPORT and l.cols.items.len > 0) cellRect(x, l, ir, 0) else ir);
         const small = l.images[LVSIL_SMALL];
         const isz: i32 = if (small != 0) iconSize(l, false) else 0;
         if (mode(x) == LVS_REPORT) {
-            var cx = r.left;
             for (l.cols.items, 0..) |c, k| {
-                var cr = Rect{ .left = cx, .top = ir.top, .right = @min(cx + c.width, r.right), .bottom = ir.bottom };
+                const full = cellRect(x, l, ir, k);
+                var cr = full;
+                cr.right = @min(cr.right, r.right);
+                if (cr.left >= r.right) break;
+                // a cell asked of the parent (CDRF_NOTIFYSUBITEMDRAW), its
+                // default ink as drawn (later columns dimmed):
+                var cell = look;
+                if (dc != 0 and look.asked & CDRF_NOTIFYITEMDRAW != 0) {
+                    cd.ask(x, CDDS_ITEM | CDDS_SUBITEM | CDDS_PREPAINT, i, @intCast(k), full, item_st, param, &cell, look.text orelse if (k == 0) th.text else th.text_dim, look.back orelse th.list);
+                    if (cell.skip) continue;
+                    if (cell.text == null) cell.text = look.text;
+                    if (cell.back == null) cell.back = look.back;
+                }
+                if (!show_sel) if (cell.back) |b| d.canvas.fill(d.r(cr), b);
                 if (k == 0) cr.left += sw;
                 // the first column's picture, before its text:
                 if (k == 0 and small != 0) {
@@ -1717,28 +2115,30 @@ fn paintList(x: *Wnd, l: *List) void {
                 }
                 var tb: [512]u8 = undefined;
                 const t = textOf(x, l, i, k, &tb);
-                const tw = f.measure(t);
+                const cf = cell.font;
+                const tw = cf.measure(t);
                 const tx = switch (c.fmt & 3) {
                     LVCFMT_RIGHT => cr.right - s.px(6) - tw,
                     LVCFMT_CENTER => cr.left + @divFloor(cr.width() - tw, 2),
                     else => cr.left + s.px(6),
                 };
-                const tink = if (k == 0 or (show_sel and l.ex & LVS_EX_FULLROWSELECT != 0)) ink else th.text_dim;
-                textMid(&d, f, cr.inset(s.px(1)), tx, t, tink);
-                if (k == 0 and under) underline(&d, f, cr.inset(s.px(1)), tx, tw, tink);
-                cx += c.width;
+                const lit = show_sel and (k == 0 or l.ex & LVS_EX_FULLROWSELECT != 0);
+                const tink = if (lit) ink_sel else cell.text orelse if (k == 0) ink else th.text_dim;
+                textMid(&d, cf, cr.inset(s.px(1)), tx, t, tink);
+                if (k == 0 and under) underline(&d, cf, cr.inset(s.px(1)), tx, tw, tink);
             }
         } else if (mode(x) == LVS_ICON) {
-            // the picture over its name, both centred:
+            // the picture over its name, both centered:
             const big = l.images[LVSIL_NORMAL];
             const bsz = iconSize(l, true);
             drawClipped(&d, ir, big, imageOf(x, l, i), ir.left + @divFloor(ir.width() - bsz, 2), ir.top + s.px(4));
             var tb: [512]u8 = undefined;
             const t = textOf(x, l, i, 0, &tb);
+            const lf = look.font;
             const tr = Rect{ .left = ir.left + s.px(2), .top = ir.top + bsz + s.px(8), .right = ir.right - s.px(2), .bottom = ir.bottom };
-            const tw = @min(f.measure(t), tr.width());
-            d.text(f, tr.left + @divFloor(tr.width() - tw, 2), tr.top + f.ascent, t, ink, tr);
-            if (under) d.canvas.fill(d.r(Rect.xywh(tr.left + @divFloor(tr.width() - tw, 2), tr.top + f.ascent + s.line(1), tw, s.line(1))), ink);
+            const tw = @min(lf.measure(t), tr.width());
+            d.text(lf, tr.left + @divFloor(tr.width() - tw, 2), tr.top + lf.ascent, t, ink, tr);
+            if (under) d.canvas.fill(d.r(Rect.xywh(tr.left + @divFloor(tr.width() - tw, 2), tr.top + lf.ascent + s.line(1), tw, s.line(1))), ink);
         } else {
             var tl = ir.left + s.px(8) + sw;
             if (small != 0) {
@@ -1747,9 +2147,10 @@ fn paintList(x: *Wnd, l: *List) void {
             }
             var tb: [512]u8 = undefined;
             const t = textOf(x, l, i, 0, &tb);
-            textMid(&d, f, ir, tl, t, ink);
-            if (under) underline(&d, f, ir, tl, @min(f.measure(t), ir.right - tl), ink);
+            textMid(&d, look.font, ir, tl, t, ink);
+            if (under) underline(&d, look.font, ir, tl, @min(look.font.measure(t), ir.right - tl), ink);
         }
+        if (dc != 0 and look.asked & CDRF_NOTIFYPOSTPAINT != 0) cd.post(x, CDDS_ITEM | CDDS_POSTPAINT, i, ir, param);
     }
     // LVS_EX_GRIDLINES: under every row's place and at the columns'
     // edges, down to the bottom:
@@ -1758,13 +2159,14 @@ fn paintList(x: *Wnd, l: *List) void {
         const top = r.top + hh;
         var y = top + lrow(x) - one;
         while (y < r.bottom) : (y += lrow(x)) d.canvas.fill(d.r(Rect.xywh(r.left, y, r.width(), one)), th.border);
-        var cx = r.left;
+        var cx = colLeft(x);
         for (l.cols.items) |c| {
             cx += c.width;
             if (cx > r.right) break;
             d.canvas.fill(d.r(Rect.xywh(cx - one, top, one, r.bottom - top)), th.border);
         }
     }
+    if (dc != 0 and whole.asked & CDRF_NOTIFYPOSTPAINT != 0) cd.post(x, CDDS_POSTPAINT, 0, r, 0);
 }
 
 // A line under text at tx (as textMid placed it in r)
@@ -1792,26 +2194,6 @@ fn notifyItem(x: *Wnd, code: i32, item: isize, sub: i32, px_: i32, py_: i32) voi
     _ = notifyCode(x, &nm.hdr, code);
 }
 
-// The column whose right edge is at px_ (a few pixels either side)
-fn edgeAt(l: *List, px_: i32) ?usize {
-    const slack = core.scale().px(4);
-    var cx: i32 = 0;
-    for (l.cols.items, 0..) |c, i| {
-        cx += c.width;
-        if (px_ >= cx - slack and px_ <= cx + slack) return i;
-    }
-    return null;
-}
-
-fn colAt(l: *List, px_: i32) ?usize {
-    var cx: i32 = 0;
-    for (l.cols.items, 0..) |c, i| {
-        if (px_ >= cx and px_ < cx + c.width) return i;
-        cx += c.width;
-    }
-    return null;
-}
-
 // PICTURES: from COMCTL.ZDL's image lists (the program's copy)
 
 var comctl_t: ?*const zdos.comctl_api.Api = null;
@@ -1824,9 +2206,8 @@ pub fn comctl() ?*const zdos.comctl_api.Api {
 // Item i's picture: kept, or asked of the program
 // (I_IMAGECALLBACK, owner data)
 fn imageOf(x: *Wnd, l: *List, i: usize) i32 {
-    const row = &l.rows.items[i];
-    if (x.style & LVS_OWNERDATA == 0 and row.image != I_IMAGECALLBACK) return row.image;
-    var nm: NMLVDISPINFO = .{ .hdr = undefined, .item = .{ .mask = LVIF_IMAGE, .iItem = @intCast(i), .iSubItem = 0, .state = 0, .stateMask = 0, .pszText = 0, .cchTextMax = 0, .iImage = 0, .lParam = row.param } };
+    if (!ownerData(x) and l.rows.items[i].image != I_IMAGECALLBACK) return l.rows.items[i].image;
+    var nm: NMLVDISPINFO = .{ .hdr = undefined, .item = .{ .mask = LVIF_IMAGE, .iItem = @intCast(i), .iSubItem = 0, .state = 0, .stateMask = 0, .pszText = 0, .cchTextMax = 0, .iImage = 0, .lParam = paramOf(x, l, i) } };
     _ = notifyCode(x, &nm.hdr, LVN_GETDISPINFOW);
     return nm.item.iImage;
 }
@@ -1861,19 +2242,18 @@ pub fn drawImage(d: *Draw, list: usize, i: i32, px_: i32, py_: i32) void {
     }
 }
 
-// Item i's text in column sub: kept, or asked of the program
-// (LVN_GETDISPINFOW, for LPSTR_TEXTCALLBACK and owner data lists)
 const LVSCW_AUTOSIZE = -1;
 const LVSCW_AUTOSIZE_USEHEADER = -2;
 
 // LVSCW_AUTOSIZE: the widest text of the column (the first's
-// with its picture); USEHEADER: the header's too, and the last
-// column fills what is left of the list's width
+// with its picture; owner data: of the rows shown); USEHEADER: the
+// header text too, and the last column fills the width left
 fn autoWidth(x: *Wnd, l: *List, col: usize, use_header: bool) i32 {
     const s = core.scale();
     const f = core.fontOf(x, core.theme.text_weight) orelse return s.px(100);
     var widest: i32 = 0;
-    for (0..l.rows.items.len) |i| {
+    const range: [2]usize = if (ownerData(x)) shownRange(x, l) else .{ 0, l.rows.items.len };
+    for (range[0]..range[1]) |i| {
         var tb: [512]u8 = undefined;
         widest = @max(widest, f.measure(textOf(x, l, i, col, &tb)));
     }
@@ -1887,20 +2267,24 @@ fn autoWidth(x: *Wnd, l: *List, col: usize, use_header: bool) i32 {
         if (col + 1 == l.cols.items.len) {
             var used: i32 = 0;
             for (l.cols.items[0..col]) |c| used += c.width;
-            wd = @max(wd, x.clientRect().width() - used);
+            wd = @max(wd, x.clientRect().width() - 2 * edgeW(x) - used);
         }
     }
     return wd;
 }
 
+// Text of item i in column sub: kept, or asked of the program
+// (LVN_GETDISPINFOW, for LPSTR_TEXTCALLBACK and owner data lists)
 fn textOf(x: *Wnd, l: *List, i: usize, sub: usize, buf: []u8) []const u8 {
-    const row = &l.rows.items[i];
-    const bit: u32 = if (sub < 32) @as(u32, 1) << @intCast(sub) else 0;
-    const asked = x.style & LVS_OWNERDATA != 0 or row.callback & bit != 0 or row.given & bit == 0;
-    if (!asked) return row.text(sub);
+    const own = ownerData(x);
+    if (!own) {
+        const row = &l.rows.items[i];
+        const bit: u32 = if (sub < 32) @as(u32, 1) << @intCast(sub) else 0;
+        if (row.callback & bit == 0 and row.given & bit != 0) return row.text(sub);
+    }
     var wide: [260]u16 = undefined;
     wide[0] = 0;
-    var nm: NMLVDISPINFO = .{ .hdr = undefined, .item = .{ .mask = LVIF_TEXT, .iItem = @intCast(i), .iSubItem = @intCast(sub), .state = 0, .stateMask = 0, .pszText = @intFromPtr(&wide), .cchTextMax = wide.len, .iImage = 0, .lParam = row.param } };
+    var nm: NMLVDISPINFO = .{ .hdr = undefined, .item = .{ .mask = LVIF_TEXT, .iItem = @intCast(i), .iSubItem = @intCast(sub), .state = 0, .stateMask = 0, .pszText = @intFromPtr(&wide), .cchTextMax = wide.len, .iImage = 0, .lParam = paramOf(x, l, i) } };
     _ = notifyCode(x, &nm.hdr, LVN_GETDISPINFOW);
     // the program's own string, or the buffer it filled:
     const p = nm.item.pszText;
@@ -1909,7 +2293,16 @@ fn textOf(x: *Wnd, l: *List, i: usize, sub: usize, buf: []u8) []const u8 {
 }
 
 fn itemIn(x: *Wnd, l: *List, it: *const LVITEM, ansi: bool, insert: bool) LRESULT {
-    _ = x;
+    // owner data: a place more (inserted), else only the state:
+    if (ownerData(x)) {
+        if (insert) {
+            l.count += 1;
+            return @intCast(l.count - 1);
+        }
+        if (it.iItem < 0 or it.iItem >= l.count) return 0;
+        if (it.mask & LVIF_STATE != 0) setState(x, l, @intCast(it.iItem), it.state, it.stateMask);
+        return 1;
+    }
     var buf: [512]u8 = undefined;
     var i: usize = @intCast(@max(0, it.iItem));
     if (insert) {
@@ -1940,16 +2333,28 @@ fn listProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
     const x = core.wndOf(h) orelse return 0;
     if (msg == w.WM_NCCREATE) return make(List, x);
     const l = state(List, x) orelse return core.DefWindowProcW(h, msg, wp, lp);
-    const n = l.rows.items.len;
+    const n = itemCount(x, l);
     switch (msg) {
         w.WM_NCDESTROY => drop(List, x),
+        w.WM_CREATE => makeHeader(x, l),
         w.WM_ERASEBKGND => return 1,
         w.WM_PAINT => paintList(x, l),
         w.WM_SETFOCUS, w.WM_KILLFOCUS => inval(x),
         w.WM_SIZE => {
+            placeHeader(x, l);
             syncBar(x, l);
             inval(x);
         },
+        w.WM_SETFONT => {
+            if (l.hdr != 0) _ = core.SendMessageW(l.hdr, msg, wp, lp);
+            _ = core.DefWindowProcW(h, msg, wp, lp);
+            placeHeader(x, l);
+            syncBar(x, l);
+            inval(x);
+        },
+        WM_NOTIFY => if (lp != 0 and l.hdr != 0 and @as(*const NMHDR, @ptrFromInt(@as(usize, @bitCast(lp)))).hwndFrom == l.hdr) {
+            return fromHeader(x, l, wp, lp);
+        } else return core.DefWindowProcW(h, msg, wp, lp),
         scroll.WM_VSCROLL, scroll.WM_HSCROLL => {
             var si: w.SCROLLINFO = .{ .cbSize = @sizeOf(w.SCROLLINFO), .fMask = 0x10, .nMin = 0, .nMax = 0, .nPage = 0, .nPos = 0, .nTrackPos = 0 };
             _ = scroll.GetScrollInfo(h, if (msg == scroll.WM_VSCROLL) scroll.SB_VERT else scroll.SB_HORZ, &si);
@@ -1959,40 +2364,30 @@ fn listProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
         w.WM_LBUTTONDOWN, w.WM_LBUTTONDBLCLK, w.WM_RBUTTONDOWN => {
             _ = core.SetFocus(h);
             core.cues = false;
-            if (my(lp) < header(x)) {
-                // an edge: dragged to size its column:
-                if (msg == w.WM_LBUTTONDOWN) if (edgeAt(l, mx(lp))) |c| {
-                    l.sizing = c;
-                    l.sizing_from = mx(lp);
-                    l.sizing_width = l.cols.items[c].width;
-                    core.capture = x;
-                    return 0;
-                };
-                if (msg != w.WM_LBUTTONDBLCLK) if (colAt(l, mx(lp))) |c| notifyItem(x, LVN_COLUMNCLICK, -1, @intCast(c), mx(lp), my(lp));
-                return 0;
-            }
+            if (my(lp) < header(x)) return 0;
             var hit = listHit(x, l, mx(lp), my(lp));
             // without full row selection: only the first column's part:
             if (hit) |i| if (!rowPart(x, l, itemRect(x, l, i).?).contains(mx(lp), my(lp))) {
                 hit = null;
             };
             const code: i32 = if (msg == w.WM_LBUTTONDBLCLK) NM_DBLCLK else if (msg == w.WM_RBUTTONDOWN) -5 else NM_CLICK;
+            const sub: i32 = if (hit != null and mode(x) == LVS_REPORT) (if (colAt(x, l, mx(lp))) |c| @intCast(c) else 0) else 0;
             // a click on the check box: it toggles, the selection stays:
-            if (hit) |i| if (msg != w.WM_RBUTTONDOWN and l.ex & LVS_EX_CHECKBOXES != 0) if (stateRect(x, l, i)) |b| if (b.inset(-core.scale().px(2)).contains(mx(lp), my(lp))) {
-                toggleCheck(x, l, i, checkIndex(&l.rows.items[i]) != 2);
+            if (hit) |i| if (msg != w.WM_RBUTTONDOWN and l.ex & LVS_EX_CHECKBOXES != 0 and !ownerData(x)) if (stateRect(x, l, i)) |b| if (b.inset(-core.scale().px(2)).contains(mx(lp), my(lp))) {
+                toggleCheck(x, l, i, checkIndex(stateOf(x, l, i)) != 2);
                 notifyItem(x, code, @intCast(i), 0, mx(lp), my(lp));
                 return 0;
             };
-            const was_sel = if (hit) |i| l.rows.items[i].state & LVIS_SELECTED != 0 else false;
+            const was_sel = if (hit) |i| stateOf(x, l, i) & LVIS_SELECTED != 0 else false;
             l.press = if (hit != null and msg != w.WM_LBUTTONDBLCLK) .{ .item = hit.?, .x = mx(lp), .y = my(lp), .right = msg == w.WM_RBUTTONDOWN } else null;
             if (hit) |i| {
-                if (msg != w.WM_RBUTTONDOWN or l.rows.items[i].state & LVIS_SELECTED == 0) clickRow(x, l, i, ctrl(), shift());
+                if (msg != w.WM_RBUTTONDOWN or stateOf(x, l, i) & LVIS_SELECTED == 0) clickRow(x, l, i, ctrl(), shift());
             } else if (!ctrl() and msg != w.WM_RBUTTONDOWN) {
-                for (l.rows.items, 0..) |_, k| setState(x, l, k, 0, LVIS_SELECTED);
+                selectAll(x, l, false);
                 inval(x);
             }
             const item: isize = if (hit) |i| @intCast(i) else -1;
-            notifyItem(x, code, item, 0, mx(lp), my(lp));
+            notifyItem(x, code, item, sub, mx(lp), my(lp));
             // activated by a double click, else (one click, or a click
             // on the selected item) as the extended style says:
             const plain = !ctrl() and !shift();
@@ -2001,35 +2396,13 @@ fn listProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
                 w.WM_LBUTTONDOWN => plain and (l.ex & LVS_EX_ONECLICKACTIVATE != 0 or (l.ex & LVS_EX_TWOCLICKACTIVATE != 0 and was_sel)),
                 else => false,
             };
-            if (act) notifyItem(x, LVN_ITEMACTIVATE, item, 0, mx(lp), my(lp));
+            if (act) notifyItem(x, LVN_ITEMACTIVATE, item, sub, mx(lp), my(lp));
         },
         w.WM_LBUTTONUP, w.WM_RBUTTONUP => {
             l.press = null;
-            if (msg == w.WM_LBUTTONUP and l.sizing != null) {
-                l.sizing = null;
-                if (core.capture == x) core.capture = null;
-            }
             if (msg == w.WM_RBUTTONUP) return core.DefWindowProcW(h, msg, wp, lp);
         },
-        // a column's edge in the header: the left-right arrows:
-        core.WM_SETCURSOR => {
-            const o = core.screenOrigin(x);
-            const px_ = core.pointer.x - o[0];
-            const py_ = core.pointer.y - o[1];
-            if (l.sizing != null or (py_ >= 0 and py_ < header(x) and edgeAt(l, px_) != null)) {
-                _ = core.SetCursor(core.systemCursor(32644)); // IDC_SIZEWE
-                return 1;
-            }
-            return core.DefWindowProcW(h, msg, wp, lp);
-        },
         w.WM_MOUSEMOVE => {
-            if (l.sizing) |c| {
-                if (c < l.cols.items.len) {
-                    l.cols.items[c].width = @max(core.scale().px(16), l.sizing_width + mx(lp) - l.sizing_from);
-                    inval(x);
-                }
-                return 0;
-            }
             // an item pressed and the mouse gone past the drag distance
             // (SM_CXDRAG) with the button held: the program's drag:
             if (l.press) |pr| {
@@ -2038,17 +2411,11 @@ fn listProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
                 if (!held) l.press = null else if (@abs(mx(lp) - pr.x) > 4 or @abs(my(lp) - pr.y) > 4) {
                     l.press = null;
                     if (pr.item < n) {
-                        var nm: NMLISTVIEW = .{ .hdr = undefined, .iItem = @intCast(pr.item), .iSubItem = 0, .uNewState = 0, .uOldState = 0, .uChanged = 0, .ptAction = .{ .x = pr.x, .y = pr.y }, .lParam = l.rows.items[pr.item].param };
+                        var nm: NMLISTVIEW = .{ .hdr = undefined, .iItem = @intCast(pr.item), .iSubItem = 0, .uNewState = 0, .uOldState = 0, .uChanged = 0, .ptAction = .{ .x = pr.x, .y = pr.y }, .lParam = paramOf(x, l, pr.item) };
                         _ = notifyCode(x, &nm.hdr, if (pr.right) LVN_BEGINRDRAG else LVN_BEGINDRAG);
                         return 0;
                     }
                 }
-            }
-            const hc: isize = if (my(lp) < header(x)) (if (colAt(l, mx(lp))) |c| @intCast(c) else -1) else -1;
-            if (hc != l.hot_col) {
-                l.hot_col = hc;
-                x.track_leave = true;
-                inval(x);
             }
             if (tracksHot(l)) {
                 var hot = if (my(lp) >= header(x)) listHit(x, l, mx(lp), my(lp)) else null;
@@ -2059,7 +2426,6 @@ fn listProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
             }
         },
         w.WM_MOUSELEAVE => {
-            l.hot_col = -1;
             l.hot = null;
             _ = core.KillTimer(h, hover_timer);
             inval(x);
@@ -2084,7 +2450,7 @@ fn listProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
             core.cues = true;
             var kd: NMLVKEYDOWN = .{ .hdr = undefined, .wVKey = @truncate(wp), .flags = 0 };
             _ = notifyCode(x, &kd.hdr, LVN_KEYDOWN);
-            const cur = focused(l);
+            const cur = focused(x, l);
             const per = rowsShown(x);
             const g = grid(x, l);
             const per_row: usize = if (g) |gg| gg.per else 1;
@@ -2114,11 +2480,11 @@ fn listProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
             if (to) |i| if (n > 0) clickRow(x, l, i, false, shift());
             // Space: the check box of the focused item (and of the
             // other selected ones with it):
-            if (wp == 0x20 and l.ex & LVS_EX_CHECKBOXES != 0) if (cur) |c| {
-                const on = checkIndex(&l.rows.items[c]) != 2;
-                const all = l.rows.items[c].state & LVIS_SELECTED != 0;
+            if (wp == 0x20 and l.ex & LVS_EX_CHECKBOXES != 0 and !ownerData(x)) if (cur) |c| {
+                const on = checkIndex(stateOf(x, l, c)) != 2;
+                const all = stateOf(x, l, c) & LVIS_SELECTED != 0;
                 for (0..n) |k| {
-                    if (k == c or (all and l.rows.items[k].state & LVIS_SELECTED != 0)) toggleCheck(x, l, k, on);
+                    if (k == c or (all and stateOf(x, l, k) & LVIS_SELECTED != 0)) toggleCheck(x, l, k, on);
                 }
             };
             if (wp == 0x0D) {
@@ -2126,7 +2492,7 @@ fn listProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
                 if (cur) |c| notifyItem(x, LVN_ITEMACTIVATE, @intCast(c), 0, 0, 0);
             }
             if (wp == 'A' and ctrl() and x.style & LVS_SINGLESEL == 0) {
-                for (l.rows.items, 0..) |_, k| setState(x, l, k, LVIS_SELECTED, LVIS_SELECTED);
+                selectAll(x, l, true);
                 inval(x);
             }
         },
@@ -2136,7 +2502,12 @@ fn listProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
             const t = if (c.mask & LVCF_TEXT != 0) (if (msg == LVM_INSERTCOLUMNA) ansiIn(c.pszText) else wideIn(c.pszText, &buf)) else "";
             const i = @min(wp, l.cols.items.len);
             const copy = a.dupe(u8, t) catch return -1;
-            l.cols.insert(a, i, .{ .text = copy, .width = if (c.mask & LVCF_WIDTH != 0) c.cx else core.scale().px(100), .fmt = if (c.mask & LVCF_FMT != 0) c.fmt else 0 }) catch return -1;
+            const col: Column = .{ .text = copy, .width = if (c.mask & LVCF_WIDTH != 0) c.cx else core.scale().px(100), .fmt = if (c.mask & LVCF_FMT != 0) c.fmt else 0 };
+            l.cols.insert(a, i, col) catch return -1;
+            var wide: [256]u16 = undefined;
+            _ = w.toWide(copy, &wide);
+            var it: headers.HDITEM = .{ .mask = headers.HDI_TEXT | headers.HDI_WIDTH | headers.HDI_FORMAT, .cxy = col.width, .pszText = @intFromPtr(&wide), .fmt = headers.HDF_STRING | (col.fmt & headers.HDF_JUSTIFYMASK) };
+            _ = hdrSend(l, headers.HDM_INSERTITEMW, i, &it);
             inval(x);
             return @intCast(i);
         },
@@ -2144,18 +2515,17 @@ fn listProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
             if (wp >= l.cols.items.len) return 0;
             // MAKELPARAM(cx, 0): the low word, signed (-1, -2: automatic):
             const want: i32 = @as(i16, @bitCast(@as(u16, @truncate(@as(usize, @bitCast(lp))))));
-            l.cols.items[wp].width = switch (want) {
+            setWidth(x, l, wp, switch (want) {
                 LVSCW_AUTOSIZE, LVSCW_AUTOSIZE_USEHEADER => autoWidth(x, l, wp, want == LVSCW_AUTOSIZE_USEHEADER),
                 else => @max(want, 0),
-            };
-            inval(x);
+            });
             return 1;
         },
         LVM_GETCOLUMNWIDTH => return if (wp < l.cols.items.len) l.cols.items[wp].width else 0,
         LVM_INSERTITEMW, LVM_INSERTITEMA => {
             const r = itemIn(x, l, @ptrFromInt(@as(usize, @bitCast(lp))), msg == LVM_INSERTITEMA, true);
             // with check boxes: unchecked unless given:
-            if (r >= 0 and l.ex & LVS_EX_CHECKBOXES != 0) {
+            if (r >= 0 and l.ex & LVS_EX_CHECKBOXES != 0 and !ownerData(x)) {
                 const row = &l.rows.items[@intCast(r)];
                 if (row.state & LVIS_STATEIMAGEMASK == 0) row.state |= 1 << 12;
             }
@@ -2172,6 +2542,7 @@ fn listProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
             return r;
         },
         LVM_SETITEMTEXTW, LVM_SETITEMTEXTA => {
+            if (ownerData(x)) return 0;
             var it = @as(*const LVITEM, @ptrFromInt(@as(usize, @bitCast(lp)))).*;
             it.iItem = @intCast(wp);
             it.mask = LVIF_TEXT;
@@ -2190,22 +2561,28 @@ fn listProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
         LVM_GETITEMW, LVM_GETITEMA => {
             const it: *LVITEM = @ptrFromInt(@as(usize, @bitCast(lp)));
             if (it.iItem < 0 or it.iItem >= n) return 0;
-            const row = &l.rows.items[@intCast(it.iItem)];
+            const i: usize = @intCast(it.iItem);
             var tb: [512]u8 = undefined;
-            if (it.mask & LVIF_TEXT != 0) textOut(textOf(x, l, @intCast(it.iItem), @intCast(@max(0, it.iSubItem)), &tb), it.pszText, it.cchTextMax, msg == LVM_GETITEMA);
-            if (it.mask & LVIF_PARAM != 0) it.lParam = row.param;
-            if (it.mask & LVIF_STATE != 0) it.state = row.state & it.stateMask;
+            if (it.mask & LVIF_TEXT != 0) textOut(textOf(x, l, i, @intCast(@max(0, it.iSubItem)), &tb), it.pszText, it.cchTextMax, msg == LVM_GETITEMA);
+            if (it.mask & LVIF_PARAM != 0) it.lParam = paramOf(x, l, i);
+            if (it.mask & LVIF_STATE != 0) it.state = stateOf(x, l, i) & it.stateMask;
             return 1;
         },
         LVM_GETITEMCOUNT => return @intCast(n),
         // LVN_DELETEITEM first (programs free the item's lParam there)
         LVM_DELETEITEM => {
             if (wp >= n) return 0;
-            var nm: NMLISTVIEW = .{ .hdr = undefined, .iItem = @intCast(wp), .iSubItem = 0, .uNewState = 0, .uOldState = 0, .uChanged = 0, .ptAction = .{}, .lParam = l.rows.items[wp].param };
+            var nm: NMLISTVIEW = .{ .hdr = undefined, .iItem = @intCast(wp), .iSubItem = 0, .uNewState = 0, .uOldState = 0, .uChanged = 0, .ptAction = .{}, .lParam = paramOf(x, l, wp) };
             _ = notifyCode(x, &nm.hdr, LVN_DELETEITEM);
-            if (core.wndOf(x.hwnd) == null or wp >= l.rows.items.len) return 1;
-            var r = l.rows.orderedRemove(wp);
-            r.free();
+            if (core.wndOf(x.hwnd) == null or wp >= itemCount(x, l)) return 1;
+            if (ownerData(x)) {
+                l.count -= 1;
+                l.sel.remove(wp);
+                if (l.focus) |f| l.focus = if (f == wp) null else if (f > wp) f - 1 else f;
+            } else {
+                var r = l.rows.orderedRemove(wp);
+                r.free();
+            }
             l.hot = null;
             syncBar(x, l);
             inval(x);
@@ -2215,13 +2592,16 @@ fn listProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
         // parent said no more (TRUE)
         LVM_DELETEALLITEMS => {
             var all: NMLISTVIEW = .{ .hdr = undefined, .iItem = -1, .iSubItem = 0, .uNewState = 0, .uOldState = 0, .uChanged = 0, .ptAction = .{}, .lParam = 0 };
-            const quiet = notifyCode(x, &all.hdr, LVN_DELETEALLITEMS) != 0;
+            const quiet = notifyCode(x, &all.hdr, LVN_DELETEALLITEMS) != 0 or ownerData(x);
             if (!quiet) for (l.rows.items, 0..) |r, i| {
                 var nm: NMLISTVIEW = .{ .hdr = undefined, .iItem = @intCast(i), .iSubItem = 0, .uNewState = 0, .uOldState = 0, .uChanged = 0, .ptAction = .{}, .lParam = r.param };
                 _ = notifyCode(x, &nm.hdr, LVN_DELETEITEM);
             };
             for (l.rows.items) |*r| r.free();
             l.rows.clearRetainingCapacity();
+            l.count = 0;
+            l.sel.list.clearRetainingCapacity();
+            l.focus = null;
             l.top = 0;
             l.hot = null;
             syncBar(x, l);
@@ -2232,32 +2612,53 @@ fn listProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
             const it: *const LVITEM = @ptrFromInt(@as(usize, @bitCast(lp)));
             const i: isize = @bitCast(wp);
             if (i == -1) {
-                for (l.rows.items, 0..) |_, k| setState(x, l, k, it.state, it.stateMask);
-            } else if (i >= 0 and i < n) setState(x, l, @intCast(i), it.state, it.stateMask);
+                if (ownerData(x)) {
+                    if (it.stateMask & LVIS_SELECTED != 0) selectAll(x, l, it.state & LVIS_SELECTED != 0);
+                    if (it.stateMask & LVIS_FOCUSED != 0 and it.state & LVIS_FOCUSED == 0) if (l.focus) |f| setState(x, l, f, 0, LVIS_FOCUSED);
+                } else for (0..n) |k| setState(x, l, k, it.state, it.stateMask);
+            } else if (i >= 0 and i < n) {
+                // the focus is one item's:
+                if (it.stateMask & it.state & LVIS_FOCUSED != 0) if (focused(x, l)) |f| if (f != i) setState(x, l, f, 0, LVIS_FOCUSED);
+                setState(x, l, @intCast(i), it.state, it.stateMask);
+            }
             inval(x);
             return 1;
         },
-        LVM_GETITEMSTATE => return if (wp < n) @intCast(l.rows.items[wp].state & @as(u32, @truncate(@as(usize, @bitCast(lp))))) else 0,
+        LVM_GETITEMSTATE => return if (wp < n) @intCast(stateOf(x, l, wp) & @as(u32, @truncate(@as(usize, @bitCast(lp))))) else 0,
         LVM_GETNEXTITEM => {
             const from: isize = @bitCast(wp);
             const flags: u32 = @truncate(@as(usize, @bitCast(lp)));
-            var i: isize = from + 1;
+            const start: usize = @intCast(@max(0, from + 1));
+            if (ownerData(x)) {
+                if (flags & LVNI_FOCUSED != 0) {
+                    const f = l.focus orelse return -1;
+                    return if (f >= start and (flags & LVNI_SELECTED == 0 or l.sel.has(f))) @intCast(f) else -1;
+                }
+                if (flags & LVNI_SELECTED != 0) return if (l.sel.next(start)) |k| (if (k < n) @intCast(k) else -1) else -1;
+                return if (start < n) @intCast(start) else -1;
+            }
+            var i = start;
             while (i < n) : (i += 1) {
-                const st_ = l.rows.items[@intCast(i)].state;
+                const st_ = l.rows.items[i].state;
                 if (flags & LVNI_SELECTED != 0 and st_ & LVIS_SELECTED == 0) continue;
                 if (flags & LVNI_FOCUSED != 0 and st_ & LVIS_FOCUSED == 0) continue;
-                return i;
+                return @intCast(i);
             }
             return -1;
         },
         // by lParam, else the item's text (any case; LVFI_PARTIAL: its
-        // start), from the item after wp, round again with LVFI_WRAP
+        // start), from the item after wp, round again with LVFI_WRAP;
+        // owner data: the parent finds it (LVN_ODFINDITEM)
         LVM_FINDITEMW, LVM_FINDITEMA => {
             const fi: *align(1) const LVFINDINFO = @ptrFromInt(@as(usize, @bitCast(lp)));
+            const start: usize = @intCast(@max(0, @as(isize, @bitCast(wp)) + 1));
+            if (ownerData(x)) {
+                var nm: NMLVFINDITEM = .{ .hdr = undefined, .iStart = @intCast(start), .lvfi = fi.* };
+                return notifyCode(x, &nm.hdr, LVN_ODFINDITEMW);
+            }
             var wb: [520]u8 = undefined;
             const want: []const u8 = if (fi.flags & LVFI_PARAM != 0 or fi.psz == 0) "" else if (msg == LVM_FINDITEMW) w.fromWide(@ptrFromInt(fi.psz), -1, &wb) else std.mem.span(@as([*:0]const u8, @ptrFromInt(fi.psz)));
             const partial = fi.flags & (LVFI_PARTIAL | LVFI_SUBSTRING) != 0;
-            const start: usize = @intCast(@as(isize, @bitCast(wp)) + 1);
             var k: usize = 0;
             while (k < n) : (k += 1) {
                 var i = start + k;
@@ -2276,6 +2677,7 @@ fn listProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
             return -1;
         },
         LVM_GETSELECTEDCOUNT => {
+            if (ownerData(x)) return @intCast(l.sel.total());
             var c: isize = 0;
             for (l.rows.items) |r| c += @intFromBool(r.state & LVIS_SELECTED != 0);
             return c;
@@ -2288,6 +2690,7 @@ fn listProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
         },
         LVM_GETTOPINDEX => return @intCast(l.top),
         LVM_SORTITEMS => {
+            if (ownerData(x)) return 0;
             const cmp: PFNLVCOMPARE = @ptrFromInt(@as(usize, @bitCast(lp)));
             const sort_param: isize = @bitCast(wp);
             // insertion sort, stable, by the program's compare:
@@ -2317,15 +2720,16 @@ fn listProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
             return old;
         },
         LVM_GETHOVERTIME => return l.hover,
-        // owner data: that many rows, their texts asked for; else room:
+        // owner data: that many items, no room kept for them; else
+        // room (nothing to do):
         LVM_SETITEMCOUNT => {
-            if (x.style & LVS_OWNERDATA == 0) return 1;
-            const want = wp;
-            while (l.rows.items.len > want) {
-                var row = l.rows.pop().?;
-                row.free();
-            }
-            while (l.rows.items.len < want) l.rows.append(a, .{ .state = if (l.ex & LVS_EX_CHECKBOXES != 0) 1 << 12 else 0 }) catch return 0;
+            if (!ownerData(x)) return 1;
+            l.count = wp;
+            l.sel.clamp(wp);
+            if (l.focus) |f| if (f >= wp) {
+                l.focus = null;
+            };
+            l.anchor = @min(l.anchor, wp -| 1);
             l.hot = null;
             syncBar(x, l);
             inval(x);
@@ -2344,27 +2748,61 @@ fn listProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
         WM_STYLECHANGED => {
             // another view: from the top, laid out again:
             l.top = 0;
+            placeHeader(x, l);
             syncBar(x, l);
             inval(x);
         },
         LVM_GETBKCOLOR => return @bitCast(@as(usize, w.colorref(core.themeOf(x).list))),
+        // the part asked in rect.left (LVIR_*):
         LVM_GETITEMRECT => {
             if (wp >= n or lp == 0) return 0;
             const out: *w.RECT = @ptrFromInt(@as(usize, @bitCast(lp)));
-            out.* = itemRect(x, l, wp) orelse return 0;
+            out.* = partRect(x, l, wp, 0, out.left) orelse return 0;
             return 1;
         },
-        LVM_HITTEST => {
+        // the column in its top, the part in its left:
+        LVM_GETSUBITEMRECT => {
+            if (wp >= n or lp == 0) return 0;
+            const out: *w.RECT = @ptrFromInt(@as(usize, @bitCast(lp)));
+            if (out.top < 0) return 0;
+            out.* = partRect(x, l, wp, @intCast(out.top), out.left) orelse return 0;
+            return 1;
+        },
+        LVM_HITTEST, LVM_SUBITEMHITTEST => {
             if (lp == 0) return -1;
-            // LVHITTESTINFO: the point, then flags and the item:
-            const info: [*]i32 = @ptrFromInt(@as(usize, @bitCast(lp)));
-            const hit = listHit(x, l, info[0], info[1]);
-            // flags: LVHT_ONITEMSTATEICON (8) on the check box, LVHT_ONITEM on
-            // the rest of an item, else LVHT_NOWHERE:
-            const on_box = if (hit) |i| (if (stateRect(x, l, i)) |b| b.contains(info[0], info[1]) else false) else false;
-            info[2] = if (on_box) 0x08 else if (hit != null) 0x0E else 0x01;
-            info[3] = if (hit) |i| @intCast(i) else -1;
-            return info[3];
+            const info: *LVHITTESTINFO = @ptrFromInt(@as(usize, @bitCast(lp)));
+            const px_ = info.pt.x;
+            const py_ = info.pt.y;
+            const hit = if (py_ >= header(x)) listHit(x, l, px_, py_) else null;
+            info.iItem = if (hit) |i| @intCast(i) else -1;
+            if (msg == LVM_SUBITEMHITTEST) info.iSubItem = 0;
+            const i = hit orelse {
+                info.flags = LVHT_NOWHERE;
+                return -1;
+            };
+            const sub = if (mode(x) == LVS_REPORT) colAt(x, l, px_) else 0;
+            if (msg == LVM_SUBITEMHITTEST) {
+                info.iSubItem = if (sub) |k| @intCast(k) else -1;
+                if (sub == null) {
+                    info.flags = LVHT_NOWHERE;
+                    info.iItem = -1;
+                    return -1;
+                }
+            }
+            const on_box = if (stateRect(x, l, i)) |b| b.contains(px_, py_) else false;
+            const on_icon = if (mode(x) == LVS_REPORT and (sub orelse 1) == 0) partRect(x, l, i, 0, LVIR_ICON).?.contains(px_, py_) else false;
+            info.flags = if (on_box) LVHT_ONITEMSTATEICON else if (on_icon) LVHT_ONITEMICON else LVHT_ONITEMLABEL;
+            return info.iItem;
+        },
+        // report and list views: none (FALSE); the icon views: the
+        // place of the top row
+        LVM_GETORIGIN => {
+            if (lp == 0) return 0;
+            const out: *w.POINT = @ptrFromInt(@as(usize, @bitCast(lp)));
+            out.* = .{};
+            const g = grid(x, l) orelse return 0;
+            out.y = @as(i32, @intCast(l.top / g.per)) * g.ch;
+            return 1;
         },
         LVM_SCROLL => {
             const dy: i32 = @truncate(lp);
@@ -2377,11 +2815,13 @@ fn listProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
             inval(x);
             return 1;
         },
-        LVM_GETEDITCONTROL, LVM_GETHEADER, LVM_EDITLABELW => return 0,
+        LVM_GETHEADER => return @bitCast(l.hdr),
+        LVM_GETEDITCONTROL, LVM_EDITLABELW => return 0,
         LVM_DELETECOLUMN => {
             if (wp >= l.cols.items.len) return 0;
             const c = l.cols.orderedRemove(wp);
             a.free(c.text);
+            if (l.hdr != 0) _ = core.SendMessageW(l.hdr, headers.HDM_DELETEITEM, wp, 0);
             inval(x);
             return 1;
         },
@@ -2409,18 +2849,36 @@ fn listProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) callconv(cc) LRESULT {
             if (c.mask & LVCF_TEXT != 0) textOut(col.text, c.pszText, c.cchTextMax, false);
             return 1;
         },
+        // the header item too, its other format bits kept:
         LVM_SETCOLUMNW => {
             if (wp >= l.cols.items.len or lp == 0) return 0;
             const c: *const LVCOLUMN = @ptrFromInt(@as(usize, @bitCast(lp)));
             const col = &l.cols.items[wp];
-            if (c.mask & LVCF_WIDTH != 0) col.width = c.cx;
-            if (c.mask & LVCF_FMT != 0) col.fmt = c.fmt;
+            var it: headers.HDITEM = .{ .mask = headers.HDI_FORMAT };
+            if (hdrSend(l, headers.HDM_GETITEMW, wp, &it) == 0) it.fmt = headers.HDF_STRING;
+            it.mask = 0;
+            var wide: [256]u16 = undefined;
+            if (c.mask & LVCF_WIDTH != 0) {
+                col.width = c.cx;
+                it.mask |= headers.HDI_WIDTH;
+                it.cxy = c.cx;
+            }
+            if (c.mask & LVCF_FMT != 0) {
+                col.fmt = c.fmt;
+                it.mask |= headers.HDI_FORMAT;
+                it.fmt = (it.fmt & ~@as(i32, headers.HDF_JUSTIFYMASK)) | (c.fmt & headers.HDF_JUSTIFYMASK);
+            }
             if (c.mask & LVCF_TEXT != 0) {
                 var buf: [256]u8 = undefined;
                 const copy = a.dupe(u8, wideIn(c.pszText, &buf)) catch return 0;
                 a.free(col.text);
                 col.text = copy;
+                _ = w.toWide(copy, &wide);
+                it.mask |= headers.HDI_TEXT;
+                it.pszText = @intFromPtr(&wide);
             }
+            if (it.mask != 0) _ = hdrSend(l, headers.HDM_SETITEMW, wp, &it);
+            syncWidth(l, wp);
             inval(x);
             return 1;
         },
