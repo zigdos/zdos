@@ -127,6 +127,7 @@ int getpagesize(void);
 #define _SC_GETGR_R_SIZE_MAX 69 /* -1: no fixed size */
 #define _SC_GETPW_R_SIZE_MAX 70
 #define _SC_TTY_NAME_MAX 72
+#define _SC_IOV_MAX 60 /* sys/uio.h's IOV_MAX */
 /* Limits of a file or folder: the same for all (limits.h) */
 long pathconf(const char *path, int name);
 long fpathconf(int fd, int name);

@@ -1080,9 +1080,8 @@ int fchmodat(int dirfd, const char *path, mode_t mode, int flags) {
 }
 
 int faccessat(int dirfd, const char *path, int mode, int flags) {
-    (void)flags;
     AT_PATH(dirfd, path);
-    return access(p_, mode);
+    return zdos_access(p_, mode, (flags & AT_EACCESS) != 0);
 }
 
 int fstatat(int dirfd, const char *path, struct stat *st, int flags) {

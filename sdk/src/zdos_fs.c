@@ -23,15 +23,9 @@
 #include <utime.h>
 
 // Three descriptors are reserved for the process standard streams. A slot is
-// free while zdos_file_used is false (static storage starts out all false).
+// free while used is false (static storage starts out all false). A library
+// a program loads takes the program's table (zdos_fd_table, zdos_internal.h).
 #define MAX_ZDOS_FILES ZDOS_MAX_FILES
-static bool zdos_file_used[MAX_ZDOS_FILES];
-static int32_t zdos_file_handles[MAX_ZDOS_FILES];
-static uint64_t zdos_file_positions[MAX_ZDOS_FILES];
-static bool zdos_file_append[MAX_ZDOS_FILES];
-static bool zdos_file_readable[MAX_ZDOS_FILES];
-static bool zdos_file_writable[MAX_ZDOS_FILES];
-static char zdos_file_drive[MAX_ZDOS_FILES]; /* for fstatvfs */
 
 /* A descriptor whose bytes are in memory (fmemopen, open_memstream,
    memfd_create) or the program's functions (fopencookie) instead of a
@@ -48,19 +42,25 @@ struct zdos_memfile {
     void *c;
     cookie_io_functions_t io;
 };
-static struct zdos_memfile *zdos_file_mem[MAX_ZDOS_FILES];
-/* dup of 0, 1 or 2 while that stream isn't redirected: 1 + the stream */
-static uint8_t zdos_file_alias[MAX_ZDOS_FILES];
-static bool zdos_file_nonblock[MAX_ZDOS_FILES]; /* O_NONBLOCK: a pipe read doesn't wait */
-static bool zdos_file_tty[MAX_ZDOS_FILES]; /* opened as /dev/tty: a terminal */
-static bool zdos_file_socket[MAX_ZDOS_FILES]; /* a socket (zdos_net.c) */
-static bool zdos_file_local[MAX_ZDOS_FILES]; /* a local (AF_UNIX) socket */
-static bool zdos_file_pktinfo[MAX_ZDOS_FILES]; /* with IP_PKTINFO */
 
-/* Standard streams moved by dup2: a handle of ours for each (-1:
-   none). ZDOS's own streams are redirected to it too (programs
-   started from here get them). */
-static int32_t std_handle[3] = {-1, -1, -1};
+zdos_fd_table zdos_fd_own = {.std_handle = {-1, -1, -1}};
+zdos_fd_table *zdos_fds = &zdos_fd_own;
+
+#define zdos_file_used (zdos_fds->used)
+#define zdos_file_handles (zdos_fds->handles)
+#define zdos_file_positions (zdos_fds->positions)
+#define zdos_file_append (zdos_fds->append)
+#define zdos_file_readable (zdos_fds->readable)
+#define zdos_file_writable (zdos_fds->writable)
+#define zdos_file_drive (zdos_fds->drive)
+#define zdos_file_mem (zdos_fds->mem)
+#define zdos_file_alias (zdos_fds->alias)
+#define zdos_file_nonblock (zdos_fds->nonblock)
+#define zdos_file_tty (zdos_fds->tty)
+#define zdos_file_socket (zdos_fds->socket)
+#define zdos_file_local (zdos_fds->local)
+#define zdos_file_pktinfo (zdos_fds->pktinfo)
+#define std_handle (zdos_fds->std_handle)
 
 zdos_vfork_fds *zdos_vfork_child;
 ssize_t (*zdos_tty_read_hook)(void *buf, size_t count);
@@ -764,6 +764,32 @@ bool *zdos_fd_pktinfo(int fd) {
 
 static int open_file(const char *pathname, int flags);
 
+/* /etc/resolv.conf where there is none: ZDOS's DNS servers, read only
+   (for resolvers of their own: dnspython, Go's) */
+static int resolv_conf(void) {
+    zdos_net_info info;
+    memset(&info, 0, sizeof info);
+    if (zdos->net != NULL && zdos->net->info != NULL) zdos->net->info(&info);
+    struct zdos_memfile *m = calloc(1, sizeof *m);
+    char *buf = malloc(8 * 28 + 1);
+    if (m == NULL || buf == NULL) {
+        free(m);
+        free(buf);
+        return fail(ENOMEM);
+    }
+    size_t n = 0;
+    for (int i = 0; i < 8; i++) {
+        const uint8_t *a = info.dns[i];
+        if ((a[0] | a[1] | a[2] | a[3]) != 0) n += (size_t)sprintf(buf + n, "nameserver %u.%u.%u.%u\n", a[0], a[1], a[2], a[3]);
+    }
+    buf[n] = '\0';
+    m->buf = buf;
+    m->size = n + 1;
+    m->len = n;
+    m->own_buf = true;
+    return mem_fd(m, true, false, false, 0);
+}
+
 int open(const char *pathname, int flags, ...) {
     int fd = open_file(pathname, flags);
     if (fd >= 0 && zdos_vfork_child != NULL) {
@@ -791,6 +817,8 @@ static int open_file(const char *pathname, int flags) {
                  (pathname[1] | 0x20) == 'o' && (pathname[2] | 0x20) == 'm' && pathname[3] >= '1' && pathname[3] <= '9');
     if (port) {
         mode = ZDOS_UPDATE;
+    } else if (strcmp(pathname, "/etc/resolv.conf") == 0 && !want_write && !zdos->files->stat(pathname, len, &entry)) {
+        return resolv_conf();
     } else if (zdos->files->stat(pathname, len, &entry)) {
         if ((flags & O_CREAT) && (flags & O_EXCL)) {
             return fail(EEXIST);
@@ -1354,15 +1382,37 @@ int chown(const char *path, uid_t owner, gid_t group) {
     return 0;
 }
 
-int access(const char *path, int mode) {
-    zdos_dir_entry e;
-    if (zdos == NULL || !zdos->files->stat(path, zdos_strlen(path), &e)) {
+// The bits ZDOS checks for the real user (effective: the user whose
+// rights the program has); root may do anything, but runs only what
+// has an execute bit
+int zdos_access(const char *path, int mode, bool effective) {
+    zdos_stat_ex x = {.size = sizeof(x)};
+    if (zdos == NULL || !zdos->files->stat_ex(path, zdos_strlen(path), &x)) {
         return zdos == NULL ? fail(ENODEV) : fail_last();
     }
-    if ((mode & W_OK) && (e.attrs & ZDOS_ATTR_READ_ONLY)) {
+    if ((mode & W_OK) && (x.attrs & ZDOS_ATTR_READ_ONLY)) {
         return fail(EACCES);
     }
-    return 0;
+    zdos_ids ids = {0};
+    if (zdos->programs->get_ids != NULL) {
+        zdos->programs->get_ids(&ids);
+    }
+    uint32_t uid = effective ? ids.uid : ids.real;
+    uint32_t want = (uint32_t)mode & (R_OK | W_OK | X_OK);
+    if (uid == 0) {
+        bool runs = x.is_dir || (x.mode & 0111) != 0;
+        return (want & X_OK) && !runs ? fail(EACCES) : 0;
+    }
+    bool member = x.gid == ids.gid;
+    for (uint32_t i = 0; i < ids.group_count && i < 16; i++) {
+        member = member || ids.groups[i] == x.gid;
+    }
+    uint32_t shift = uid == x.uid ? 6 : member ? 3 : 0;
+    return ((x.mode >> shift) & want) == want ? 0 : fail(EACCES);
+}
+
+int access(const char *path, int mode) {
+    return zdos_access(path, mode, false);
 }
 
 /* DIRECTORIES */

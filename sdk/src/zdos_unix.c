@@ -7,6 +7,7 @@
 #include "zdos_internal.h"
 #include "zdos_errno.h"
 #include <arpa/inet.h>
+#include <ctype.h>
 #include <dlfcn.h>
 #include <err.h>
 #include <errno.h>
@@ -703,14 +704,16 @@ ZDOS_WEAK int lockf(int fd, int cmd, off_t len) {
     }
 }
 
-/* dlfcn.h: no shared libraries; dlsym answers from the tables the
-   program registers */
+/* dlfcn.h: libraries (.ZDL) by name or path, symbols by the names in
+   their export tables; tables the program registers for itself */
 
 #define DL_TABLES 16
 static const char *dl_error;
 static char dl_self;
 static const zdos_dlsym_entry *dl_tables[DL_TABLES];
 static int dl_table_count;
+static const void *const *dl_opened[64];
+static int dl_opened_count;
 
 int zdos_dlsym_register(const zdos_dlsym_entry *table) {
     if (dl_table_count == DL_TABLES) {
@@ -721,12 +724,72 @@ int zdos_dlsym_register(const zdos_dlsym_entry *table) {
     return 0;
 }
 
+static const char *dl_reason(void) {
+    switch (zdos->programs->last_error()) {
+        case ZDOS_ERROR_NOT_FOUND:
+        case ZDOS_ERROR_PATH_NOT_FOUND: return "no such library";
+        case ZDOS_ERROR_INVALID_ARGUMENT: return "not a ZDOS library, or its start-up failed";
+        case ZDOS_ERROR_NOT_SUPPORTED: return "made for a newer ZDOS, or this ZDOS loads libraries by name only";
+        case ZDOS_ERROR_OUT_OF_MEMORY: return "out of memory";
+        default: return "can't load the library";
+    }
+}
+
+/* "zlib", "ZLIB.ZDL": by name, as the import stubs load them;
+   anything with a folder, or a longer name: by path */
+static bool dl_by_name(const char *file, size_t *n) {
+    size_t len = strlen(file);
+    if (len > 4 && strcasecmp(file + len - 4, ".zdl") == 0) len -= 4;
+    if (len == 0 || len > 8) return false;
+    for (size_t i = 0; i < len; i++) {
+        char c = file[i];
+        if (!isalnum((unsigned char)c) && c != '_' && c != '-') return false;
+    }
+    *n = len;
+    return true;
+}
+
 void *dlopen(const char *file, int mode) {
     (void)mode;
     if (file == NULL) {
         return &dl_self;
     }
-    dl_error = "ZDOS has no shared libraries";
+    size_t n;
+    const void *t = NULL;
+    // the program's C runtime for its start-up (zdos_libinit.c), as
+    // the import stubs offer it; from a library, its host's:
+    uintptr_t saved = zdos->threads->local();
+    zdos->threads->set_local((uintptr_t)(zdos_runtime_host != NULL ? zdos_runtime_host : &zdos_runtime_offer));
+    if (dl_by_name(file, &n)) t = zdos->programs->load_library(file, n);
+    if (t == NULL) t = zdos->programs->load_library_at(file, strlen(file));
+    zdos->threads->set_local(saved);
+    if (t == NULL) {
+        dl_error = dl_reason();
+        return NULL;
+    }
+    const void *const *table = (const void *const *)t;
+    bool known = false;
+    for (int i = 0; i < dl_opened_count; i++) known |= dl_opened[i] == table;
+    if (!known && dl_opened_count < (int)(sizeof dl_opened / sizeof dl_opened[0])) dl_opened[dl_opened_count++] = table;
+    return (void *)table;
+}
+
+/* The slot named name in an export table: its names follow the slots,
+   after "ZNAM", an X(name) line each */
+static void *dl_slot(const void *const *table, const char *name) {
+    uintptr_t count = (uintptr_t)table[0];
+    if ((uint32_t)(uintptr_t)table[count + 1] != 0x4D414E5AU) return NULL;
+    const char *p = (const char *)table[count + 2];
+    size_t len = strlen(name);
+    for (uintptr_t slot = 1; slot <= count && *p != '\0'; slot++) {
+        const char *at = p + 2; /* past "X(" */
+        const char *close = strchr(at, ')');
+        if (close == NULL) break;
+        if ((size_t)(close - at) == len && memcmp(at, name, len) == 0) return (void *)table[slot];
+        p = strchr(close, '\n');
+        if (p == NULL) break;
+        p++;
+    }
     return NULL;
 }
 
@@ -739,11 +802,19 @@ void *dlsym(void *handle, const char *name) {
                 }
             }
         }
+        for (int i = 0; i < dl_opened_count; i++) {
+            void *a = dl_slot(dl_opened[i], name);
+            if (a != NULL) return a;
+        }
+    } else if (handle != RTLD_NEXT) {
+        void *a = dl_slot((const void *const *)handle, name);
+        if (a != NULL) return a;
     }
-    dl_error = "symbol not found (ZDOS has no dynamic linking)";
+    dl_error = "symbol not found";
     return NULL;
 }
 
+/* The library stays loaded until the program ends */
 int dlclose(void *handle) {
     (void)handle;
     return 0;

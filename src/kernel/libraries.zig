@@ -1,6 +1,7 @@
 // .ZDL libraries, loaded by name: NAME.ZDL in the program's
 // folder, else \LIBS\NAME.ZDL on the boot drive (never the
-// current folder, so a library put there can't slip in).
+// current folder, so a library put there can't slip in);
+// or by path, found again by that path only.
 // A shared one is loaded once per file and counted, others
 // are copied per program. Each copy's record follows its
 // image in the same pages: shared ones are in one list, and
@@ -41,7 +42,16 @@ const Record = struct {
     }
 
     fn named(self: *const Record, name: []const u8) bool {
-        return std.mem.eql(u8, self.name[0..self.name_len], name);
+        return self.name_len > 0 and std.mem.eql(u8, self.name[0..self.name_len], name);
+    }
+
+    fn isAt(self: *Record, full: []const u8) bool {
+        return std.ascii.eqlIgnoreCase(self.path(), full);
+    }
+
+    // "ZCRYPT.ZDL", for messages:
+    fn label(self: *Record) []const u8 {
+        return std.fs.path.basenameWindows(self.path());
     }
 };
 
@@ -68,6 +78,18 @@ pub const Held = struct {
         var r = self.private;
         while (r) |l| : (r = l.next) {
             if (l.named(name)) return l;
+        }
+        return null;
+    }
+
+    fn findAt(self: *const Held, full: []const u8) ?*Record {
+        var h = self.shared;
+        while (h) |x| : (h = x.next) {
+            if (x.lib.isAt(full)) return x.lib;
+        }
+        var r = self.private;
+        while (r) |l| : (r = l.next) {
+            if (l.isAt(full)) return l;
         }
         return null;
     }
@@ -115,13 +137,20 @@ pub fn load(p: *api.Program, name_in: []const u8) Error!*const anyopaque {
     return error.NotFound;
 }
 
+// The library at a full path, any name: as load, but found
+// again by that path (C:\X\Y.CP314-ZDOS_X86_64.ZDL)
+pub fn loadAt(p: *api.Program, full: []const u8) Error!*const anyopaque {
+    if (p.libraries.findAt(full)) |l| return l.table;
+    return try loadFrom(&p.libraries, "", full) orelse error.NotFound;
+}
+
 // The library at full ("C:\APPS\X.ZDL"): a shared copy
 // loaded from there already, else loaded now; null if
 // there is no such file
 fn loadFrom(held: *Held, name: []const u8, full: []const u8) Error!?*const anyopaque {
     var s = shared_list;
     while (s) |l| : (s = l.next) {
-        if (!std.ascii.eqlIgnoreCase(l.path(), full)) continue;
+        if (!l.isAt(full)) continue;
         held.hold(l, try newHold());
         l.users += 1;
         return l.table;
@@ -177,12 +206,12 @@ pub fn holding(p: *const api.Program, addr: usize) ?struct { name: []const u8, o
     while (h) |x| : (h = x.next) {
         const l = x.lib;
         if (addr >= l.image.base() and addr < l.image.base() + l.image.pages * 4096)
-            return .{ .name = l.name[0..l.name_len], .offset = addr - l.image.base() };
+            return .{ .name = l.label(), .offset = addr - l.image.base() };
     }
     var r = held.private;
     while (r) |l| : (r = l.next) {
         if (addr >= l.image.base() and addr < l.image.base() + l.image.pages * 4096)
-            return .{ .name = l.name[0..l.name_len], .offset = addr - l.image.base() };
+            return .{ .name = l.label(), .offset = addr - l.image.base() };
     }
     return null;
 }

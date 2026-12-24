@@ -1,0 +1,10 @@
+/* ZDLLIB.ZDL's table (zdl.c's library) */
+X(zl_bump)
+D(zl_counter)
+X(zl_tls_set)
+X(zl_tls_get)
+X(zl_read_fd)
+X(zl_open)
+X(zl_pair)
+D(zl_names)
+X(zl_getpid)

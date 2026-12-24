@@ -69,7 +69,7 @@ Paths work as in the shell, with `/` or `\`, also as `/E:/DOCS/X.TXT`: up to 102
 
 **COM ports** (x86 BIOS and metal): `open("COM1")` ... `"COM9"` (also `/dev/ttyS0` ...) opens the port, one program's at a time (`AccessDenied` for a second open). COM1 to COM4 are the PC's 16550s. COM1 is free only with `SERIAL=off`, otherwise the serial console keeps it ([CONFIG.md](CONFIG.md)). Reads and writes go through 4 KiB buffers, moved by the port's interrupt.
 
-On metal, USB serial adapters take the lowest COM numbers no 16550 has, usually COM3, and get the same number when plugged in again ([DRIVERS.md](DRIVERS.md#usb-serial)). `/dev/ttyUSB0` and `/dev/ttyACM0` are the first adapter. A write to an adapter returns once its bytes are sent; a read on one that was pulled out returns what came before.
+On metal, USB serial adapters take the lowest COM numbers no 16550 has (COM3 on most PCs, COM1 on ARM64 and RISC-V) and get the same number when plugged in again ([DRIVERS.md](DRIVERS.md#usb-serial)). `/dev/ttyUSB0` and `/dev/ttyACM0` are the first adapter. A write to an adapter returns once its bytes are sent; a read on one that was pulled out returns what came before.
 - `file.serial()` -> `Error!SerialConfig` (C: `files->serial(h, ZDOS_SERIAL_GET, &cfg)`): the speed (50 to 115200 baud, to 3000000 on adapters), data bits, parity, stop bits, the lines (DTR, RTS out; CTS, DSR, RI, DCD in), the bytes waiting either way.
 - `file.setSerial(cfg)` (C: `ZDOS_SERIAL_SET`): sets them, with when a read returns: once `len` bytes came, after `read_total_ms` (0: what is there now), `read_interval_ms` after a byte without another, or with `read_any` as soon as one is there.
 - `file.serialOp(op)` (C: `ZDOS_SERIAL_PURGE_RX`, `PURGE_TX`, `BREAK_ON`, `BREAK_OFF`): drops what is buffered, or holds a break on the line.
@@ -252,10 +252,11 @@ Jobs on the other cores (group `cores`), sharing the program's memory. A job mus
 `NAME.ZDL`, looked for in the program's folder, then in `\LIBS` on the boot drive (never the current folder). The program format with an export table instead of an entry point (`sdk/linkers/lib-*.ld`): `slots`, then function pointers, which only grow at the end.
 
 - `loadLibrary(name)` -> `Error!*const anyopaque` (C: `programs->load_library`): the export table; `zdos.library(T, name)` gives it as the extern struct `T`, slots an older library lacks failing with `NotSupported`.
+- C: `programs->load_library_at(path, len)`: the library at a path, any name; found again by its path alone (`dlopen`).
 - **Shared** (`export const zdos_library_shared`): one copy for every program, so no changing global state; callers pass their memory. **Per program** (default): a copy each, for libraries with globals. A program may hold any number of either kind, as memory allows.
 - `zdos_library_init(start)`, if exported, runs once per load.
 - **Import stubs** let C programs call a library's functions by name: `sdk/bin/zdos-stubs`. Making a library, in C or Zig: [ZDL.md](ZDL.md).
-- A C library has its own copy of the C library: its descriptors, `FILE` streams and `atexit` are its own; `malloc` / `free` are the program's. Per program, threads and `errno` are the program's too; a shared one opens files through ZDOS's handles, not `FILE` streams ([ZDL.md](ZDL.md)).
+- A C library has its own copy of the C library: its `FILE` streams and `atexit` are its own; `malloc` / `free` are the program's. Per program, descriptors, threads and `errno` are the program's too; a shared one opens files through ZDOS's handles, not `FILE` streams ([ZDL.md](ZDL.md)).
 
 ## Drivers (.SYS)
 

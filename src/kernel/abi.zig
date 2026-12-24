@@ -815,7 +815,10 @@ pub const ProgramsApi = extern struct {
     // not_found, invalid_argument (not a ZDOS library, a bad
     // name), out_of_memory, too_many_open.
     load_library: *const fn (name: [*]const u8, len: usize) callconv(cc) ?*const anyopaque,
-    reserved_programs: [2]Reserved,
+    // The library at path, any name: as load_library, found
+    // again by its path only (dlopen)
+    load_library_at: *const fn (path: [*]const u8, len: usize) callconv(cc) ?*const anyopaque,
+    reserved_programs: [1]Reserved,
 
     // VARIABLES
 

@@ -48,6 +48,10 @@ struct protoent {
 #define AI_CANONNAME 2
 #define AI_NUMERICHOST 4
 #define AI_NUMERICSERV 0x400
+/* Taken, nothing changes: IPv4 alone */
+#define AI_V4MAPPED 8
+#define AI_ALL 0x10
+#define AI_ADDRCONFIG 0x20
 #define NI_NUMERICHOST 1
 #define NI_NUMERICSERV 2
 #define NI_NOFQDN 4

@@ -7,10 +7,13 @@
 extern "C" {
 #endif
 
-/* ZDOS has no shared libraries: dlopen of a file fails (dlerror says why).
-   dlopen(NULL) gives the program itself; dlsym on it or on RTLD_DEFAULT
-   looks the name up in tables the program registered (statically linked
-   functions found by name, as sdl12-compat finds SDL2's):
+/* dlopen("zlib") or ("ZLIB.ZDL"): a library by name, as import stubs load
+   them; a path or a longer name: the library at that path. The handle is its
+   export table; dlsym finds a slot by its name. Libraries stay until the
+   program ends (dlclose does nothing). dlopen(NULL) gives the program
+   itself: dlsym on it or on RTLD_DEFAULT looks in the tables the program
+   registered (statically linked functions found by name, as sdl12-compat
+   finds SDL2's), then in the libraries opened:
 
        static const zdos_dlsym_entry sdl2[] = {
            ZDOS_DLSYM(SDL_Init), ZDOS_DLSYM(SDL_Quit), {NULL, NULL}};

@@ -27,6 +27,10 @@ SECTIONS
     . = ALIGN(4096);
     __code_end = .;
     .rodata : { *(.rodata .rodata.*) }
+    /* For libunwind, by their symbols (C++ exceptions in the library): */
+    .eh_frame_hdr : { __eh_frame_hdr_start = .; *(.eh_frame_hdr) __eh_frame_hdr_end = .; }
+    .eh_frame : { __eh_frame_start = .; KEEP(*(.eh_frame)) __eh_frame_end = .; }
+    .gcc_except_table : { *(.gcc_except_table .gcc_except_table.*) }
     /* Import stubs (LLD keeps these sections together): */
     .data.rel.ro : {
         *(.data.rel.ro .data.rel.ro.*)
@@ -34,7 +38,12 @@ SECTIONS
         __zdos_imports_start = .;
         KEEP(*(.zdos_imports))
         __zdos_imports_end = .;
+        __zdos_data_imports_start = .;
+        KEEP(*(.zdos_data_imports))
+        __zdos_data_imports_end = .;
     }
+    /* The GOT: start-up may point its entries elsewhere (data cells) */
+    .got : { *(.got) *(.got.plt) }
     .init_array : {
         __init_array_start = .;
         KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*)))
@@ -52,7 +61,15 @@ SECTIONS
 
     . = ALIGN(4096);
     __ro_end = .;
-    .data : { *(.data .data.*) }
+    .data : {
+        *(.data .data.*)
+        /* Data cells (zdos-stubs --cells): what points at one is set to
+           the imported library's data at start-up */
+        . = ALIGN(8);
+        __zdos_data_cells_start = .;
+        KEEP(*(.zdos_data_cells))
+        __zdos_data_cells_end = .;
+    }
     .bss : { *(.bss .bss.*) *(COMMON) }
     __app_end = .;
     /* No thread_local data in a library: threads use the program's */
@@ -61,7 +78,7 @@ SECTIONS
     __tbss_end = .;
 
     /DISCARD/ : {
-        *(.eh_frame*) *(.comment) *(.note*) *(.interp)
+        *(.comment) *(.note*) *(.interp)
         *(.dynamic) *(.dynsym) *(.dynstr) *(.hash) *(.gnu.hash)
     }
 }

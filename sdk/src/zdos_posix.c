@@ -39,6 +39,7 @@
 #include <sys/wait.h>
 #include <termios.h>
 #include <time.h>
+#include <sys/uio.h>
 #include <unistd.h>
 
 static int fail(int e) {
@@ -1228,6 +1229,7 @@ long sysconf(int name) {
         case _SC_GETGR_R_SIZE_MAX:
         case _SC_GETPW_R_SIZE_MAX: return -1; /* no fixed size: errno unchanged */
         case _SC_TTY_NAME_MAX: return 16; /* ttyname's "/dev/tty" */
+        case _SC_IOV_MAX: return IOV_MAX;
         default: return fail(EINVAL);
     }
 }
@@ -1769,6 +1771,7 @@ int pthread_setspecific(pthread_key_t key, const void *value) {
 const zdos_runtime zdos_runtime_offer = {
     ZDOS_RUNTIME_MAGIC, pthread_create, pthread_exit, pthread_key_create, pthread_key_delete,
     pthread_getspecific, pthread_setspecific, __errno_location, sigaction, raise,
+    ZDOS_FDS_MAGIC, &zdos_fd_own, sizeof(zdos_fd_table), &zdos_main_task,
 };
 
 /* MUTEXES A lock word (zdos_libc.c) on ZDOS's futex; error-checking and

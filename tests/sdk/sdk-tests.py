@@ -4,6 +4,7 @@
 #   LIBC      the C library
 #   CXXPATH   std::filesystem with ZDOS paths
 #   UNIXSOCK  AF_UNIX stream sockets
+#   ZDL       libraries: data imports, thread_local, dlopen, descriptors
 #   sdk-tests.py [SUITE...]   metal x86_64; any edition (tests/common.py)
 #   ZDOS_EDITION=bios ZDOS_ARCH=x86 python3 tests/sdk/sdk-tests.py
 # Needs the edition built. Results: build/sdk-tests-<edition>/RESULTS.md.
@@ -23,14 +24,40 @@ OUT = h.suite_dir("sdk-tests")
 DISK = os.path.join(OUT, "test.img")
 MIB = 2048
 PART_START, PART_SECTORS = 2048, 32 * MIB
-SUITES = [("LIBC", "libc.c"), ("CXXPATH", "cxxpath.cpp"), ("UNIXSOCK", "unixsock.c")]
+SUITES = [("LIBC", "libc.c"), ("CXXPATH", "cxxpath.cpp"), ("UNIXSOCK", "unixsock.c"), ("ZDL", "zdl.c")]
 LIMIT = 3  # minutes a suite may take (emulated: SLOW times)
 
 
 def build(suites):
     arch = "x86" if h.EDITION == "bios" else h.ARCH
+    cc = os.path.join(h.ROOT, "sdk/bin/zdos-cc")
     for name, src in suites:
-        r = subprocess.run([os.path.join(h.ROOT, "sdk/bin/zdos-cc"), f"--arch={arch}", os.path.join(HERE, src),
+        extra = []
+        # ZDL's library and its import stubs first:
+        if name == "ZDL":
+            for cmd in ([cc, f"--arch={arch}", f"-I{HERE}", os.path.join(HERE, "zdllib.c"), "-o",
+                         os.path.join(OUT, "ZDLLIB.ZDL")],
+                        [os.path.join(h.ROOT, "sdk/bin/zdos-stubs"), f"--arch={arch}", "ZDLLIB",
+                         os.path.join(HERE, "zdllib.def"), os.path.join(OUT, "libzdllib.a")]):
+                r = subprocess.run(cmd, capture_output=True, text=True)
+                if r.returncode != 0:
+                    sys.exit(f"ZDLLIB.ZDL not built:\n{r.stderr}")
+            # ZDLCELL.ZDL: ZDLLIB's data through cells and its GOT
+            for cmd in ([os.path.join(h.ROOT, "sdk/bin/zdos-stubs"), f"--arch={arch}", "--cells", "ZDLLIB",
+                         os.path.join(HERE, "zdllib.def"), os.path.join(OUT, "libzdllib-cells.a")],
+                        # (GOT loads the linker keeps: x86's assembler
+                        # marks them relaxable)
+                        [cc, f"--arch={arch}", f"-I{HERE}", "-fno-direct-access-external-data",
+                         *(["-Wa,-mrelax-relocations=no"] if arch in ("x86", "x86_64") else []),
+                         os.path.join(HERE, "zdlcell.c"), os.path.join(OUT, "libzdllib-cells.a"),
+                         os.path.join(OUT, "libzdllib.a"), "-o", os.path.join(OUT, "ZDLCELL.ZDL")],
+                        [os.path.join(h.ROOT, "sdk/bin/zdos-stubs"), f"--arch={arch}", "ZDLCELL",
+                         os.path.join(HERE, "zdlcell.def"), os.path.join(OUT, "libzdlcell.a")]):
+                r = subprocess.run(cmd, capture_output=True, text=True)
+                if r.returncode != 0:
+                    sys.exit(f"ZDLCELL.ZDL not built:\n{r.stderr}")
+            extra = [os.path.join(OUT, "libzdllib.a"), os.path.join(OUT, "libzdlcell.a")]
+        r = subprocess.run([cc, f"--arch={arch}", os.path.join(HERE, src), *extra,
                             "-o", os.path.join(OUT, name + ".APP")], capture_output=True, text=True)
         if r.returncode != 0:
             sys.exit(f"{src} not built:\n{r.stderr}")
@@ -41,6 +68,17 @@ def make_disk(suites):
     h.mkfs(part, "32", PART_SECTORS // 2, "ZSDKTEST")
     for name, _ in suites:
         h.run("mcopy", "-o", "-i", part, os.path.join(OUT, name + ".APP"), f"::/{name}.APP")
+        # ZDL's library by name beside it, by path in DEEP:
+        if name == "ZDL":
+            lib = os.path.join(OUT, "ZDLLIB.ZDL")
+            text = os.path.join(OUT, "TEXT.TXT")
+            with open(text, "w") as f:
+                f.write("hello world")
+            h.run("mmd", "-i", part, "::/DEEP")
+            h.run("mcopy", "-o", "-i", part, lib, "::/ZDLLIB.ZDL")
+            h.run("mcopy", "-o", "-i", part, os.path.join(OUT, "ZDLCELL.ZDL"), "::/ZDLCELL.ZDL")
+            h.run("mcopy", "-o", "-i", part, lib, "::/DEEP/a_rather_long_name.cp314-test.zdl")
+            h.run("mcopy", "-o", "-i", part, text, "::/DEEP/TEXT.TXT")
     h.gpt_from_parts(DISK, PART_START + PART_SECTORS + MIB, [(part, PART_START, PART_SECTORS, h.TYPE_BASIC)])
     os.remove(part)
 

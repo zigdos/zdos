@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # zdos-cargo: cargo for Rust programs with the full std, for the CPU's
 # musl target and linked against ZDOS's C library:
-#   zdos-cargo [--arch=arm64|riscv64|x86] [--small] build --release | new NAME | ...
+#   zdos-cargo [--arch=CPU] [--small | --zdl] build --release | new NAME | ...
 # --small: std rebuilt on nightly without backtraces, panics abort
-# (rustup toolchain install nightly --component rust-src).
+# (rustup toolchain install nightly --component rust-src). --zdl:
+# for libraries (a cdylib becomes NAME.ZDL): std rebuilt on nightly with
+# thread_local emulated, as zdos-cc --zdl; the export table names the
+# PyInit_ functions, or ZDOS_CARGO_EXPORTS; ZDOS_CARGO_LIBS: more to
+# link (Python stubs and data cells: -lpython3.14 -lpython3.14-cells).
 # As cargo's linker (ZDOS_CARGO_LINK set) it links with libzdos.a and
 # Rust's libunwind; Rust functions whose musl ABI differs from ZDOS's
 # are renamed to their __zdos_musl_* forms (zdos_musl.c).
@@ -18,7 +22,9 @@ triple_of() {
     case $1 in
         x86_64) echo x86_64-unknown-linux-musl ;;
         arm64) echo aarch64-unknown-linux-musl ;;
-        x86) echo i686-unknown-linux-musl ;;
+        # without SSE (BIOS edition CPUs may have none; C there keeps
+        # 4-byte stacks, not the 16 bytes SSE code needs):
+        x86) echo i586-unknown-linux-musl ;;
         riscv64) echo riscv64gc-unknown-linux-musl ;;
     esac
 }
@@ -98,11 +104,14 @@ link() {
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/zdos-cargo.XXXXXX")
     trap 'rm -rf "$tmp"' EXIT
 
-    local args=() out= rustlib= n=0 a
+    local args=() out= rustlib= n=0 a shared=0
     while [ $# -gt 0 ]; do
         a=$1
         shift
         case $a in
+            -shared) shared=1 ;;
+            # (rustc gives it for ARM64, spelled for a compiler):
+            -mfix-cortex-a53-843419) args+=(--fix-cortex-a53-843419) ;;
             -m64 | -m32 | -static-pie | -static | -pie | -no-pie | -nodefaultlibs | -nostartfiles | -nostdlib | \
                 -fuse-ld=* | -B* | -lgcc_s | -lgcc_eh | -lgcc | -lm | -lpthread | -ldl | -lrt | -lutil) ;;
             -o) out=$1; shift; args+=(-o "$out") ;;
@@ -133,6 +142,10 @@ link() {
     ln -s "$cache/libzdos.a" "$tmp/lib/libc.a"
     ln -s "$rustlib/self-contained/libunwind.a" "$tmp/lib/libunwind.a"
     local extra=()
+    if [ $shared = 1 ]; then
+        library "$arch" "$out" "$rt" "${args[@]}"
+        return
+    fi
     [ "$arch" = x86 ] && extra=(--defsym=main=zdos_musl_main)
     zig ld.lld -pie --no-dynamic-linker -e zdos_entry -T "$SDK/linkers/app-$arch.ld" \
         -u __cxa_thread_atexit_impl ${extra[@]+"${extra[@]}"} "$cache/crt0.o" "${args[@]}" -L "$tmp/lib" "$rt"
@@ -142,6 +155,57 @@ link() {
         echo "$me: $out is not position-independent" >&2
         exit 1
     fi
+}
+
+# A cdylib as a library (.ZDL): the libraries' C runtime (thread_local
+# emulated), the Rust libunwind (without crt-static std asks for
+# libgcc_s), its export table, the flat file at out (the ELF beside it).
+# --no-relax: GOT entries stay, which start-up points from data cells to
+# the data of an imported library.
+library() {
+    local arch=$1 out=$2 rt=$3
+    shift 3
+    local names=() a funcs
+    if [ -n "${ZDOS_CARGO_EXPORTS:-}" ]; then
+        read -ra names <<<"$ZDOS_CARGO_EXPORTS"
+    else
+        for a in "$@"; do
+            case $a in
+                *.o) funcs=$(readelf -sW "$a" 2>/dev/null | awk '$4 == "FUNC" && $5 == "GLOBAL" && $7 != "UND" && $8 ~ /^PyInit_/ { print $8 }') ;;
+                *.rlib) funcs=$(rm -rf "$tmp/scan" && mkdir "$tmp/scan" && cd "$tmp/scan" && zig ar x "$a" 2>/dev/null
+                    readelf -sW ./*.o 2>/dev/null |
+                        awk '$4 == "FUNC" && $5 == "GLOBAL" && $7 != "UND" && $8 ~ /^PyInit_/ { print $8 }') ;;
+                *) funcs= ;;
+            esac
+            for f in $funcs; do names+=("$f"); done
+        done
+    fi
+    [ ${#names[@]} -gt 0 ] || { echo "$me: a library exports nothing (no PyInit_, no ZDOS_CARGO_EXPORTS)" >&2; exit 1; }
+    : >"$tmp/exports.def"
+    for a in $(printf '%s\n' "${names[@]}" | sort -u); do echo "X($a)" >>"$tmp/exports.def"; done
+    printf '#define ZDOS_EXPORTS_DECLARE\n#define ZDOS_EXPORTS "exports.def"\n#include "zdos_exports.h"\n' >"$tmp/exports.c"
+    "$SDK/bin/zdos-cc" --arch="$arch" -c -I"$tmp" "$tmp/exports.c" -o "$tmp/exports.o"
+    ln -sf "$cache/libzdos-zdl.a" "$tmp/lib/libc.a"
+    local more=()
+    # shellcheck disable=SC2206 # words
+    [ -n "${ZDOS_CARGO_LIBS:-}" ] && more=($ZDOS_CARGO_LIBS)
+    local ins=()
+    while [ $# -gt 0 ]; do
+        if [ "$1" = -o ]; then shift 2; else ins+=("$1"); shift; fi
+    done
+    set -- "${ins[@]}"
+    zig ld.lld -pie --no-dynamic-linker --no-relax -e zdos_library -u zdos_library_init \
+        -T "$SDK/linkers/lib-$arch.ld" "$tmp/exports.o" "$@" ${more[@]+"${more[@]}"} -L "$tmp/lib" -lunwind -lc "$rt" \
+        -o "$out.elf"
+    # ZDOS applies relative relocations alone; thread_local is emulated:
+    local bad
+    bad=$(readelf -rW "$out.elf" | awk '/^[0-9a-f]+ / && $3 !~ /_RELATIVE$/ { print $3, $5 }' | sort -u | head -5)
+    [ -z "$bad" ] || { echo "$me: $out: relocations ZDOS can't load: $bad" >&2; exit 1; }
+    if readelf -lW "$out.elf" | awk '$1 == "TLS" && $6 != "0x000000" { f = 1 } END { exit !f }'; then
+        echo "$me: $out has thread_local data (build with --zdl)" >&2
+        exit 1
+    fi
+    zig objcopy -O binary "$out.elf" "$out"
 }
 
 # Only an rlib's *.rcgu.o members: native objects keep ZDOS's ABI. The
@@ -197,6 +261,7 @@ while [ $# -gt 0 ]; do
     case $1 in
         --arch=*) arch=${1#--arch=}; shift ;;
         --small) small=1; shift ;;
+        --zdl) small=2; shift ;;
         *) break ;;
     esac
 done
@@ -224,7 +289,17 @@ fi
 # panic=abort and without std's default features (backtrace):
 zflags=()
 toolchain=
-if [ $small = 1 ]; then
+if [ $small = 2 ]; then
+    export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-nightly}
+    toolchain=" --toolchain $RUSTUP_TOOLCHAIN"
+    if ! rustup component list --installed 2>/dev/null | grep -qx rust-src; then
+        echo "$me: --zdl needs nightly's std sources: rustup toolchain install nightly --component rust-src" >&2
+        exit 1
+    fi
+    zflags=(-Zbuild-std=std,panic_unwind)
+    # (a cdylib: the musl targets drop it with crt-static)
+    tls_flags="-Z tls-model=emulated -C target-feature=-crt-static"
+elif [ $small = 1 ]; then
     export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-nightly}
     toolchain=" --toolchain $RUSTUP_TOOLCHAIN"
     if ! rustup component list --installed 2>/dev/null | grep -qx rust-src; then
@@ -244,7 +319,11 @@ T=$(echo "$triple" | tr 'a-z-' 'A-Z_')
 export CARGO_TARGET_${T}_LINKER="$self"
 # Self-contained musl stays out; crates' C sources go through zdos-cc:
 flags=CARGO_TARGET_${T}_RUSTFLAGS
-export "$flags=-C link-self-contained=no -C target-feature=+crt-static ${!flags:-}"
+if [ -n "${tls_flags:-}" ]; then
+    export "$flags=-C link-self-contained=no $tls_flags ${!flags:-}"
+else
+    export "$flags=-C link-self-contained=no -C target-feature=+crt-static ${!flags:-}"
+fi
 export CC_${triple//-/_}="${ZDOS_CC:-$SDK/bin/zdos-cc}" AR_${triple//-/_}="$SDK/bin/zdos-ar"
 export CXX_${triple//-/_}="${ZDOS_CXX:-$SDK/bin/zdos-c++}"
 export ZDOS_ARCH=$arch

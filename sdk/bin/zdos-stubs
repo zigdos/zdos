@@ -3,12 +3,18 @@
 # stubs, for C programs that call its functions by name (-lNAME).
 # LIST: the export table's order, as exports.def X(function) lines or
 # one slot a line (# comments). P(function): a slot without a stub
-# (Windows' own programs': C programs take the C library's).
+# (Windows' own programs': C programs take the C library's). D(name):
+# data, reached through the pointer __imp_name; with --cells instead
+# (zdos-stubs --cells NAME LIST libNAME-cells.a) a cell named name,
+# whose GOT entries and pointers start-up sets to the data.
 set -euo pipefail
 self=$(readlink -f "$0")
 SDK=$(cd "$(dirname "$self")/.." && pwd)
 arch=${ZDOS_ARCH:-x86_64}
+cells=
 case ${1:-} in --arch=*) arch=${1#--arch=}; shift ;; esac
+# --cells: the data slots as data cells alone (Rust's modules ...)
+case ${1:-} in --cells) cells=cells; shift ;; esac
 case $arch in
     x86 | i386 | i686) arch=x86 ;;
     x86_64 | amd64) arch=x86_64 ;;
@@ -16,17 +22,18 @@ case $arch in
     riscv64 | riscv) arch=riscv64 ;;
     *) echo "zdos-stubs: unknown CPU $arch (x86, x86_64, arm64, riscv64)" >&2; exit 1 ;;
 esac
-[ $# -eq 3 ] || { echo "usage: zdos-stubs [--arch=CPU] NAME LIST libNAME.a" >&2; exit 1; }
+[ $# -eq 3 ] || { echo "usage: zdos-stubs [--arch=CPU] [--cells] NAME LIST libNAME.a" >&2; exit 1; }
 name=$1 list=$2 out=$3
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-if grep -q '^X(' "$list"; then
-    sed -n -e 's/^X(\([^)]*\))[[:space:]]*$/\1/p' -e 's/^P([^)]*)[[:space:]]*$/-/p' "$list" >"$tmp/funcs.txt"
+if grep -q '^[XD](' "$list"; then
+    sed -n -e 's/^X(\([^)]*\))[[:space:]]*$/\1/p' -e 's/^P([^)]*)[[:space:]]*$/-/p' \
+        -e 's/^D(\([^)]*\))[[:space:]]*$/D \1/p' "$list" >"$tmp/funcs.txt"
 else
     cp "$list" "$tmp/funcs.txt"
 fi
 [ -s "$tmp/funcs.txt" ] || { echo "zdos-stubs: $list names no functions" >&2; exit 1; }
-zig run "$SDK/tools/zdl-stubs.zig" -- "$arch" "$name" "$tmp/funcs.txt" "$tmp/stubs.s"
+zig run "$SDK/tools/zdl-stubs.zig" -- "$arch" "$name" "$tmp/funcs.txt" "$tmp/stubs.s" $cells
 "$SDK/bin/zdos-cc" --arch="$arch" -Wno-unused-command-line-argument -c "$tmp/stubs.s" -o "$tmp/stubs.o"
 rm -f "$out"
 zig ar rcs "$out" "$tmp/stubs.o"

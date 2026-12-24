@@ -56,7 +56,13 @@ struct termios {
 
 /* c_oflag */
 #define OPOST 0000001
+#define OLCUC 0000002 /* kept, not acted on, as the rest below ONLCR */
 #define ONLCR 0000004
+#define OCRNL 0000010
+#define ONOCR 0000020
+#define ONLRET 0000040
+#define OFILL 0000100
+#define OFDEL 0000200
 
 /* c_cflag */
 #define CSIZE 0000060

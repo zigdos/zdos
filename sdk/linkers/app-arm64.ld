@@ -35,6 +35,9 @@ SECTIONS
         __zdos_imports_start = .;
         KEEP(*(.zdos_imports))
         __zdos_imports_end = .;
+        __zdos_data_imports_start = .;
+        KEEP(*(.zdos_data_imports))
+        __zdos_data_imports_end = .;
     }
     .init_array : {
         __init_array_start = .;

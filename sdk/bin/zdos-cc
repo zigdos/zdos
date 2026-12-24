@@ -9,6 +9,12 @@
 # Win32 libraries' stubs). -D_WIN32 alone: the headers and flags only.
 # --win32-libs: linked with those stubs, without the start (a C
 # program with its own main calling Win32 libraries).
+# --zdl: compiled for a library (.ZDL), thread_local emulated.
+# -shared, or -o NAME.ZDL: a library;
+# --export=NAME (repeated) makes its export table from those names,
+# --export-pyinit from the output name (_x.cp314-zdos_x86_64.zdl:
+# PyInit__x), for Python modules; without that function (a library
+# for ctypes or cffi) every global function of the objects.
 # --fullscreen: the program's kind full screen (ZDOS_PROGRAM_FULLSCREEN,
 # zdos.h): a space of its own, EXPLORER starts it without a console
 # window. --gui: GUI (ZDOS_PROGRAM_GUI): a window, no console window.
@@ -71,7 +77,7 @@ libflags=("${cflags[@]}")
 library() {
     local cache=${ZDOS_SDK_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/zdos-sdk}/$arch
     local stamp=$cache/sdk-path
-    if [ -f "$cache/libzdos.a" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$SDK" ] &&
+    if [ -f "$cache/libzdos.a" ] && [ -f "$cache/libzdos-zdl.a" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$SDK" ] &&
         [ -z "$(find "$SDK/src" "$SDK/win/src" "$SDK/compat" "$self" -newer "$cache/libzdos.a" -print -quit)" ]; then
         return
     fi
@@ -103,7 +109,17 @@ library() {
     done
     mv "$tmp/zdos_crt0.o" "$tmp/crt0.o"
     zig ar rcs "$tmp/libzdos.a" "$tmp"/zdos_*.o
+    # For libraries (.ZDL): the files with thread_local data again,
+    # with -femulated-tls (--zdl):
+    cp "$tmp/libzdos.a" "$tmp/libzdos-zdl.a"
+    mkdir "$tmp/zdl"
+    for src in $(grep -l '_Thread_local' "$SDK"/src/*.c); do
+        zig cc "${libflags[@]}" -Os -ffunction-sections -fdata-sections -femulated-tls -c "$src" \
+            -o "$tmp/zdl/$(basename "$src" .c).o"
+    done
+    zig ar rcs "$tmp/libzdos-zdl.a" "$tmp"/zdl/*.o
     mv -f "$tmp/crt0.o" "$cache/crt0.o"
+    mv -f "$tmp/libzdos-zdl.a" "$cache/libzdos-zdl.a"
     mv -f "$tmp/libzdos.a" "$cache/libzdos.a"
     echo "$SDK" > "$stamp"
     rm -rf "$tmp"
@@ -112,11 +128,15 @@ library() {
 # C++: Zig's libc++, libc++abi and libunwind (LLVM 19), compiled hosted
 # (freestanding switches libc++ off). cxx_config must be the same for
 # the libraries and the programs.
+# Types compare by name, as across Windows DLLs: each library has its
+# own copy of the type_info of a class,
+# and catch or dynamic_cast still match one from another library.
 zig_lib=$(zig env | sed -n 's/^ *"lib_dir": "\(.*\)",$/\1/p')
 cxx_config=(-D_LIBCPP_ABI_VERSION=1 -D_LIBCPP_ABI_NAMESPACE=__1 -D_LIBCPP_HAS_NO_VENDOR_AVAILABILITY_ANNOTATIONS
     -D_LIBCPP_DISABLE_VISIBILITY_ANNOTATIONS -D_LIBCXXABI_DISABLE_VISIBILITY_ANNOTATIONS -D_LIBCPP_PSTL_BACKEND_SERIAL
     -D_LIBCPP_HARDENING_MODE_DEFAULT=_LIBCPP_HARDENING_MODE_NONE -D_LIBCPP_HAS_THREAD_API_PTHREAD
-    -D_LIBCPP_PROVIDES_DEFAULT_RUNE_TABLE -D_LIBCPP_USING_GETENTROPY -D_LIBCPP_HAS_NO_TIME_ZONE_DATABASE)
+    -D_LIBCPP_PROVIDES_DEFAULT_RUNE_TABLE -D_LIBCPP_USING_GETENTROPY -D_LIBCPP_HAS_NO_TIME_ZONE_DATABASE
+    -D_LIBCPP_TYPEINFO_COMPARISON_IMPLEMENTATION=2)
 # libc++'s std::filesystem with ZDOS paths (cxx_paths):
 cxxpaths=${ZDOS_SDK_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/zdos-sdk}/cxx-paths
 cxxbase=($target -fhosted -fPIE -fno-stack-protector -D__zdos__=1 -nostdinc++ -I"$cxxpaths/include" -I"$zig_lib/libcxx/include"
@@ -125,10 +145,12 @@ cxxflags=("${cxxbase[@]}" -fno-asynchronous-unwind-tables -fno-unwind-tables -fe
 
 # C++ with 16-bit wchar_t (-fshort-wchar, Win32's): libraries of their
 # own (std::wstring, the wide locale's parts: two bytes a character),
-# in $arch-w16, built so: w16=1
+# in $arch-w16, built so: w16=1. For libraries (.ZDL): thread_local
+# emulated (the libc++abi exception state), in $arch-zdl: zdl=1
 w16=0
+zdl=0
 cxx_cache() {
-    echo "${ZDOS_SDK_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/zdos-sdk}/$arch$([ $w16 = 1 ] && echo -w16)"
+    echo "${ZDOS_SDK_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/zdos-sdk}/$arch$([ $w16 = 1 ] && echo -w16)$([ $zdl = 1 ] && echo -zdl)"
 }
 
 # Copies of Zig's files, edited by sdk/cxx/*.sed: all edits must be in
@@ -176,6 +198,7 @@ cxx_libraries() {
     local lib=("${cxxbase[@]}" -Os -DNDEBUG -ffunction-sections -fdata-sections -fvisibility=hidden
         -fvisibility-inlines-hidden -Wno-user-defined-literals -w)
     [ $w16 = 1 ] && lib+=(-fshort-wchar)
+    [ $zdl = 1 ] && lib+=(-femulated-tls)
     # new / delete and the exception classes are libc++abi's; not support/,
     # nor the tz database:
     local cxx=("${lib[@]}" -std=c++23 -D_LIBCPP_BUILDING_LIBRARY -DLIBCXX_BUILDING_LIBCXXABI
@@ -305,6 +328,10 @@ xlang=0
 # and linked: WinMain's start and the Win32 libraries' stubs)
 win32=0
 win32libs=0
+shared=0
+noelf=0
+exports=()
+pyinit=0
 kind=
 case $me in *++) cxx=1 ;; esac
 while [ $# -gt 0 ]; do
@@ -314,13 +341,24 @@ while [ $# -gt 0 ]; do
         -c | -S | -E | -M | -MM | -fsyntax-only) link=0; args+=("$a") ;;
         -o) out=${1:-}; shift; args+=(-o "$out") ;;
         -o?*) out=${a#-o}; args+=("$a") ;;
-        -lc | -lm | -lpthread | -ldl | -lrt | -lutil | -lcrypt | -lxnet | -lresolv) ;;
+        -lc | -lm | -lpthread | -ldl | -lrt | -lutil | -lcrypt | -lxnet | -lresolv | -lstdc++ | -lc++ | -lgcc | -lgcc_s) ;;
+        # the target of a build tool (the Rust cc crate:
+        # --target=x86_64-unknown-linux-musl): the ZDOS one is set here
+        --target=* | -m64 | -m32) ;;
+        -target) shift ;;
+        # the CPU again (setuptools' CXX and LDCXXSHARED both carry it):
+        --arch=*)
+            case ${a#--arch=} in
+                "$arch" | i386 | i686 | amd64 | aarch64 | riscv) ;;
+                *) echo "$me: --arch=$arch and ${a#--arch=}" >&2; exit 1 ;;
+            esac
+            ;;
         -pthread | -pthreads | -static | -static-libgcc | -rdynamic | -pie | -no-pie | -fno-pie | -fno-PIE) ;;
         -Wl,-pie | -Wl,--export-dynamic | -Wl,-E | -Wl,--as-needed | -Wl,--no-as-needed) ;;
-        -shared | -dynamiclib)
-            echo "$me: a ZDOS library is linked with -o NAME.ZDL, not -shared" >&2
-            exit 1
-            ;;
+        -shared | -dynamiclib | -bundle) shared=1 noelf=1 ;;
+        --zdl) zdl=1 ;;
+        --export=*) exports+=("${a#--export=}") ;;
+        --export-pyinit) pyinit=1 ;;
         -print-prog-name=* | -print-file-name=* | --print-file-name=*) echo "${a#*=}"; exit 0 ;;
         -nostdlib++) libcxx=0 ;;
         -D_WIN32 | -D_WIN32=*) [ $win32 = 0 ] && win32=1 ;;
@@ -340,6 +378,9 @@ if [ $cxx = 1 ]; then
     cxx_paths
     cflags=("${cxxflags[@]}")
 fi
+case ${out,,} in *.zdl) shared=1 ;; esac
+[ $shared = 1 ] && zdl=1
+[ $zdl = 1 ] && cflags+=(-femulated-tls)
 for a in ${args[@]+"${args[@]}"}; do [ "$a" = -fshort-wchar ] && w16=1; done
 
 # _WIN32: in C++ after libc++ has been configured for ZDOS's C library
@@ -450,17 +491,59 @@ if [ $win32 = 2 ] || [ $win32libs = 1 ]; then
     libs=("${stubs[@]}" "${libs[@]}")
     [ $win32 = 2 ] && libs=("$cache/win32/winmain.o" "${libs[@]}")
 fi
+# A library export table from --export / --export-pyinit names:
+export_table() {
+    local tmp=$1 name
+    if [ $pyinit = 1 ]; then
+        name=${out##*/}
+        name=PyInit_${name%%.*}
+        local objs=() a funcs
+        for a in "${args[@]}"; do case $a in *.o) objs+=("$a") ;; esac; done
+        # (LLVM bitcode objects, -flto, show none: the PyInit_ alone)
+        funcs=$({ readelf -sW "${objs[@]}" 2>/dev/null || true; } |
+            awk '$4 == "FUNC" && $5 == "GLOBAL" && $6 == "DEFAULT" && $7 != "UND" { print $8 }' | sort -u)
+        if [ -z "$funcs" ] || echo "$funcs" | grep -qx "$name"; then
+            exports+=("$name")
+        else
+            for a in $funcs; do exports+=("$a"); done
+        fi
+    fi
+    : >"$tmp/exports.def"
+    for name in "${exports[@]}"; do echo "X($name)" >>"$tmp/exports.def"; done
+    printf '#define ZDOS_EXPORTS_DECLARE\n#define ZDOS_EXPORTS "exports.def"\n#include "zdos_exports.h"\n' >"$tmp/exports.c"
+    zig cc $target -ffreestanding -fPIE -fno-stack-protector -D__zdos__=1 -I"$SDK/src" -I"$tmp" -c "$tmp/exports.c" \
+        -o "$tmp/exports.o"
+}
+
+if [ $shared = 1 ]; then
+    [ -n "$out" ] || { echo "$me: a library needs -o NAME.ZDL" >&2; exit 1; }
+    elf=${out%.*}.elf
+    for i in "${!args[@]}"; do
+        [ "${args[$i]}" = "$out" ] && args[$i]=$elf
+        [ "${args[$i]}" = "-o$out" ] && args[$i]=-o$elf
+    done
+    extra=()
+    xtmp=
+    if [ ${#exports[@]} -gt 0 ] || [ $pyinit = 1 ]; then
+        xtmp=$(mktemp -d)
+        export_table "$xtmp"
+        extra=("$xtmp/exports.o")
+    fi
+    zlflags=(-L"$cache/zdos")
+    [ -d "$ports/lib/$arch" ] && zlflags+=(-L"$ports/lib/$arch")
+    [ $cxx = 1 ] && [ $libcxx = 1 ] && zlflags+=(-Wl,--gc-sections)
+    zlibs=()
+    for l in "${libs[@]}"; do [ "$l" = "$cache/libzdos.a" ] && l=$cache/libzdos-zdl.a; zlibs+=("$l"); done
+    zig cc "${cflags[@]}" -pie -nostdlib -Wl,-e,zdos_library -Wl,-u,zdos_library_init \
+        -Wl,-T,"$SDK/linkers/lib-$arch.ld" "${zlflags[@]}" "${args[@]}" ${extra[@]+"${extra[@]}"} "${zlibs[@]}"
+    if [ -n "$xtmp" ]; then rm -rf "$xtmp"; fi
+    to_app "$elf" "$out"
+    # -shared (Python modules ...): the library alone
+    if [ $noelf = 1 ]; then rm -f "$elf"; fi
+    exit 0
+fi
+
 case ${out,,} in
-    *.zdl)
-        elf=${out%.*}.elf
-        for i in "${!args[@]}"; do
-            [ "${args[$i]}" = "$out" ] && args[$i]=$elf
-            [ "${args[$i]}" = "-o$out" ] && args[$i]=-o$elf
-        done
-        zig cc "${cflags[@]}" -pie -nostdlib -Wl,-e,zdos_library -Wl,-u,zdos_library_init \
-            -Wl,-T,"$SDK/linkers/lib-$arch.ld" -L"$cache/zdos" "${args[@]}" "$cache/libzdos.a"
-        to_app "$elf" "$out"
-        ;;
     *.app)
         elf=${out%.*}.elf
         for i in "${!args[@]}"; do

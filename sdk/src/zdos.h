@@ -653,7 +653,10 @@ typedef struct {
        OUT_OF_MEMORY, TOO_MANY_OPEN. Programs built with import stubs load
        theirs at start (zdos_crt0.c). */
     const void *(ZDOS_CALL *load_library)(const char *name, size_t len);
-    zdos_reserved reserved_programs[2];
+    /* The library at path, any name: as load_library, found again by its
+       path only (dlopen) */
+    const void *(ZDOS_CALL *load_library_at)(const char *path, size_t len);
+    zdos_reserved reserved_programs[1];
 
     /* Variables */
     int64_t (ZDOS_CALL *get_var)(const char *name, size_t name_len, char *buf, size_t len);
@@ -1680,6 +1683,17 @@ typedef struct {
 extern const zdos_import __zdos_imports_start[];
 extern const zdos_import __zdos_imports_end[];
 
+/* A data slot of an imported library (zdos-stubs' D(name)): its table,
+   the slot, and the pointer __imp_name set to what the slot holds */
+typedef struct {
+    const void *const *const *table;
+    uintptr_t slot;
+    const void **to;
+} zdos_data_import;
+
+extern const zdos_data_import __zdos_data_imports_start[];
+extern const zdos_data_import __zdos_data_imports_end[];
+
 /* The imported libraries loaded (zdos_crt0.c, zdos_libinit.c); false, with
    a message on the error output, if one can't be */
 static inline bool zdos_load_imports(void) {
@@ -1694,6 +1708,9 @@ static inline bool zdos_load_imports(void) {
             return false;
         }
         *i->table = t;
+    }
+    for (const zdos_data_import *d = __zdos_data_imports_start; d < __zdos_data_imports_end; ++d) {
+        *d->to = (*d->table)[d->slot];
     }
     return true;
 }

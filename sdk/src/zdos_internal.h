@@ -34,6 +34,30 @@ extern void (*zdos_thread_dtors_hook)(void);
    of what threads->local() points to (NULL: the program's own errno) */
 extern bool zdos_threads_started;
 
+/* The file descriptors' state (zdos_fs.c) */
+struct zdos_memfile;
+typedef struct zdos_fd_table {
+    bool used[ZDOS_MAX_FILES];
+    int32_t handles[ZDOS_MAX_FILES];
+    uint64_t positions[ZDOS_MAX_FILES];
+    bool append[ZDOS_MAX_FILES];
+    bool readable[ZDOS_MAX_FILES];
+    bool writable[ZDOS_MAX_FILES];
+    char drive[ZDOS_MAX_FILES]; /* for fstatvfs */
+    struct zdos_memfile *mem[ZDOS_MAX_FILES];
+    /* dup of 0, 1 or 2 while that stream isn't redirected: 1 + the stream */
+    uint8_t alias[ZDOS_MAX_FILES];
+    bool nonblock[ZDOS_MAX_FILES]; /* O_NONBLOCK: a pipe read doesn't wait */
+    bool tty[ZDOS_MAX_FILES];      /* opened as /dev/tty: a terminal */
+    bool socket[ZDOS_MAX_FILES];   /* a socket (zdos_net.c) */
+    bool local[ZDOS_MAX_FILES];    /* a local (AF_UNIX) socket */
+    bool pktinfo[ZDOS_MAX_FILES];  /* with IP_PKTINFO */
+    /* Standard streams moved by dup2: a handle of ours for each (-1:
+       none). ZDOS's own streams are redirected to it too (programs
+       started from here get them). */
+    int32_t std_handle[3];
+} zdos_fd_table;
+
 /* A program's C runtime for the C libraries (.ZDL) it loads, which have a C
    library of their own: their threads and pthread keys are then the program's
    (its thread_local data, one key numbering), and so are errno and the
@@ -52,7 +76,17 @@ typedef struct zdos_runtime {
     int *(*errno_location)(void);
     int (*sig_action)(int sig, const struct sigaction *act, struct sigaction *old);
     int (*sig_raise)(int sig);
+    /* Since "ZDOSFDT1": the file descriptors (zdos_fs.c), a table of
+       fds_size bytes, the libraries' too; the program's main task,
+       getpid's in every thread */
+    uint64_t fds_magic;
+    struct zdos_fd_table *fds;
+    size_t fds_size;
+    const uint32_t *main_task;
 } zdos_runtime;
+#define ZDOS_FDS_MAGIC 0x315444465344445aull /* "ZDOSFDT1" */
+extern zdos_fd_table zdos_fd_own; /* zdos_fs.c */
+extern zdos_fd_table *zdos_fds; /* zdos_fd_own, or the program's */
 extern const zdos_runtime zdos_runtime_offer; /* zdos_posix.c */
 extern const zdos_runtime *zdos_runtime_host; /* zdos_libc.c; NULL in programs */
 /* A shared library (zdos_library_shared), one copy for every program: it
@@ -131,6 +165,10 @@ extern void (*zdos_environ_hook)(const char *name, const char *value);
 /* The modification time of open descriptor fd (futimens, futimes): 0, or -1
    with errno (ENOSYS from a ZDOS without files->fset_time) */
 int zdos_fd_set_modified(int fd, time_t t);
+
+/* access with the effective user's rights (faccessat's AT_EACCESS) or the
+   real user's */
+int zdos_access(const char *path, int mode, bool effective);
 
 /* The handle of descriptor fd for a task started now (spawn_ex): a ZDOS
    handle, ZDOS_SAME_STREAM (0, 1, 2 as they are), or -100 for a bad one */

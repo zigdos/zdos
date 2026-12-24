@@ -1,0 +1,3 @@
+/* ZDLCELL.ZDL's table (zdl.c's second library) */
+X(zc_counter)
+X(zc_names)

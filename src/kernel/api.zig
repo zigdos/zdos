@@ -369,6 +369,7 @@ const programs_group: abi.ProgramsApi = .{
     .get_ids = getIds,
     .set_ids = setIds,
     .load_library = loadLibrary,
+    .load_library_at = loadLibraryAt,
     .reserved_programs = @splat(&notSupported),
     .get_var = getVar,
     .set_var = setVar,
@@ -1235,7 +1236,7 @@ pub fn programFault(f: *const platform.Fault) noreturn {
         const where: []const u8 = if (f.pc >= p.image_base and f.pc < p.image_base + p.image_size)
             std.fmt.bufPrint(&wb, " ({s}+{x})", .{ name, f.pc - p.image_base }) catch ""
         else if (libraries.holding(p, f.pc)) |l|
-            std.fmt.bufPrint(&wb, " ({s}.ZDL+{x})", .{ l.name, l.offset }) catch ""
+            std.fmt.bufPrint(&wb, " ({s}+{x})", .{ l.name, l.offset }) catch ""
         else
             "";
         con.printError(if (f.addr != 0)
@@ -1254,7 +1255,7 @@ pub fn programFault(f: *const platform.Fault) noreturn {
 fn placeOf(p: *const Program, v: usize, out: []u8) ?[]const u8 {
     const name = std.fs.path.basenameWindows(p.path_buf[0..p.path_len]);
     if (v >= p.image_base and v < p.image_base + p.image_size) return std.fmt.bufPrint(out, "{s}+{x}", .{ name, v - p.image_base }) catch null;
-    if (libraries.holding(p, v)) |l| return std.fmt.bufPrint(out, "{s}.ZDL+{x}", .{ l.name, l.offset }) catch null;
+    if (libraries.holding(p, v)) |l| return std.fmt.bufPrint(out, "{s}+{x}", .{ l.name, l.offset }) catch null;
     return null;
 }
 
@@ -3284,7 +3285,20 @@ fn stat(path: [*]const u8, len: usize, entry: *abi.DirEntry) callconv(abi.cc) bo
 }
 
 fn loadLibrary(name: [*]const u8, len: usize) callconv(abi.cc) ?*const anyopaque {
-    const table = libraries.load(prog(), name[0..len]) catch |err| {
+    return libraryResult(libraries.load(prog(), name[0..len]));
+}
+
+fn loadLibraryAt(path: [*]const u8, len: usize) callconv(abi.cc) ?*const anyopaque {
+    var buf: [fs.max_path + 2]u8 = undefined;
+    const n = resolveFull(path, len, &buf) catch |err| {
+        errorSlot().* = fs.errorCode(err);
+        return null;
+    };
+    return libraryResult(libraries.loadAt(prog(), buf[0..n]));
+}
+
+fn libraryResult(loaded: libraries.Error!*const anyopaque) ?*const anyopaque {
+    const table = loaded catch |err| {
         errorSlot().* = switch (err) {
             error.BadName, error.NotProgram, error.Invalid => .invalid_argument,
             error.TooNew => .not_supported, // for a newer ZDOS

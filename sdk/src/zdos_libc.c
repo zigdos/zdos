@@ -95,6 +95,16 @@ static inline void cpu_relax(void) {
 #endif
 }
 
+#if defined(__riscv)
+/* Code written at run time (libffi trampolines) seen by this hart
+   (compiler-rt has it for Linux only); other harts: not yet */
+void __clear_cache(void *start, void *end) {
+    (void)start;
+    (void)end;
+    __asm__ volatile("fence rw, rw\n.4byte 0x0000100f" ::: "memory"); /* fence.i */
+}
+#endif
+
 bool zdos_word_trylock(uint32_t *word) {
     uint32_t c = 0;
     return __atomic_compare_exchange_n(word, &c, 1, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);

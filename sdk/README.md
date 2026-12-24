@@ -76,10 +76,10 @@ SDK/bin/zdos-c++ -O2 hello.cpp -o HELLO.APP       # C++ with its standard librar
 ```
 
 - x86_64, arm64, and riscv64 programs run on the UEFI and metal editions of that CPU, x86 ones on the BIOS edition.
-- The C library is built once per CPU into `ZDOS_SDK_CACHE` (default `~/.cache/zdos-sdk`); a program gets only the parts it uses. `-lm`, `-lpthread`, `-ldl` and the like are in it; `-shared` fails (no shared libraries). `__zdos__` is defined.
+- The C library is built once per CPU into `ZDOS_SDK_CACHE` (default `~/.cache/zdos-sdk`); a program gets only the parts it uses. `-lm`, `-lpthread`, `-ldl` and the like are in it; `-shared` links a library, as `-o NAME.ZDL` does. `__zdos__` is defined.
 - FreeType is part of ZDOS: `#include <ft2build.h>` (headers in `include/freetype2`) and `-lfreetype` work without flags; the stubs are made on first use.
 - Ports' libraries in `build/sdk-ports` are found as a system's are (`#include <SDL2/SDL.h>`, `-lSDL2`).
-- A library: `-o NAME.ZDL`, its export table from an `exports.def` list of `X(function)` lines through `src/zdos_exports.h`; `bin/zdos-stubs NAME exports.def libNAME.a` makes the import stubs programs link with `-lNAME` ([docs/ZDL.md](../docs/ZDL.md)).
+- A library: `-o NAME.ZDL`, its export table from an `exports.def` list of `X(function)` and `D(variable)` lines through `src/zdos_exports.h`, or from `--export=NAME` (`--export-pyinit`: for a Python module); `bin/zdos-stubs NAME exports.def libNAME.a` makes the import stubs programs link with `-lNAME`. Its sources are compiled with `--zdl` (`thread_local` emulated; `-shared` and `-o NAME.ZDL` imply it) ([docs/ZDL.md](../docs/ZDL.md)).
 
 With `configure` and `make`, name the CPU with `-elf` (absolute paths for the commands):
 
@@ -98,7 +98,7 @@ It is a cross-compilation: `configure` can't run test programs and guesses inste
 - The "C" locale only, and no time zone database (the C library's `TZ` works).
 - `std::filesystem` knows ZDOS paths: `D:\DOCS\X.TXT`, with `/` too, and `/D:/DOCS/X.TXT` is the same path. `/DOCS` is absolute, on the current drive; `D:X.TXT` is relative. Parts are joined with the separator the path has; `generic_string`, `make_preferred`, and `lexically_normal` give `/`. These rules are edits to Zig's libc++ (`cxx/`).
 - `-nostdlib++` links `src/zdos_cxx.c`'s small runtime instead, for programs without exceptions and library classes.
-- Libraries (`.ZDL`) are linked without libc++.
+- Libraries (`.ZDL`) get their own copy, with exceptions inside the library. Class type information compares by name, as across Windows DLLs: a `catch` or `dynamic_cast` in one library matches a class of another.
 
 ### By hand
 
@@ -124,7 +124,7 @@ Programs must be position-independent: compile with `-fPIE` **and** link with `-
 
 ### Rust
 
-`bin/zdos-cargo` builds Rust programs with the full `std` on stable Rust: rustup's `std` for the CPU's musl target, linked against this C library. Needs `rustup target add x86_64-unknown-linux-musl` (and `aarch64-` / `riscv64gc-` / `i686-` for the other CPUs).
+`bin/zdos-cargo` builds Rust programs with the full `std` on stable Rust: rustup's `std` for the CPU's musl target, linked against this C library. Needs `rustup target add x86_64-unknown-linux-musl` (and `aarch64-` / `riscv64gc-` / `i586-` for the other CPUs; `i586`: without SSE, as the BIOS edition runs on CPUs that have none).
 
 ```sh
 SDK/bin/zdos-cargo new hello                    # a project from rust/template
@@ -135,6 +135,7 @@ SDK/bin/zdos-cargo --arch=arm64 build --release # x86_64 (default), arm64, riscv
 The examples in `rust/examples/` build the same way; their `target/` goes to `~/.cache/zdos-sdk/target/` (`ZDOS_SDK_CACHE`), so the SDK folder stays as shipped.
 
 - `--small` (`zdos-cargo --small build --release`) builds `std` itself on nightly Rust without backtraces, and panics abort the program (a Hello: about 170 KB instead of 400 KB). Needs `rustup toolchain install nightly --component rust-src` and `rustup target add --toolchain nightly x86_64-unknown-linux-musl`. `catch_unwind` catches nothing then.
+- `--zdl` builds a `cdylib` as a library (`NAME.ZDL`): `std` on nightly with `thread_local` emulated; its export table names its `PyInit_` functions or `ZDOS_CARGO_EXPORTS`; `ZDOS_CARGO_LIBS` adds libraries to link (for a Python module: `-lpython3.14 -lpython3.14-cells`). Needs nightly's `rust-src`, as `--small` does.
 - Threads get ZDOS's thread stack size (256 KiB, `threads->default_stack_size`) unless `RUST_MIN_STACK` or `thread::Builder::stack_size` asks for another; deeply recursive code may need more.
 - Crates' C sources go through `zdos-cc` (`ZDOS_CC`, `ZDOS_CXX` override it). tokio, Axum and hyper work.
 - Not there: backtraces with names, and what needs Linux itself (`/proc`, process groups).
@@ -150,13 +151,14 @@ It is a hosted C library with POSIX's usual headers and the common BSD and glibc
 
 - **Processes** are ZDOS tasks in one address space: `fork` works as `vfork` (for fork, `dup2`, then `exec` or `_exit`); `posix_spawn` starts programs. `exec` without `vfork` runs the program in place of this one. A file starting with `#!` runs with its interpreter, found in `PATH` (`/bin/sh`, `bash`, and `dash` are `ash`; `/usr/bin/env NAME` is `NAME`). Descriptors other than 0-2 aren't inherited: `zdos_fd_share(fd)` gives a token another program turns into its own descriptor with `zdos_fd_claim` (`unistd.h`).
 - **Paths:** `/` and `\` both work; a drive is `D:` in front, or `/D:/DOCS/X.TXT` for one tree. `getcwd` gives `C:\DOCS`. FAT has no links: `lstat` is `stat`, `symlink` fails.
-- **Not there:** IPv6, `AF_UNIX` datagrams and descriptor passing (`SCM_RIGHTS`; `zdos_fd_share` instead), shared libraries (`dlopen` of a file fails), locales other than "C", a tz database (`TZ` in POSIX form works), pseudo-terminals (`openpty`, `posix_openpt`), `ptrace`.
+- **Libraries:** `dlopen` loads a `.ZDL` by name (`"zlib"`, `"ZLIB.ZDL"`) or by path (any name: `D:\X\Y.cpython-314-x86_64-zdos.zdl`), `dlsym` finds what its export table names; libraries stay until the program ends. A library takes the program's descriptors, threads, `errno`, and signal handlers.
+- **Not there:** IPv6, `AF_UNIX` datagrams and descriptor passing (`SCM_RIGHTS`; `zdos_fd_share` instead), locales other than "C", a tz database (`TZ` in POSIX form works), pseudo-terminals (`openpty`, `posix_openpt`), `ptrace`.
 - **Time:** ZDOS's clock is local time; without `TZ` it counts as UTC. FAT keeps times in 2 seconds, and no access time.
-- **Files:** `mmap` of a file reads it into memory (`MAP_SHARED` writes back at `msync` and `munmap`). `fchmod` and `flock` are accepted and do nothing.
+- **Files:** `mmap` of a file reads it into memory (`MAP_SHARED` writes back at `msync` and `munmap`). `fchmod` and `flock` are accepted and do nothing. `/etc/resolv.conf`, where there is none, lists the ZDOS DNS servers.
 - **Names:** up to 255 bytes on Minix and ext2 drives, 255 characters on FAT; a longer one fails with `ENAMETOOLONG`. Minix keeps the first 60 bytes of a name, as Minix 3 does: the full name still finds the file, two names alike in their first 60 bytes are one file (`statvfs` gives 60, `pathconf(_PC_NO_TRUNC)` 0). `pathconf(_PC_NAME_MAX)` is in bytes (FAT: 768, the UTF-8 of 255 characters).
 - **Watches and timers:** `inotify` reports a change once the changes settle (a library thread looks at the watched folders again); a rename is a delete and a create, a file written to `IN_MODIFY` then `IN_CLOSE_WRITE`. `timerfd` counts its expirations on an `eventfd` counter.
 - **Users:** `getpwnam` and the like read `USERS.CFG` ([Users](../docs/USERS.md)).
 - **Signals:** Ctrl+C ends a program unless `SIGINT` is handled or ignored; CPU faults become signals on metal and BIOS. A signal sent to the program reaches its main thread, so `sigwait` waits there.
 - **Math:** errors give IEEE results without setting `errno`.
-- **Threads:** each is a ZDOS task: `getpid` is the same in all, `gettid` the thread's own. pthread mutexes don't inherit priority unless `PTHREAD_PRIO_INHERIT`; a library (`.ZDL`) can't have `thread_local` data.
+- **Threads:** each is a ZDOS task: `getpid` is the same in all, `gettid` the thread's own. pthread mutexes don't inherit priority unless `PTHREAD_PRIO_INHERIT`; in a library (`.ZDL`) `thread_local` is emulated (`--zdl`).
 - **Screen and keys** aren't standard C: use the API, e.g. `zdos->console->set_color(ZDOS_YELLOW, ZDOS_BLACK)`.
