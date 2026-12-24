@@ -1,13 +1,15 @@
 //! USB serial adapters: FTDI's (FT232 and kin), CDC-ACM ones
-//! (Arduinos, modems, most microcontrollers) and WCH's CH340 /
-//! CH341. While the port is open a bulk read is always queued:
-//! its bytes go into rx as it completes (the controller's
+//! (Arduinos, modems, most microcontrollers), WCH's CH340 /
+//! CH341, Silicon Labs' CP210x (many ESP32 boards), and
+//! Prolific's PL2303 (USB-RS232 cables).
+//! While the port is open a bulk read is always queued: its
+//! bytes go into rx as it completes (the controller's
 //! interrupt); writes are bulk transfers that wait.
 
 const std = @import("std");
 const xhci = @import("xhci.zig");
 
-pub const Kind = enum(u8) { ftdi, cdc, ch34x };
+pub const Kind = enum(u8) { ftdi, cdc, ch34x, cp210x, pl2303 };
 
 /// The adapter an interface is (CDC: its control interface)
 pub fn kindOf(vendor: u16, product: u16, class: u8, sub: u8) ?Kind {
@@ -15,6 +17,17 @@ pub fn kindOf(vendor: u16, product: u16, class: u8, sub: u8) ?Kind {
     if (class != 0xFF) return null;
     if (vendor == 0x0403) return .ftdi;
     if (vendor == 0x1A86 and (product == 0x7523 or product == 0x5523 or product == 0x7522)) return .ch34x;
+    // CP2102/2104/2109, CP2101, CP2103, CP2105, CP2108:
+    if (vendor == 0x10C4) switch (product) {
+        0xEA60, 0xEA61, 0xEA63, 0xEA70, 0xEA71 => return .cp210x,
+        else => {},
+    };
+    // PL2303, its PL2303G family (HXN), and rebadged ones:
+    if (vendor == 0x067B) switch (product) {
+        0x2303, 0x04BB, 0xAAA0, 0xAAA2, 0x23A3, 0x23B3, 0x23C3, 0x23D3, 0x23E3, 0x23F3 => return .pl2303,
+        else => {},
+    };
+    if (vendor == 0x0B8C and product == 0x2303) return .pl2303;
     return null;
 }
 
@@ -26,7 +39,7 @@ pub const io_size = 512;
 pub const Buffers = struct {
     in: [io_size]u8 align(64),
     out: [io_size]u8 align(64),
-    ctl: [8]u8 align(16),
+    ctl: [16]u8 align(16),
     rx: [rx_size]u8,
 };
 
@@ -39,8 +52,9 @@ pub const dcd = 0x80;
 pub const UsbSerialDriver = struct {
     slot_id: u8,
     kind: Kind,
-    /// CDC: the control interface; FTDI: the port of a chip
-    /// with several (1 = A), 0 on the others
+    /// CDC: the control interface; CP210x, PL2303: its
+    /// interface; FTDI: the port of a chip with several (1 =
+    /// A), 0 on the others
     iface: u8 = 0,
     in_dci: u8 = 0,
     out_dci: u8 = 0,
@@ -52,6 +66,8 @@ pub const UsbSerialDriver = struct {
     ftdi_data: u16 = 8,
     /// CH34x: the line control register
     ch_lcr: u8 = 0xC3,
+    /// PL2303: the old one, HX (most), or HXN (PL2303G)
+    pl: enum(u8) { old, hx, hxn } = .old,
     /// A program has it: reads are queued
     open: bool = false,
     reading: bool = false,
@@ -90,6 +106,11 @@ pub const UsbSerialDriver = struct {
         try self.control(drv, b, 0x40, request, value, index, 0);
     }
 
+    // CP210x: vendor requests to the interface (AN571)
+    fn cpOut(self: *UsbSerialDriver, drv: *xhci.XhciDriver, b: *Buffers, request: u8, value: u16, len: u16) !void {
+        try self.control(drv, b, 0x41, request, value, self.iface, len);
+    }
+
     /// After SET_CONFIGURATION: the chip readied
     pub fn setUp(self: *UsbSerialDriver, drv: *xhci.XhciDriver, b: *Buffers) !void {
         switch (self.kind) {
@@ -106,8 +127,48 @@ pub const UsbSerialDriver = struct {
                 try self.setLine(drv, b, 9600, 8, 0, 1);
             },
             .cdc => try self.setLine(drv, b, 9600, 8, 0, 1),
+            .pl2303 => try self.plSetUp(drv, b),
+            .cp210x => {
+                try self.cpOut(drv, b, 0x00, 1, 0); // IFC_ENABLE
+                // SET_FLOW: no handshake, DTR and RTS set by
+                // SET_MHS (as programs want them):
+                @memset(&b.ctl, 0);
+                b.ctl[0] = 0x01;
+                b.ctl[4] = 0x40;
+                try self.cpOut(drv, b, 0x13, 0, 16);
+                try self.setLine(drv, b, 9600, 8, 0, 1);
+            },
         }
         self.setLines(drv, b, 0) catch {};
+    }
+
+    // PL2303 (as NetBSD's uplcom): its kind from the device
+    // descriptor and a status read, then its vendor set-up;
+    // the rest as CDC
+    fn plSetUp(self: *UsbSerialDriver, drv: *xhci.XhciDriver, b: *Buffers) !void {
+        try self.control(drv, b, 0x80, 0x06, 0x0100, 0, 8);
+        self.pl = if (b.ctl[4] != 0x02 and b.ctl[7] == 64) .hx else .old;
+        if (self.pl == .hx) self.control(drv, b, 0xC0, 0x01, 0x8080, self.iface, 1) catch {
+            self.pl = .hxn;
+        };
+        if (self.pl != .hxn) {
+            try self.vendorOut(drv, b, 0x01, 0, self.iface); // reset
+            self.vendorOut(drv, b, 0x01, 2, if (self.pl == .hx) 0x44 else 0x24) catch {};
+        }
+        if (self.pl == .hx) {
+            // a value with bit 15: a 1-byte read, else a write:
+            const steps = [_][2]u16{
+                .{ 0x8484, 0 }, .{ 0x0404, 0 }, .{ 0x8484, 0 }, .{ 0x8383, 0 },
+                .{ 0x8484, 0 }, .{ 0x0404, 1 }, .{ 0x8484, 0 }, .{ 0x8383, 0 },
+                .{ 0, 1 },      .{ 1, 0 },      .{ 2, 0x44 },
+            };
+            for (steps) |st| {
+                if (st[0] & 0x8000 != 0) {
+                    try self.control(drv, b, 0xC0, 0x01, st[0], st[1], 1);
+                } else try self.vendorOut(drv, b, 0x01, st[0], st[1]);
+            }
+        }
+        try self.setLine(drv, b, 9600, 8, 0, 1);
     }
 
     /// Speed and framing: parity 0 none, 1 odd, 2 even, 3 mark,
@@ -123,7 +184,7 @@ pub const UsbSerialDriver = struct {
                 try self.vendorOut(drv, b, 4, self.ftdi_data, self.iface);
                 try self.vendorOut(drv, b, 2, 0, self.iface); // no flow control
             },
-            .cdc => {
+            .cdc, .pl2303 => {
                 std.mem.writeInt(u32, b.ctl[0..4], baud, .little);
                 b.ctl[4] = if (two) 2 else 0;
                 b.ctl[5] = @min(parity, 4);
@@ -146,6 +207,13 @@ pub const UsbSerialDriver = struct {
                 try self.vendorOut(drv, b, 0x9A, 0x1312, div);
                 if (self.ch_version >= 0x30) try self.vendorOut(drv, b, 0x9A, 0x2518, lcr);
             },
+            .cp210x => {
+                std.mem.writeInt(u32, b.ctl[0..4], baud, .little);
+                try self.cpOut(drv, b, 0x1E, 0, 4); // SET_BAUDRATE
+                // SET_LINE_CTL: bits, parity, stops (2: two):
+                const line = @as(u16, std.math.clamp(bits, 5, 8)) << 8 | @as(u16, @min(parity, 4)) << 4 | @as(u16, if (two) 2 else 0);
+                try self.cpOut(drv, b, 0x03, line, 0);
+            },
         }
     }
 
@@ -158,18 +226,20 @@ pub const UsbSerialDriver = struct {
                 const v: u16 = 0x0300 | @as(u16, @intFromBool(dtr)) | @as(u16, @intFromBool(rts)) << 1;
                 try self.vendorOut(drv, b, 1, v, self.iface);
             },
-            .cdc => try self.control(drv, b, 0x21, 0x22, @intFromBool(dtr) | @as(u16, @intFromBool(rts)) << 1, self.iface, 0),
+            .cdc, .pl2303 => try self.control(drv, b, 0x21, 0x22, @intFromBool(dtr) | @as(u16, @intFromBool(rts)) << 1, self.iface, 0),
             .ch34x => {
                 const v: u8 = @as(u8, @intFromBool(dtr)) << 5 | @as(u8, @intFromBool(rts)) << 6;
                 try self.vendorOut(drv, b, 0xA4, ~v, 0);
             },
+            // SET_MHS: both lines, both set (the mask bits):
+            .cp210x => try self.cpOut(drv, b, 0x07, 0x0300 | @as(u16, @intFromBool(dtr)) | @as(u16, @intFromBool(rts)) << 1, 0),
         }
     }
 
     pub fn setBreak(self: *UsbSerialDriver, drv: *xhci.XhciDriver, b: *Buffers, on: bool) !void {
         switch (self.kind) {
             .ftdi => try self.vendorOut(drv, b, 4, self.ftdi_data | @as(u16, @intFromBool(on)) << 14, self.iface),
-            .cdc => try self.control(drv, b, 0x21, 0x23, if (on) 0xFFFF else 0, self.iface, 0),
+            .cdc, .pl2303 => try self.control(drv, b, 0x21, 0x23, if (on) 0xFFFF else 0, self.iface, 0),
             .ch34x => {
                 try self.control(drv, b, 0xC0, 0x95, 0x1805, 0, 2);
                 if (on) {
@@ -181,18 +251,25 @@ pub const UsbSerialDriver = struct {
                 }
                 try self.vendorOut(drv, b, 0x9A, 0x1805, std.mem.readInt(u16, b.ctl[0..2], .little));
             },
+            .cp210x => try self.cpOut(drv, b, 0x05, @intFromBool(on), 0), // SET_BREAK
         }
     }
 
-    /// CTS, DSR, RI, DCD; CDC ones don't say (their
+    /// CTS, DSR, RI, DCD; CDC ones and PL2303 don't say (their
     /// notifications aren't read): CTS and DSR
     pub fn status(self: *UsbSerialDriver, drv: *xhci.XhciDriver, b: *Buffers) u8 {
         switch (self.kind) {
             .ftdi => return self.modem,
-            .cdc => return cts | dsr,
+            .cdc, .pl2303 => return cts | dsr,
             .ch34x => {
                 self.control(drv, b, 0xC0, 0x95, 0x0706, 0, 2) catch return self.modem;
                 self.modem = (~b.ctl[0] & 0x0F) << 4;
+                return self.modem;
+            },
+            .cp210x => {
+                // GET_MDMSTS: CTS, DSR, RI, DCD, the top bits:
+                self.control(drv, b, 0xC1, 0x08, 0, self.iface, 1) catch return self.modem;
+                self.modem = b.ctl[0] & 0xF0;
                 return self.modem;
             },
         }
@@ -201,6 +278,12 @@ pub const UsbSerialDriver = struct {
     /// What was received and not read, what the chip holds to send
     pub fn purge(self: *UsbSerialDriver, drv: *xhci.XhciDriver, b: *Buffers, rx: bool, tx: bool) void {
         if (rx) self.rx_tail.store(self.rx_head.load(.acquire), .release);
+        if (self.kind == .cp210x) {
+            // PURGE: receiving bits 1 and 3, sending 0 and 2:
+            const v: u16 = (if (rx) @as(u16, 0x0A) else 0) | (if (tx) @as(u16, 0x05) else 0);
+            if (v != 0) self.cpOut(drv, b, 0x12, v, 0) catch {};
+            return;
+        }
         if (self.kind != .ftdi) return;
         if (rx) self.vendorOut(drv, b, 0, 1, self.iface) catch {};
         if (tx) self.vendorOut(drv, b, 0, 2, self.iface) catch {};
@@ -276,8 +359,7 @@ pub const UsbSerialDriver = struct {
         return n;
     }
 
-    /// Sent before it returns (FTDI and CH34x take the bytes
-    /// as they are, CDC too)
+    /// Sent before it returns (all take the bytes as they are)
     pub fn write(self: *UsbSerialDriver, drv: *xhci.XhciDriver, b: *Buffers, data: []const u8) !usize {
         var done: usize = 0;
         while (done < data.len) {

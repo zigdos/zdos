@@ -350,7 +350,7 @@ pub const UsbCoreManager = struct {
             var d = serial.UsbSerialDriver.init(slot_id, kind);
             // FTDI chips with several ports: A is 1
             const multi = tracker.vendor_id == 0x0403 and (tracker.product_id == 0x6010 or tracker.product_id == 0x6011 or tracker.product_id == 0x6048);
-            if (kind == .cdc or multi) d.iface = iface.interface_number + @intFromBool(kind != .cdc);
+            if (kind == .cdc or kind == .cp210x or kind == .pl2303 or multi) d.iface = iface.interface_number + @intFromBool(kind == .ftdi);
             tracker.interfaces[idx] = .{ .serial = d };
             tracker.device_type = .serial;
         } else if (c == 0x09) {

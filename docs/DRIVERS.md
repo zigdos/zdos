@@ -89,7 +89,7 @@ USB sticks, card readers and disks speaking Bulk-Only Transport (SCSI commands),
 
 ### USB serial
 
-USB serial adapters as COM ports, built into the kernel: FTDI chips (FT232 and their kin), CDC-ACM devices (Arduinos, modems, most microcontroller boards) and WCH's CH340 and CH341. Each takes the lowest COM number no 16550 has (usually COM3), shown on the screen as it is plugged in (`USB: COM3 (FT232R USB UART)`). Bytes come in by the controller's interrupt.
+USB serial adapters as COM ports, built into the kernel: FTDI chips (FT232 and their kin), CDC-ACM devices (Arduinos, modems, most microcontroller boards, ESP32-S2, S3, C3, and C6 by their own USB), WCH's CH340 and CH341, Silicon Labs CP210x (CP2102, CP2104, CP2105, CP2108: many ESP32 boards), and Prolific PL2303 (HX and the PL2303G family: most USB-RS232 cables). Each takes the lowest COM number no 16550 has (COM3 on most PCs, COM1 on ARM64 and RISC-V), shown on the screen as it is plugged in (`USB: COM3 (FT232R USB UART)`). Bytes come in by the controller's interrupt.
 
 ### USB audio
 
