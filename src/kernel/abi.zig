@@ -663,7 +663,9 @@ pub const FilesApi = extern struct {
     // purge_rx / purge_tx drop what is buffered, break_on / break_off
     // (cfg unused); false: not a port, invalid_argument
     serial: *const fn (handle: i32, op: u32, cfg: ?*SerialConfig) callconv(cc) bool,
-    reserved_files: [1]Reserved,
+    // Sharing as on Windows: Win32 programs can't delete or
+    // rename this file until it closes (guarded tells them)
+    guard: *const fn (handle: i32) callconv(cc) bool,
 
     // FOLDERS
 
@@ -684,7 +686,8 @@ pub const FilesApi = extern struct {
     copy: *const fn (from: [*]const u8, from_len: usize, to: [*]const u8, to_len: usize) callconv(cc) bool,
     move: *const fn (from: [*]const u8, from_len: usize, to: [*]const u8, to_len: usize) callconv(cc) bool,
     delete_tree: *const fn (path: [*]const u8, len: usize) callconv(cc) bool,
-    reserved_other: [1]Reserved,
+    // Whether the file is open and guarded
+    guarded: *const fn (path: [*]const u8, len: usize) callconv(cc) bool,
 
     // HANDING OVER
 
@@ -918,9 +921,8 @@ pub const GfxApi = extern struct {
     // BIOS: a VESA mode (none without)
     begin_rgb: *const fn (width: u32, height: u32) callconv(cc) bool,
     draw_rgb: *const fn (pixels: [*]const u32) callconv(cc) void,
-    // The screen modes the firmware offers (RESOLUTION= in
-    // SYSTEM.CFG), smallest first: up to max into sizes; returns
-    // how many there are (BIOS: 320 x 200, 640 x 480, VESA's)
+    // The screen modes of the GPU driver or the firmware,
+    // smallest first; returns how many there are
     modes: *const fn (sizes: [*]ScreenSize, max: usize) callconv(cc) usize,
     // Tabs: each program in graphics has its own screen;
     // Alt+Tab or Win+Tab brings the next to the front (the
@@ -938,7 +940,10 @@ pub const GfxApi = extern struct {
     // server) display events may wait, at most ms. False:
     // timed out, or interrupted. Unread input wakes it again.
     wait_input: *const fn (ms: u32) callconv(cc) bool,
-    reserved_gfx: [1]Reserved,
+    // Switches to one of modes at once: only with a GPU driver
+    // that can (else NOT_SUPPORTED: RESOLUTION= and a restart).
+    // 0 x 0: whether it can, nothing changes.
+    set_mode: *const fn (width: u32, height: u32) callconv(cc) bool,
 
     // KEY PRESSES AND RELEASES
 
@@ -1003,6 +1008,8 @@ pub const DisplayEventKind = struct {
     pub const task_ended: u32 = 6; // id: task or thread
     pub const program_ended: u32 = 7; // arg: its task
     pub const lost: u32 = 8; // the queue overflowed
+    pub const screen_changed: u32 = 9; // its size (GfxApi.set_mode)
+    pub const start_key: u32 = 10; // Win alone elsewhere (as switch_key)
 };
 
 // For the window server, ZWIN: tabs as its spaces, the
@@ -1826,6 +1833,7 @@ pub const SocketOption = struct {
     pub const send_timeout = 8;
     pub const pending_error = 9; // get: the ErrorCode a failed connect left, once (0: none)
     pub const socket_type = 10; // get: SocketType
+    pub const keep_idle = 11; // TCP keepalive: seconds of silence before asking the peer
 };
 
 // The network (group "net"): TCP/IP on the network card,
@@ -2041,6 +2049,23 @@ pub const ServicesApi = extern struct {
     reserved_services: [5]Reserved,
 };
 
+// GPUs (group "gpu"): driver tables, called directly (gpu.zig)
+pub const gpu = @import("gpu.zig");
+pub const GpuApi = extern struct {
+    slots: usize,
+    count: *const fn () callconv(cc) u32,
+    get: *const fn (index: u32) callconv(cc) ?*const gpu.Gpu,
+    // A client of GPU index, closed when the program ends;
+    // 0: no more, or no such GPU
+    open: *const fn (index: u32) callconv(cc) u32,
+    close: *const fn (index: u32, client: u32) callconv(cc) void,
+    // Part of a bgrx8 or bgra8 texture to x, y of the program
+    // tab, true color and as big as the screen (Gpu.present).
+    // False: draw_rgb only. Behind another tab nothing is drawn.
+    show: *const fn (index: u32, texture: gpu.Handle, from: *const gpu.Rect, x: i32, y: i32) callconv(cc) bool,
+    reserved_gpu: [3]Reserved,
+};
+
 // The groups a program uses, by the names it asks
 // ZDOS for (Start.group). The libraries
 // (apps/zdos/zdos.zig, sdk/src/zdos.h) fill this when
@@ -2065,6 +2090,7 @@ pub const Api = extern struct {
     sound: *const SoundApi,
     display: *const DisplayApi,
     services: *const ServicesApi,
+    gpu: *const GpuApi,
 };
 
 // How many function slots a group type has (all but its slots field)
@@ -2096,4 +2122,5 @@ comptime {
     if (slotsOf(SoundApi) != 28) @compileError("group sound: shrink the reserve the new function went into");
     if (slotsOf(DisplayApi) != 16) @compileError("group display: shrink the reserve the new function went into");
     if (slotsOf(ServicesApi) != 8) @compileError("group services: shrink the reserve the new function went into");
+    if (slotsOf(GpuApi) != 8) @compileError("group gpu: shrink the reserve the new function went into");
 }

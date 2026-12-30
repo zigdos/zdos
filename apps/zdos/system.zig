@@ -824,6 +824,133 @@ pub fn pipe() Error!struct { read: i32, write: i32 } {
     return .{ .read = h[0], .write = h[1] };
 }
 
+// GPUS: driver tables, called directly (abi.gpu)
+
+pub const gpu = @import("abi").gpu;
+
+pub const GpuClient = struct { table: *const gpu.Gpu, index: u32, id: u32 };
+
+// The first GPU; null: no driver runs one
+pub fn openGpu() ?GpuClient {
+    if (api().gpu.count() == 0) return null;
+    const t = api().gpu.get(0) orelse return null;
+    const id = api().gpu.open(0);
+    return if (id == 0) null else .{ .table = t, .index = 0, .id = id };
+}
+
+pub fn gpuName() ?[]const u8 {
+    if (api().gpu.count() == 0) return null;
+    const t = api().gpu.get(0) orelse return null;
+    return t.name[0..@min(t.name_len, t.name.len)];
+}
+
+// THE DISPLAY'S REFRESHES, where the GPU driver tells them
+
+const Beam = struct {
+    b: gpu.Beam,
+    now: u64,
+    period: u64,
+
+    fn read() ?Beam {
+        if (api().gpu.count() == 0) return null;
+        const g = api().gpu.get(0) orelse return null;
+        if (g.features & gpu.Feature.beam == 0) return null;
+        var b: gpu.Beam = .{};
+        if (!g.beam.?(g.ctx, &b) or b.rows == 0 or b.period == 0) return null;
+        return .{ .b = b, .now = zdos.nanos(), .period = @as(u64, b.period) * 1000 };
+    }
+
+    // When it is at a row, from now on
+    fn at(x: *const Beam, row: u32) u64 {
+        const left = if (row > x.b.row) row - x.b.row else row + x.b.rows - x.b.row;
+        return x.now + x.period * left / x.b.rows;
+    }
+};
+
+pub const Refresh = struct {
+    at: u64 = 0,
+
+    // Until n refreshes after the last wait; 1/60 s each if unknown
+    pub fn wait(r: *Refresh, n: u32) void {
+        if (r.waitDisplay(n)) return;
+        const due = r.at + n * (1_000_000_000 / 60);
+        const now = zdos.nanos();
+        if (due > now) _ = zdos.sleepUntil(due);
+        r.at = @max(due, now);
+    }
+
+    pub fn waitDisplay(r: *Refresh, n: u32) bool {
+        const x = Beam.read() orelse return false;
+        const next = x.at(x.b.height);
+        const last = next -| x.period;
+        const passed = (last + x.period / 2 -| r.at) / x.period;
+        if (passed >= n) {
+            r.at = last;
+            return true;
+        }
+        r.at = next + (n - passed - 1) * x.period;
+        _ = zdos.sleepUntil(r.at);
+        return true;
+    }
+};
+
+// Pictures a second; 60 if unknown
+pub fn refreshRate() u32 {
+    const x = Beam.read() orelse return 60;
+    return (1_000_000 + x.b.period / 2) / x.b.period;
+}
+
+// The rates the display can be set to, slowest first; none if the
+// driver can't change it
+pub fn refreshRates(buf: []u32) []u32 {
+    const g = ratesTable() orelse return buf[0..0];
+    return buf[0..@min(buf.len, g.rates.?(g.ctx, buf.ptr, @intCast(buf.len)))];
+}
+
+// One of them, at once
+pub fn setRefreshRate(hz: u32) bool {
+    const g = ratesTable() orelse return false;
+    return g.set_rate.?(g.ctx, hz);
+}
+
+fn ratesTable() ?*const gpu.Gpu {
+    if (api().gpu.count() == 0) return null;
+    const g = api().gpu.get(0) orelse return null;
+    return if (g.features & gpu.Feature.rates != 0) g else null;
+}
+
+// Whether a GPU driver tells the display's rate
+pub fn knowsRefreshRate() bool {
+    return Beam.read() != null;
+}
+
+// The next blank; false: unknown
+pub fn waitBlank() bool {
+    const x = Beam.read() orelse return false;
+    _ = zdos.sleepUntil(x.at(x.b.height));
+    return true;
+}
+
+// Whether the display is between two pictures; null: unknown
+pub fn inBlank() ?bool {
+    const x = Beam.read() orelse return null;
+    return x.b.row >= x.b.height;
+}
+
+// Until rows of the screen can change unseen
+pub fn waitUnseen(top: i32, bottom: i32) void {
+    const x = Beam.read() orelse return;
+    // Time to change them before the beam comes:
+    const early: i32 = @intCast(x.b.height / 32);
+    const row: i32 = @intCast(x.b.row);
+    if (row >= bottom or row + early < top) return;
+    _ = zdos.sleepUntil(x.at(@intCast(@max(bottom, 0))));
+}
+
+pub fn closeGpu(c: GpuClient) void {
+    api().gpu.close(c.index, c.id);
+}
+
 // SERVICES: SERVICES.CFG's programs, run by ZDOS as root apart
 // from any session; start and stop for admins
 

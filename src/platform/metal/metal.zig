@@ -32,6 +32,7 @@ pub const own_drivers = struct {
     pub fn mapDevice(start: u64, len: u64) bool {
         return paging.mapDevice(start, len);
     }
+    pub const mapMemory = paging.mapMemory;
     pub const attachInterrupt = driver_irq.attach;
     pub const attachMessage = driver_irq.attachMessage;
     pub const attachTo = driver_irq.attachTo;
@@ -150,6 +151,7 @@ var resolution_err: ?screen_mode.Error = null;
 fn setScreenMode(g: *uefi.protocol.GraphicsOutput) void {
     screen_mode.record(g);
     resolution = early_config.get("RESOLUTION", &resolution_buf);
+    if (resolution) |value| graphics.wanted = screen_mode.sizeOf(value);
     if (resolution) |value| screen_mode.apply(g, value) catch |err| {
         resolution_err = err;
     };

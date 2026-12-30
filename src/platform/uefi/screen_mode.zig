@@ -20,6 +20,23 @@ pub fn list() []const platform.ScreenSize {
     return sizes[0..count];
 }
 
+// Before a GPU driver adds its modes
+pub fn clear() void {
+    count = 0;
+}
+
+pub fn add(s: platform.ScreenSize) void {
+    insert(s, 0);
+}
+
+// The size in RESOLUTION=; null: "max", or not a size
+pub fn sizeOf(value: []const u8) ?platform.ScreenSize {
+    return switch (parse(value) orelse return null) {
+        .max => null,
+        .size => |s| s,
+    };
+}
+
 // While the firmware runs
 pub fn record(g: *Gop) void {
     const bs = uefi.system_table.boot_services.?;

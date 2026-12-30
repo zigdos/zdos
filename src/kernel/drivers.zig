@@ -9,6 +9,7 @@ const con = @import("console.zig");
 const loader = @import("loader.zig");
 const drv = @import("drv.zig");
 const sound = @import("sound.zig");
+const gpus = @import("gpus.zig");
 const pci = @import("../drivers/pcie/pci.zig");
 const fsd = @import("../drivers/filesystems.zig");
 
@@ -188,6 +189,12 @@ const api: drv.Api = .{
     .sound_output = soundOutput,
     .register_sound_input = registerSoundInput,
     .board_property = boardProperty,
+    .register_gpu = registerGpu,
+    .map_memory = mapMemory,
+    .yield = yield,
+    .file_size = fileSize,
+    .firmware_screen = firmwareScreen,
+    .display_edid = displayEdid,
 };
 
 // The PCI device a driver was started for
@@ -291,6 +298,41 @@ fn pciWrite(dev: *const drv.Device, offset: u16, value: u32) callconv(drv.cc) vo
     pci.pciWriteConfigDwordInSegment(dev.segment, dev.bus, dev.slot, dev.func, offset, value);
 }
 
+fn registerGpu(g: *const drv.gpu.Gpu) callconv(drv.cc) bool {
+    return gpus.register(g);
+}
+
+fn mapMemory(phys: u64, len: u64, kind: u32) callconv(drv.cc) bool {
+    if (kind == drv.MapKind.memory and @hasDecl(platform.own_drivers, "mapMemory")) return platform.own_drivers.mapMemory(phys, len);
+    return mapDevice(phys, len);
+}
+
+fn yield() callconv(drv.cc) void {
+    @import("tasks.zig").yield();
+}
+
+fn fileSize(name: [*]const u8, len: usize) callconv(drv.cc) i64 {
+    const d = fs.bootDrive() orelse return -1;
+    var pb: [fs.max_path]u8 = undefined;
+    const path = std.fmt.bufPrint(&pb, "{s}\\{s}", .{ folder, name[0..len] }) catch return -1;
+    const f = fs.openFile(d, path, .read) catch return -1;
+    defer fs.close(f);
+    return @intCast(platform.storage.size(f) catch return -1);
+}
+
+fn firmwareScreen(out: *drv.gpu.Screen) callconv(drv.cc) bool {
+    if (!@hasDecl(platform.graphics, "firmwareScreen")) return false;
+    return platform.graphics.firmwareScreen(out);
+}
+
+fn displayEdid(out: [*]u8, cap: usize) callconv(drv.cc) usize {
+    if (!@hasDecl(platform.graphics, "edid")) return 0;
+    const e = platform.graphics.edid();
+    const n = @min(e.len, cap);
+    @memcpy(out[0..n], e[0..n]);
+    return n;
+}
+
 // Command register: I/O space (bit 0), memory space (1), bus master (2)
 fn pciEnable(dev: *const drv.Device) callconv(drv.cc) void {
     const cmd = pciRead(dev, 0x04);
@@ -300,7 +342,9 @@ fn pciEnable(dev: *const drv.Device) callconv(drv.cc) void {
 fn readFile(name: [*]const u8, len: usize, buf: [*]u8, max: usize) callconv(drv.cc) i64 {
     const d = fs.bootDrive() orelse return -1;
     var pb: [fs.max_path]u8 = undefined;
-    const path = std.fmt.bufPrint(&pb, "{s}\\{s}", .{ folder, name[0..len] }) catch return -1;
+    const given = name[0..len];
+    const whole = std.mem.startsWith(u8, given, "\\");
+    const path = if (whole) given else std.fmt.bufPrint(&pb, "{s}\\{s}", .{ folder, given }) catch return -1;
     const f = fs.openFile(d, path, .read) catch return -1;
     defer fs.close(f);
     var got: usize = 0;

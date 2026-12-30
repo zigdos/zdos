@@ -49,7 +49,7 @@ fn give(was: usize) void {
     if (platform.has_switching) platform.switching.restore(was);
 }
 
-fn sameKey(a: platform.storage.FileKey, b: platform.storage.FileKey) bool {
+pub fn sameKey(a: platform.storage.FileKey, b: platform.storage.FileKey) bool {
     return a.volume == b.volume and a.id == b.id;
 }
 

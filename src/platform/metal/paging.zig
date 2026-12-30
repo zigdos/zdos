@@ -85,13 +85,22 @@ var active = false; // own tables in use
 // in use (else registered for them, or
 // the firmware's map them)
 pub fn mapDevice(start: u64, len: u64) bool {
+    return mapAs(start, len, .device);
+}
+
+// GPU memory: write-combining
+pub fn mapMemory(start: u64, len: u64) bool {
+    return mapAs(start, len, .screen);
+}
+
+fn mapAs(start: u64, len: u64, kind: Kind) bool {
     if (!active) {
         memory.addDevice(start, len);
         return true;
     }
     const was = take();
     defer give(was);
-    map(start, start + len, .device) catch return false;
+    map(start, start + len, kind) catch return false;
     impl.flush(layout);
     return true;
 }

@@ -78,7 +78,8 @@ const r_relative: u64 = switch (builtin.cpu.arch) {
     else => 8,
 };
 
-const max_size = 64 * 1024 * 1024;
+// Of a damaged header; else free memory decides
+const max_size = std.math.maxInt(usize) / 4;
 // abi.Start.args; longer argument text is cut
 pub const max_args = 4096;
 // Nesting of programs started by programs, so one that starts

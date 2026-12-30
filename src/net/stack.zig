@@ -140,6 +140,7 @@ pub const socket_option = struct {
     pub const broadcast = 3;
     pub const no_delay = 4;
     pub const ttl = 5;
+    pub const keep_idle = 6;
 };
 
 fn sysNow() u32 {
@@ -1502,6 +1503,14 @@ pub fn socketOption(s: *Socket, option: i32, value: i32) i32 {
         },
         socket_option.ttl => {
             ttl.* = @truncate(@as(u32, @bitCast(value)));
+            return status.ok;
+        },
+        socket_option.keep_idle => {
+            if (s.kind != socket_kind.tcp) return status.invalid;
+            const pcb = s.pcb.tcp.?;
+            pcb.keep_idle = @as(u32, @intCast(value)) * 1000;
+            pcb.keep_intvl = 15_000;
+            pcb.keep_cnt = 4;
             return status.ok;
         },
         else => return status.invalid,

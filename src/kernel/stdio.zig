@@ -121,6 +121,11 @@ pub const File = struct {
     drive: u8 = 0, // its drive letter (files->fstat_ex)
     refs: u32 = 1,
     writable: bool = false, // opened for writing (files->fset_time may)
+    guarding: bool = false, // in guards
+    next_guard: ?*File = null,
+
+    // Open files that Win32 programs can't delete (files->guard)
+    pub var guards: ?*File = null;
 
     pub fn create(handle: FileHandle, drive: u8) ?*File {
         const mem = platform.memory.alloc(@sizeOf(File)) orelse return null;
@@ -129,10 +134,36 @@ pub const File = struct {
         return f;
     }
 
+    pub fn guard(self: *File) void {
+        if (self.guarding) return;
+        self.guarding = true;
+        self.next_guard = guards;
+        guards = self;
+    }
+
+    fn unguard(self: *File) void {
+        if (!self.guarding) return;
+        var at = &guards;
+        while (at.*) |f| : (at = &f.next_guard) if (f == self) {
+            at.* = self.next_guard;
+            return;
+        };
+    }
+
+    pub fn isGuarded(handle: FileHandle) bool {
+        const key = platform.storage.fileKey(handle);
+        var at = guards;
+        while (at) |f| : (at = f.next_guard) {
+            if (locks.sameKey(platform.storage.fileKey(f.handle), key)) return true;
+        }
+        return false;
+    }
+
     // One user less; the last one closes it: what failed meanwhile or then
     pub fn release(self: *File) platform.Error!void {
         self.refs -= 1;
         if (self.refs > 0) return;
+        self.unguard();
         locks.dropOwner(self);
         const closed = platform.storage.close(self.handle);
         const err = self.err;

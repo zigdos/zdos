@@ -522,7 +522,9 @@ typedef struct {
        buffered, BREAK_ON / BREAK_OFF (cfg unused); false: not a port,
        INVALID_ARGUMENT */
     bool (ZDOS_CALL *serial)(int32_t handle, uint32_t op, zdos_serial_config *cfg);
-    zdos_reserved reserved_files[1];
+    /* Sharing as on Windows: Win32 programs can't delete or rename this file
+       until it closes (guarded tells them) */
+    bool (ZDOS_CALL *guard)(int32_t handle);
 
     /* Folders */
     int32_t (ZDOS_CALL *open_dir)(const char *path, size_t len);
@@ -541,7 +543,8 @@ typedef struct {
     bool (ZDOS_CALL *copy)(const char *from, size_t from_len, const char *to, size_t to_len);
     bool (ZDOS_CALL *move)(const char *from, size_t from_len, const char *to, size_t to_len);
     bool (ZDOS_CALL *delete_tree)(const char *path, size_t len);
-    zdos_reserved reserved_other[1];
+    /* Whether the file is open and guarded */
+    bool (ZDOS_CALL *guarded)(const char *path, size_t len);
     /* Handing over (nothing is inherited): share keeps the handle's object
        for a token (0: an error); claim makes it a handle in the calling
        program, once (kind 1: a socket, 2: a local socket, else 0) */
@@ -753,9 +756,9 @@ typedef struct {
        (bytes blue, green, red, unused); BIOS: a VESA mode (none without) */
     bool (ZDOS_CALL *begin_rgb)(uint32_t width, uint32_t height);
     void (ZDOS_CALL *draw_rgb)(const uint32_t *pixels);
-    /* The screen modes the firmware offers (RESOLUTION= in
-       SYSTEM.CFG), smallest first: up to max into sizes; returns how
-       many there are (BIOS: 320 x 200, 640 x 480 and the VESA modes) */
+    /* The screen modes of the GPU driver or the firmware (RESOLUTION= in
+       SYSTEM.CFG), smallest first: up to max into sizes; returns how many
+       there are (BIOS: 320 x 200, 640 x 480, and VESA modes) */
     size_t (ZDOS_CALL *modes)(zdos_screen_size *sizes, size_t max);
     /* Tabs: each program in graphics has its own screen; Alt+Tab or Win+Tab
        brings the next to the front (the text console is one too). Only the
@@ -771,7 +774,10 @@ typedef struct {
        events may wait, at most ms. False: timed out, or INTERRUPTED. Unread
        input wakes it again. */
     bool (ZDOS_CALL *wait_input)(uint32_t ms);
-    zdos_reserved reserved_gfx[1];
+    /* Switches to one of modes at once: only with a GPU driver that can
+       (else NOT_SUPPORTED: RESOLUTION= and a restart). 0 x 0: whether it
+       can, nothing changes. */
+    bool (ZDOS_CALL *set_mode)(uint32_t width, uint32_t height);
 
     /* Key presses and releases */
     bool (ZDOS_CALL *key_event)(zdos_key_event *event);
@@ -820,6 +826,7 @@ enum {
     ZDOS_DISPLAY_TASK_ENDED = 6,    /* id: task or thread */
     ZDOS_DISPLAY_PROGRAM_ENDED = 7, /* arg: its task */
     ZDOS_DISPLAY_LOST = 8,          /* the queue overflowed */
+    ZDOS_DISPLAY_SCREEN_CHANGED = 9, /* its size (set_mode) */
 };
 
 /* For the window server, ZWIN: tabs as its spaces, the switch keys, ends of
@@ -1353,6 +1360,7 @@ enum {
     ZDOS_SO_SEND_TIMEOUT,
     ZDOS_SO_PENDING_ERROR, /* get: the error code a failed connect left, once */
     ZDOS_SO_TYPE,          /* get: ZDOS_SOCKET_STREAM / DATAGRAM */
+    ZDOS_SO_KEEP_IDLE,     /* TCP: seconds of silence before keepalive asks */
 };
 
 /* The network (group "net"): TCP/IP, started at boot with NETWORK=true.
@@ -1528,6 +1536,22 @@ typedef struct {
     zdos_reserved reserved_services[5];
 } zdos_services_api;
 
+/* GPUs (group "gpu"): driver tables (gpu.zig), called directly */
+typedef struct {
+    uintptr_t slots;
+    uint32_t (ZDOS_CALL *count)(void);
+    const void *(ZDOS_CALL *get)(uint32_t index);
+    /* A client of GPU index, closed when the program ends; 0: no more,
+       or no such GPU */
+    uint32_t (ZDOS_CALL *open)(uint32_t index);
+    void (ZDOS_CALL *close)(uint32_t index, uint32_t client);
+    /* The part from (x, y, w, h) of a bgrx8 or bgra8 texture to x, y of
+       the program tab, true color and as big as the screen, copied by the
+       GPU; false: draw_rgb only */
+    bool (ZDOS_CALL *show)(uint32_t index, uint32_t texture, const int32_t from[4], int32_t x, int32_t y);
+    zdos_reserved reserved_gpu[3];
+} zdos_gpu_api;
+
 /* The groups a program uses (abi.Api), filled by zdos_init when
    the program starts: a group this ZDOS lacks, or has fewer slots
    of, is padded so its missing functions fail with NOT_SUPPORTED. */
@@ -1550,6 +1574,7 @@ typedef struct {
     const zdos_sound_api *sound;
     const zdos_display_api *display;
     const zdos_services_api *services;
+    const zdos_gpu_api *gpu;
 } zdos_api;
 
 /* Each group's slot count (abi.zig checks the same): a function put into a
@@ -1577,6 +1602,7 @@ ZDOS_ASSERT(sizeof(zdos_net_api) == (34 + 1) * sizeof(void *), "group net: shrin
 ZDOS_ASSERT(sizeof(zdos_sound_api) == (28 + 1) * sizeof(void *), "group sound: shrink the reserve the new function went into");
 ZDOS_ASSERT(sizeof(zdos_display_api) == (16 + 1) * sizeof(void *), "group display: shrink the reserve the new function went into");
 ZDOS_ASSERT(sizeof(zdos_services_api) == (8 + 1) * sizeof(void *), "group services: shrink the reserve the new function went into");
+ZDOS_ASSERT(sizeof(zdos_gpu_api) == (8 + 1) * sizeof(void *), "group gpu: shrink the reserve the new function went into");
 ZDOS_ASSERT(sizeof(zdos_service_info) == 44, "zdos_service_info must match the kernel's ServiceInfo");
 ZDOS_ASSERT(sizeof(zdos_tab_info) == 52 && sizeof(zdos_display_event) == 16, "the display records must match the kernel's");
 ZDOS_ASSERT(sizeof(zdos_sound_device_info) == 80, "zdos_sound_device_info must match the kernel's SoundDeviceInfo");
@@ -1622,6 +1648,7 @@ __attribute__((weak)) zdos_net_api zdos_net_copy;
 __attribute__((weak)) zdos_sound_api zdos_sound_copy;
 __attribute__((weak)) zdos_display_api zdos_display_copy;
 __attribute__((weak)) zdos_services_api zdos_services_copy;
+__attribute__((weak)) zdos_gpu_api zdos_gpu_copy;
 
 static inline size_t zdos_strlen(const char *s) {
     size_t n = 0;
@@ -1665,6 +1692,7 @@ static inline void zdos_init(const zdos_start *start) {
     zdos_groups.sound = (const zdos_sound_api *)zdos_connect(start, "sound", &zdos_sound_copy, sizeof(zdos_sound_copy));
     zdos_groups.display = (const zdos_display_api *)zdos_connect(start, "display", &zdos_display_copy, sizeof(zdos_display_copy));
     zdos_groups.services = (const zdos_services_api *)zdos_connect(start, "services", &zdos_services_copy, sizeof(zdos_services_copy));
+    zdos_groups.gpu = (const zdos_gpu_api *)zdos_connect(start, "gpu", &zdos_gpu_copy, sizeof(zdos_gpu_copy));
     zdos = &zdos_groups;
 }
 

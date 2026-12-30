@@ -3,6 +3,7 @@
 // slots first, functions only added at its end.
 // Drivers import this as module "drv".
 const abi = @import("abi.zig");
+pub const gpu = @import("gpu.zig");
 
 pub const cc = abi.cc;
 
@@ -195,6 +196,25 @@ pub const Api = extern struct {
     // ("phy/NAME": of its PHY), numbers big-endian: the
     // property's whole length, or -1 if there is none
     board_property: *const fn (dev: *const Device, name: [*]const u8, len: usize, out: [*]u8, cap: usize) callconv(cc) isize,
+    // A GPU (up to 4)
+    register_gpu: *const fn (g: *const gpu.Gpu) callconv(cc) bool,
+    // Device memory at its physical address: kind MapKind;
+    // false if it can't be reached
+    map_memory: *const fn (phys: u64, len: u64, kind: u32) callconv(cc) bool,
+    // Other tasks run while a driver waits (not in interrupts)
+    yield: *const fn () callconv(cc) void,
+    // \SYSTEM\DRIVERS\name, or -1
+    file_size: *const fn (name: [*]const u8, len: usize) callconv(cc) i64,
+    // The screen as the firmware left it; false without one
+    firmware_screen: *const fn (out: *gpu.Screen) callconv(cc) bool,
+    // The EDID the firmware read, up to cap bytes; returns
+    // its length, 0 if unknown
+    display_edid: *const fn (out: [*]u8, cap: usize) callconv(cc) usize,
+};
+
+pub const MapKind = struct {
+    pub const registers = 0; // uncached
+    pub const memory = 1; // write-combining
 };
 
 pub const sound_output = abi.sound_output;

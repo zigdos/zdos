@@ -12,6 +12,7 @@ const std = @import("std");
 const uefi = std.os.uefi;
 const platform = @import("../../platform.zig");
 const memory = @import("memory.zig");
+const gpu = @import("../../kernel/gpu.zig");
 
 const Gop = uefi.protocol.GraphicsOutput;
 
@@ -46,6 +47,7 @@ const Font = struct {
 };
 
 var screen: ?Screen = null;
+var card: ?*const gpu.Gpu = null; // whose driver gave the screen
 var font: Font = undefined;
 var shadow: []u32 = &.{};
 var shadow_mem: ?[*]align(8) u8 = null;
@@ -93,6 +95,7 @@ pub fn capture(set_mode: *const fn (*Gop) void) void {
     if (ptr == null and bs.locateProtocol(&Gop.guid, null, &ptr) != .success) return;
     const gop: *Gop = @ptrCast(@alignCast(ptr orelse return));
     set_mode(gop);
+    captureEdid(bs);
     const mode = gop.mode;
     const info = mode.info;
     var masks: [3]u32 = undefined;
@@ -112,6 +115,136 @@ pub fn capture(set_mode: *const fn (*Gop) void) void {
         .green = masks[1],
         .blue = masks[2],
     };
+}
+
+var edid_data: [128]u8 = undefined;
+var edid_len: usize = 0;
+
+fn captureEdid(bs: *uefi.tables.BootServices) void {
+    inline for (.{ uefi.protocol.edid.Active, uefi.protocol.edid.Discovered }) |T| {
+        var ptr: ?*anyopaque = null;
+        if (bs.locateProtocol(&T.guid, null, &ptr) == .success) if (ptr) |p| {
+            const e: *const T = @ptrCast(@alignCast(p));
+            if (e.edid) |from| if (e.size_of_edid >= edid_data.len) {
+                @memcpy(&edid_data, from[0..edid_data.len]);
+                edid_len = edid_data.len;
+                return;
+            };
+        };
+    }
+}
+
+// The first EDID block of the display; empty if unknown
+pub fn edid() []const u8 {
+    return edid_data[0..edid_len];
+}
+
+// A GPU driver takes the screen: the text again, in its memory
+pub fn adopt(g: *const gpu.Gpu) void {
+    var s: gpu.Screen = .{};
+    if (!g.screen.?(g.ctx, &s) or s.base == 0) return;
+    if (screen != null) eraseCursor();
+    var mem: ?[*]align(8) u8 = null;
+    if (shadow_mem != null and (s.width != screen.?.width or s.height != screen.?.height)) {
+        mem = shadowFor(s.width, s.height) orelse return;
+    }
+    take(g, s, mem);
+}
+
+// Another size, from the driver that has the screen; 0 x 0:
+// only whether it can. Its old memory is gone after.
+pub fn setMode(w: u32, h: u32) bool {
+    const g = card orelse return false;
+    const f = g.set_mode orelse return false;
+    const now = screen orelse return false;
+    if (w == 0 and h == 0 or w == now.width and h == now.height) return true;
+    const mem = shadowFor(w, h) orelse return false;
+    eraseCursor();
+    if (!f(g.ctx, w, h)) {
+        memory.free(mem);
+        showCursorNow();
+        return false;
+    }
+    var s: gpu.Screen = .{};
+    _ = g.screen.?(g.ctx, &s);
+    take(g, s, mem);
+    return true;
+}
+
+fn shadowFor(w: u32, h: u32) ?[*]align(8) u8 {
+    return memory.alloc(@as(usize, w) * h * @sizeOf(u32));
+}
+
+// mem: the copy for a new size
+fn take(g: *const gpu.Gpu, s: gpu.Screen, mem: ?[*]align(8) u8) void {
+    const first = shadow_mem == null;
+    if (mem) |m| {
+        if (shadow_mem) |old| memory.free(old);
+        shadow_mem = m;
+        shadow = @as([*]u32, @ptrCast(m))[0 .. @as(usize, s.width) * s.height];
+    }
+    screen = .{
+        .base = @ptrFromInt(@as(usize, @intCast(s.base))),
+        .width = s.width,
+        .height = s.height,
+        .pitch = s.pitch / 4,
+        .red = 0xFF0000,
+        .green = 0x00FF00,
+        .blue = 0x0000FF,
+    };
+    card = g;
+    if (first) {
+        _ = start();
+        return;
+    }
+    const was = cells;
+    const was_cols = grid_cols;
+    const kept: ?[]u32 = if (memory.alloc(was.len * @sizeOf(u32))) |m| @as([*]u32, @ptrCast(m))[0..was.len] else null;
+    defer if (kept) |k| memory.free(@ptrCast(@alignCast(k.ptr)));
+    if (kept) |k| @memcpy(k, was);
+    const at = getCursor();
+    // The same font, or the built-in one if it is too big now:
+    if (!loadFontFile(font.data)) _ = loadFontFile(@embedFile("default_font.zfn"));
+    setColor(cur_fg, cur_bg);
+    clear();
+    if (kept) |k| restoreText(k, was_cols, at);
+}
+
+// The text of a grid (`cols` wide, cursor `at`) on an empty
+// screen; with fewer rows than it had, the first ones go
+fn restoreText(text: []const u32, cols: u32, at: platform.Position) void {
+    const skip = (at.row + 1) -| grid_rows;
+    const n = @min(cols, grid_cols);
+    for (0..@min(text.len / cols - skip, grid_rows)) |r| {
+        @memcpy(cells[r * grid_cols ..][0..n], text[(r + skip) * cols ..][0..n]);
+    }
+    eraseCursor();
+    col = @min(at.col, grid_cols - 1);
+    row = @intCast(at.row - skip);
+    if (viewing) return;
+    paintAll();
+    flushRows(0, screen.?.height);
+    showCursorNow();
+}
+
+// Pixels were written: a GPU without memory of its own
+// copies them to its screen
+pub fn changed(x: usize, y: usize, w: usize, h: usize) void {
+    const g = card orelse return;
+    const f = g.update orelse return;
+    f(g.ctx, &.{ .x = @intCast(x), .y = @intCast(y), .w = @intCast(w), .h = @intCast(h) });
+}
+
+// The driver that has the screen; null: the firmware has it
+pub fn driver() ?*const gpu.Gpu {
+    return card;
+}
+
+pub fn firmwareScreen(out: *gpu.Screen) bool {
+    const s = screen orelse return false;
+    if (card != null) return false;
+    out.* = .{ .base = @intFromPtr(s.base), .width = s.width, .height = s.height, .pitch = s.pitch * 4 };
+    return true;
 }
 
 // A screen was found
@@ -171,6 +304,7 @@ fn flushRows(lo: u32, hi: u32) void {
         const to = s.base + @as(usize, y) * s.pitch;
         for (from, 0..) |p, x| to[x] = p;
     }
+    if (hi > lo) changed(0, lo, s.width, hi - lo);
 }
 
 const Rect = struct { x: usize, y: usize, w: usize, h: usize };
@@ -195,6 +329,7 @@ fn eraseCursor() void {
     for (r.y..r.y + r.h) |y| {
         for (r.x..r.x + r.w) |x| s.base[y * s.pitch + x] = shadow[y * s.width + x];
     }
+    changed(r.x, r.y, r.w, r.h);
 }
 
 fn showCursorNow() void {
@@ -208,6 +343,7 @@ fn showCursorNow() void {
     for (r.y..r.y + r.h) |y| {
         for (r.x..r.x + r.w) |x| s.base[y * s.pitch + x] = px;
     }
+    changed(r.x, r.y, r.w, r.h);
     drawn = at;
 }
 
@@ -441,7 +577,7 @@ pub fn loadFontFile(data: []const u8) bool {
     if (data.len < header_size + count * entry) return false;
     if (s.width < w or s.height < h) return false;
 
-    // The copy: allocated once, the screen's size doesn't change
+    // The copy: allocated once (adopt: again for another size):
     if (shadow_mem == null) {
         const pixels = @as(usize, s.width) * s.height;
         const mem = memory.alloc(pixels * @sizeOf(u32)) orelse return false;
@@ -516,6 +652,7 @@ pub fn viewEnd() void {
 pub fn altEnter() void {
     if (alt_cells.len != cells.len) {
         const mem = memory.alloc(cells.len * @sizeOf(u32)) orelse return;
+        if (alt_cells.len > 0) memory.free(@ptrCast(@alignCast(alt_cells.ptr)));
         alt_cells = @as([*]u32, @ptrCast(mem))[0..cells.len];
     }
     @memcpy(alt_cells, cells);

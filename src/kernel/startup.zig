@@ -21,6 +21,7 @@ const rtheap = @import("rtheap.zig");
 const scrollback = @import("scrollback.zig");
 const services = @import("services.zig");
 const drivers = @import("drivers.zig");
+const gpus = @import("gpus.zig");
 const hotplug = @import("hotplug.zig");
 const serial = @import("serial.zig");
 const sound = @import("sound.zig");
@@ -60,6 +61,9 @@ pub fn run() noreturn {
     // File system drivers for volumes none reads yet; then the
     // letters again in disk order, as from the start:
     if (drivers.fileSystemsNeeded()) fs.init();
+    if (env.get("REFRESH")) |v| {
+        if (!gpus.startRate(v)) con.printf("SYSTEM.CFG: REFRESH={s}: the display can't be set to it\n", .{v});
+    }
     random.load();
     reserveHeap(); // RTHEAP=
     if (env.get("VOLUME")) |v| {

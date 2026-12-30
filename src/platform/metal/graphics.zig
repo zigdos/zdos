@@ -7,6 +7,7 @@ const platform = @import("../../platform.zig");
 const memory = @import("memory.zig");
 const framebuffer = @import("framebuffer.zig");
 const screen_mode = @import("../uefi/screen_mode.zig");
+const gpu = @import("../../kernel/gpu.zig");
 
 // Pictures are copied without the firmware: the
 // kernel lock isn't needed meanwhile (api.zig, blit)
@@ -52,7 +53,50 @@ fn fitDos(w: u32, h: u32, sw: u32, sh: u32) ?Size {
     return fit;
 }
 
-// The firmware's modes, recorded before leaving it
+// RESOLUTION=, for a GPU driver that switches modes
+pub var wanted: ?platform.ScreenSize = null;
+
+// The driver has the screen: its modes, and the one wanted
+pub fn adopt(g: *const gpu.Gpu) void {
+    framebuffer.adopt(g);
+    if (framebuffer.driver() != g) return;
+    if (g.set_mode == null) return;
+    const f = g.mode orelse return;
+    screen_mode.clear();
+    if (screen()) |s| screen_mode.add(.{ .width = s.width, .height = s.height });
+    var i: u32 = 0;
+    var s: platform.ScreenSize = undefined;
+    while (f(g.ctx, i, &s.width, &s.height)) : (i += 1) screen_mode.add(s);
+    const want = wanted orelse return;
+    if (framebuffer.setMode(want.width, want.height)) screen_mode.add(want);
+}
+
+// Also a driver that draws on the firmware's screen
+pub fn shownBy(g: *const gpu.Gpu) bool {
+    const owner = framebuffer.driver() orelse return g.features & gpu.Feature.screen == 0;
+    return owner == g;
+}
+
+// Another size of the screen (0 x 0: only whether it can). The
+// picture on it is gone: nothing is drawn until the next begin.
+pub fn setMode(w: u32, h: u32) bool {
+    if (!framebuffer.setMode(w, h)) return false;
+    const s = framebuffer.surface() orelse return true;
+    if (active and (s.width != surface.width or s.height != surface.height)) {
+        surface = s;
+        width = 0;
+        height = 0;
+        out_width = 0;
+        out_height = 0;
+    }
+    return true;
+}
+
+pub const firmwareScreen = framebuffer.firmwareScreen;
+pub const edid = framebuffer.edid;
+
+// Modes of the GPU (adopt), or of the firmware, recorded
+// before leaving it
 pub fn modes() []const platform.ScreenSize {
     return screen_mode.list();
 }
@@ -101,6 +145,7 @@ fn start(w: u32, h: u32, dos_aspect: bool, rgb: bool) platform.Error!void {
     @memset(&colors, framebuffer.rgbPixel(0, 0, 0));
     // The whole screen black: the borders around the picture stay so
     for (0..s.height) |y| @memset(s.base[y * s.pitch ..][0..s.width], colors[0]);
+    framebuffer.changed(0, 0, s.width, s.height);
 }
 
 pub fn palette(first: u8, rgb: []const u8) void {
@@ -132,6 +177,7 @@ pub fn draw(picture: []const u8) void {
             @memcpy(to[0..ow], row[0..ow]);
         }
     }
+    framebuffer.changed(left, top, out_width, out_height);
 }
 
 // A true-color picture: each pixel 0x00RRGGBB
@@ -164,6 +210,8 @@ pub fn drawRgbRect(picture: []const u32, x: u32, y: u32, w: u32, h: u32) void {
             @memcpy(to[0..n], dest[0..n]);
         }
     }
+    const y0 = edge(y, out_height, height);
+    framebuffer.changed(left + sx0, top + y0, n, edge(y + h, out_height, height) - y0);
 }
 
 pub fn end() void {

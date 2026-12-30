@@ -119,13 +119,14 @@ fn fatOwner(d: *const fs.Drive, path: []const u8) Owner {
     if (std.ascii.eqlIgnoreCase(first, "TEMP")) {
         return if (parts.next() != null) asker() else .{ .uid = 0, .gid = 0, .mode = 0o777 };
     }
-    // The passwords (\CONF\SHADOW.CFG) and SUDO's time
-    // stamps: root's alone; the rest of \CONF the admins'
-    // too (Settings saves there; files and folders alike:
-    // a path tells no kind):
+    // SHADOW.CFG and the time stamps of SUDO are for root,
+    // P9.KEY not for others. The rest is also for admins, as
+    // Settings saves there. Files and folders alike, as a path
+    // doesn't tell which it is:
     if (std.ascii.eqlIgnoreCase(first, "CONF")) {
         if (parts.next()) |second| {
             if (std.ascii.eqlIgnoreCase(second, "SHADOW.CFG")) return .{ .uid = 0, .gid = 0, .mode = 0o600 };
+            if (std.ascii.eqlIgnoreCase(second, "P9.KEY")) return .{ .uid = 0, .gid = admins_gid, .mode = 0o660 };
             if (std.ascii.eqlIgnoreCase(second, "SUDO")) return .{ .uid = 0, .gid = 0, .mode = 0o700 };
         }
         return .{ .uid = 0, .gid = admins_gid, .mode = 0o775 };

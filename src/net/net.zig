@@ -1509,6 +1509,10 @@ pub fn setOption(s: *Socket, option: u32, value: u32) Error!void {
             };
             try check(locked.socketOption(s.z, zo, @intCast(@min(value, 255))));
         },
+        O.keep_idle => {
+            if (value == 0) return error.InvalidArgument;
+            try check(locked.socketOption(s.z, 6, @intCast(@min(value, 32767))));
+        },
         else => return error.InvalidArgument,
     }
 }

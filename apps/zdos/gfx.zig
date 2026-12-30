@@ -45,6 +45,15 @@ pub fn modes(buf: []ScreenSize) []ScreenSize {
     return buf[0..@min(n, buf.len)];
 }
 
+// One of modes, at once; NotSupported: no GPU driver that can
+pub fn setMode(width: u32, height: u32) Error!void {
+    return zdos.check(api().gfx.set_mode(width, height));
+}
+
+pub fn canSetMode() bool {
+    return api().gfx.set_mode(0, 0);
+}
+
 pub fn screen() Error!ScreenInfo {
     var info: ScreenInfo = undefined;
     try zdos.check(api().gfx.screen(&info));

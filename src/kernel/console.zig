@@ -536,6 +536,9 @@ pub fn pollMouse() ?platform.Mouse {
     return platform.console.pollMouse();
 }
 
+// Win went down, and no other key since
+var logo_alone = false;
+
 pub fn keyEvent() ?platform.KeyEvent {
     _ = breakRequested();
     if (inputTerm() != null) return null;
@@ -547,6 +550,13 @@ pub fn keyEvent() ?platform.KeyEvent {
     const M = platform.Mod;
     const sw = M.left_alt | M.right_alt | M.left_logo | M.right_logo;
     if (e.code == 0x0F and e.mods & sw != 0 and !api.serverInFront()) return null;
+    const is_logo = e.code == 0xE05B or e.code == 0xE05C;
+    if (e.pressed) {
+        if (!e.repeat) logo_alone = is_logo;
+    } else if (is_logo and logo_alone) {
+        logo_alone = false;
+        api.startKey();
+    }
     return e;
 }
 

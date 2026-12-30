@@ -26,6 +26,7 @@ const libraries = @import("libraries.zig");
 const sound = @import("sound.zig");
 const record = @import("record.zig");
 const services = @import("services.zig");
+const gpus = @import("gpus.zig");
 const rtheap = @import("rtheap.zig");
 const queues = @import("events.zig");
 const local = @import("local.zig");
@@ -296,7 +297,7 @@ const files_group: abi.FilesApi = .{
     .changes = filesChanges,
     .queue_watch = queueWatch,
     .serial = serialControl,
-    .reserved_files = @splat(&notSupported),
+    .guard = guard,
     .open_dir = openDir,
     .read_dir = readDir,
     .make_dir = makeDir,
@@ -308,7 +309,7 @@ const files_group: abi.FilesApi = .{
     .copy = copy,
     .move = move,
     .delete_tree = deleteTree,
-    .reserved_other = @splat(&notSupported),
+    .guarded = guarded,
     .share = shareHandle,
     .claim = claimHandle,
     .reserved_handover = @splat(&notSupported),
@@ -409,12 +410,12 @@ const gfx_group: abi.GfxApi = .{
     .screen = gfxScreen,
     .begin_rgb = gfxBeginRgb,
     .modes = gfxModes,
+    .set_mode = gfxSetMode,
     .draw_rgb = gfxDrawRgb,
     .visible = gfxVisible,
     .set_title = gfxSetTitle,
     .draw_rgb_rect = gfxDrawRgbRect,
     .wait_input = gfxWaitInput,
-    .reserved_gfx = @splat(&notSupported),
     .key_event = keyEvent,
     .text_input = textInput,
     .reserved_key_events = @splat(&notSupported),
@@ -601,6 +602,51 @@ fn servicesStart(name: [*]const u8, len: usize) callconv(abi.cc) bool {
 
 fn servicesStop(name: [*]const u8, len: usize) callconv(abi.cc) bool {
     return succeeded(services.stopNamed(name[0..len]));
+}
+
+const gpu_group: abi.GpuApi = .{
+    .slots = abi.slotsOf(abi.GpuApi),
+    .count = gpuCount,
+    .get = gpuGet,
+    .open = gpuOpen,
+    .close = gpuClose,
+    .show = gpuShow,
+    .reserved_gpu = @splat(&notSupported),
+};
+
+fn gpuCount() callconv(abi.cc) u32 {
+    return gpus.count();
+}
+
+fn gpuGet(index: u32) callconv(abi.cc) ?*const abi.gpu.Gpu {
+    return gpus.get(index);
+}
+
+fn gpuOpen(index: u32) callconv(abi.cc) u32 {
+    return gpus.open(prog(), index);
+}
+
+fn gpuClose(index: u32, client: u32) callconv(abi.cc) void {
+    gpus.close(prog(), index, client);
+}
+
+fn gpuShow(index: u32, texture: u32, from: *const abi.gpu.Rect, x: i32, y: i32) callconv(abi.cc) bool {
+    if (!@hasDecl(platform.graphics, "shownBy")) return fail(.not_supported);
+    const g = gpus.get(index) orelse return fail(.not_supported);
+    const present = g.present orelse return fail(.not_supported);
+    if (g.features & abi.gpu.Feature.present == 0 or !platform.graphics.shownBy(g)) return fail(.not_supported);
+    checkCtrlC();
+    tasks.screenLock();
+    defer tasks.screenUnlock();
+    const t = &tabs[tabOf(prog()) orelse return fail(.not_supported)];
+    const s = platform.graphics.screen() orelse return fail(.not_supported);
+    if (t.kind != .rgb or t.width != s.width or t.height != s.height) return fail(.not_supported);
+    errorSlot().* = .none;
+    if (!isFront(t)) return true;
+    const held = tasks.dropKernel();
+    const ok = present(g.ctx, texture, from, x, y, false);
+    if (held) _ = tasks.enterKernel();
+    return ok or fail(.not_supported);
 }
 
 const display_group: abi.DisplayApi = .{
@@ -1688,6 +1734,7 @@ pub fn end(p: *Program) void {
         platform.speaker.tone(0, false);
         speaker_owner = null;
     }
+    gpus.programEnded(p);
     sound.programEnded(p);
     record.programEnded(p);
     // Its redirections end, before the files and pipes they use are closed
@@ -2007,6 +2054,27 @@ fn gfxModes(sizes: [*]abi.ScreenSize, max: usize) callconv(abi.cc) usize {
     return all.len;
 }
 
+// The front tab again on the new screen; one too big for it
+// gives way to the server, which hears of it
+fn gfxSetMode(width: u32, height: u32) callconv(abi.cc) bool {
+    if (!@hasDecl(platform.graphics, "setMode")) return fail(.not_supported);
+    if (!con.graphicsAllowed()) return fail(.not_supported);
+    tasks.screenLock();
+    defer tasks.screenUnlock();
+    const was = platform.graphics.screen() orelse return fail(.not_supported);
+    if (width != 0 or height != 0) scrollback.leave();
+    if (!platform.graphics.setMode(width, height)) return fail(.not_supported);
+    errorSlot().* = .none;
+    const now = platform.graphics.screen().?;
+    if (now.width == was.width and now.height == was.height) return true;
+    if (front) |f| {
+        const fits = tabs[f].width <= now.width and tabs[f].height <= now.height;
+        show(if (fits) f else serverTab());
+    }
+    post(abi.DisplayEventKind.screen_changed, 0, 0);
+    return true;
+}
+
 // The caller's tab, its picture kept as the last: the screen
 // lock held (screenUnlock after), null if it has no tab of
 // that kind
@@ -2182,6 +2250,17 @@ pub fn switchKey(mods: u16) bool {
     show(st);
     post(abi.DisplayEventKind.switch_key, from, mods);
     return true;
+}
+
+// Win pressed and let go alone in another tab: the server's
+// to the front, and told
+pub fn startKey() void {
+    const st = serverTab() orelse return;
+    const f = front orelse return;
+    if (f == st) return;
+    const from = tabs[f].id;
+    show(st);
+    post(abi.DisplayEventKind.start_key, from, 0);
 }
 
 // Ctrl+Win+Left / Right with a server: the previous or next
@@ -3088,6 +3167,26 @@ fn deleteFile(path: [*]const u8, len: usize) Error!void {
     const r = try resolve(path, len);
     try perm.checkRemove(r.drive, &r.path);
     return fs.deleteFile(r.drive, r.path.slice());
+}
+
+fn guard(handle: i32) callconv(abi.cc) bool {
+    const f = lockedFile(handle) catch |err| return succeeded(err);
+    f.guard();
+    errorSlot().* = .none;
+    return true;
+}
+
+fn guarded(path: [*]const u8, len: usize) callconv(abi.cc) bool {
+    return result(bool, isGuarded(path, len), false);
+}
+
+fn isGuarded(path: [*]const u8, len: usize) Error!bool {
+    if (stdio.File.guards == null) return false;
+    const r = try resolve(path, len);
+    if (try fs.kindOf(r.drive, &r.path) != .file) return false;
+    const f = try fs.openFile(r.drive, r.path.slice(), .read);
+    defer fs.close(f);
+    return stdio.File.isGuarded(f);
 }
 
 fn openDir(path: [*]const u8, len: usize) callconv(abi.cc) i32 {
