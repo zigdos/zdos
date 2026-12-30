@@ -8,6 +8,7 @@ comptime {
 }
 
 pub const zdos_file_version = [4]u8{ 2, 15, 0, 0 };
+pub const zdos_optimize = .fast;
 
 // What the library needs of ZDOS (memory and files of the caller):
 pub const sys = struct {

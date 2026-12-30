@@ -75,7 +75,7 @@ for arch in $(arches "$@"); do
     mkdir -p "$obj"
     echo "=== SQLITE.ZDL for $arch ==="
     $STUBS SQLITE "$FUNCS" "$obj/libsqlite3.a"
-    $CC -Os $LIB_FLAGS $VERSION_FLAGS -I"$BUILD" -I"$AMALG" -I"$PORT" -w -c "$PORT/sqlite_zdl.c" -o "$obj/sqlite_zdl.o"
+    $CC -O2 $LIB_FLAGS $VERSION_FLAGS -I"$BUILD" -I"$AMALG" -I"$PORT" -w -c "$PORT/sqlite_zdl.c" -o "$obj/sqlite_zdl.o"
     $CC "$obj/sqlite_zdl.o" -o "$obj/SQLITE.ZDL"
     echo "=== SQLITE3.APP, SQLTEST.APP for $arch ==="
     $CC -Os $SHELL_FLAGS -I"$AMALG" -w "$AMALG/shell.c" "$obj/libsqlite3.a" -o "$obj/SQLITE3.APP"

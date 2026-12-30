@@ -181,7 +181,19 @@ zig objcopy -O binary build/uefi-x86_64/myprog.elf build/uefi-x86_64/MYPROG.APP
 
 Programs that hash or check passwords with Argon2 (`apps/zdos/users.zig`: `LOGIN`, `PASSWD`, `ADDUSER`, `SU`, `SUDO`, `SSHD`, `SSHTEST`) are built single-threaded (`-fsingle-threaded`, `usesArgon2` in `build.zig`): std's Argon2 has a several-thread path through `std.Thread`, which has no freestanding version.
 
-**Optimization:** `ReleaseSmall` gives the smallest programs (the one above is about 9 KB, most of it page padding: 4.5 KB with `app-x86_64-compac.ld`; `DEMO` about 78 KB). `ReleaseSafe` keeps Zig's bounds and overflow checks while developing, but programs get much larger and a failed check halts the machine.
+**Optimization:** `ReleaseSmall` gives the smallest programs (the one above is about 9 KB, most of it page padding: 4.5 KB with `app-x86_64-compac.ld`; `DEMO` about 78 KB), `ReleaseFast` the fastest, up to twice as big. `ReleaseSafe` keeps Zig's bounds and overflow checks while developing, but programs get much larger and a failed check halts the machine.
+
+`zig build` makes drivers (`sys/`) fast, and programs, libraries, and kernels small. A line in the main source file changes that; `build.zig` keeps no list:
+
+```zig
+pub const zdos_optimize = .fast; // or .small; in C the same words in a comment
+```
+
+- Fast: drawing, pictures, 3D, sound, encryption, compression, interpreters, databases.
+- Small: what waits for the disk, the network, or the user: commands, dialogs, settings, tools.
+- In doubt: build both, time the slow operation, and keep small if the difference can't be measured.
+
+Copying memory is fast in both: `zig build` gives small programs the fast `memcpy` and `memmove` of Zig (`Copying` in `build.zig`). A program built by hand with `ReleaseSmall` copies byte by byte.
 
 Useful parts of `zdos/zdos.zig`:
 
@@ -284,7 +296,7 @@ objcopy -O binary build/uefi-x86_64/prog.elf build/uefi-x86_64/PROG.APP
 
 ### Where programs and their data go
 
-The build folders and what goes onto drive C: are listed in the README's [Building](../README.md#building). Programs built with their own scripts (`ports/`) put their `.APP` into `build/<edition>/APPS_3RD/` or `GAMES/`, programs with many files of their own a folder in `PROGRAMS/`, and their data into `build/DATA/<NAME>/`.
+The build folders and what goes onto drive C: are listed in the README's [Building](../README.md#building). Programs built with their own scripts (`ports/`) put their `.APP` into `build/<edition>/APPS_3RD/` or `GAMES/`, programs with many files of their own a folder in `PROGRAMS/`, and their data into `build/DATA/<NAME>/`. A big game has a folder of its own, `C:\GAMES\<NAME>`: the program in `build/<edition>/GAMES/<NAME>/`, its files in `build/GAMES/<NAME>/`.
 
 A program finds its data in `..\DATA\<NAME>` seen from its own folder (`program_path`: `C:\GAMES\DOOM.APP` -> `C:\DATA\DOOM`). Data that can't be kept apart goes next to the program.
 
@@ -311,4 +323,4 @@ Ported games are built by their own scripts into the same folders ([ports](../po
 - `ports/`: programs and libraries from elsewhere ([ports/README.md](../ports/README.md)).
 - `tools/`: the build's tools (`build/`, `disk/`) and `zlint.zig`, a check of the sources (`zig run tools/zlint.zig`): errors for whole arrays copied (`a[f(x)]`, `for (a)`: Zig copies the array; index first, or `for (&a) |*x|`), warnings for slow work under a lock or with interrupts off (`// zlint ok: reason` on the line or the one above accepts one); `tests/lint/` runs it with the rest; `tests/`: the tests in QEMU (`tests/win32/`: a suite per Win32 library; `tests/sdk/`: the C library at run time; `run-all.py` runs both with the rest, its machines with a silent sound card; `tests/sound/`: what each sound card plays, recorded and compared, not in `run-all.py`); `zig build test`: the libraries' pure parts on the host (`libs/*/tests.zig`).
 - `conf/`, `scripts/`, `fonts/`, `keyb/`, `icons/`, `data/`: what goes onto drive C:.
-- `build.zig`, `install.sh`, `run-*.sh`: building and releases, installing, running in QEMU.
+- `build.zig`, `install.sh`, `clean.sh`, `run-*.sh`: building and releases, installing, cleaning `build/`, running in QEMU.

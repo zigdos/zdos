@@ -400,6 +400,7 @@ pub fn AlphaBlend(hdc: HDC, x: i32, y: i32, cx: i32, cy: i32, hsrc: HDC, sx: i32
     const src = core.dcOf(hsrc) orelse return 0;
     if (cx <= 0 or cy <= 0 or sw <= 0 or sh <= 0) return 0;
     core.syncSource(src);
+    dc.drawn = true;
     const ca: u32 = bf.SourceConstantAlpha;
     const per_pixel = bf.AlphaFormat & AC_SRC_ALPHA != 0;
     const target = Rect.xywh(x + dc.ox, y + dc.oy, cx, cy);
@@ -457,6 +458,7 @@ pub fn TransparentBlt(hdc: HDC, x: i32, y: i32, cx: i32, cy: i32, hsrc: HDC, sx:
     const src = core.dcOf(hsrc) orelse return 0;
     if (cx <= 0 or cy <= 0 or sw <= 0 or sh <= 0) return 0;
     core.syncSource(src);
+    dc.drawn = true;
     const k = w.rgb(key);
     const target = Rect.xywh(x + dc.ox, y + dc.oy, cx, cy);
     for (dc.clip.items()) |clip| {

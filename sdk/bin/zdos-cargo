@@ -82,7 +82,7 @@ compiler_rt() {
     esac
     local tmp
     tmp=$(mktemp -d "$dir/rt.XXXXXX")
-    zig build-lib "${target[@]}" -O ReleaseSmall -fPIC -fno-emit-h --name compiler_rt \
+    zig build-lib "${target[@]}" -O ReleaseFast -fPIC -fno-emit-h --name compiler_rt \
         --cache-dir "$tmp/cache" "$zig_lib/compiler_rt.zig" -femit-bin="$tmp/libcompiler_rt.a" >&2
     mv -f "$tmp/libcompiler_rt.a" "$lib"
     rm -rf "$tmp"
@@ -354,6 +354,7 @@ case $cmd in
             sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' "$log" | while IFS= read -r elf; do
                 app=$(dirname "$elf")/$(basename "$elf" | tr 'a-z' 'A-Z').APP
                 zig objcopy -O binary "$elf" "$app"
+                chmod +x "$app"
                 echo "    Finished $app ($(wc -c < "$app" | tr -d ' ') bytes)" >&2
             done
         fi

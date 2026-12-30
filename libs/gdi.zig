@@ -13,7 +13,8 @@ comptime {
     w.checkExports(Api, @embedFile("gdi/exports.def"));
 }
 
-pub const zdos_file_version = [4]u8{ 0, 1, 0, 0 };
+pub const zdos_file_version = [4]u8{ 0, 2, 3, 0 };
+pub const zdos_optimize = .fast;
 
 pub const cc = w.cc;
 const HDC = w.HDC;
@@ -263,6 +264,7 @@ pub const Dc = struct {
     bounds_on: bool = false, // DCB_ENABLE: drawing isn't added
     justify: i32 = 0, // SetTextJustification's extra
     justify_breaks: i32 = 0,
+    drawn: bool = false, // something may have been drawn
 
     // ox, oy again from the base and the origins
     pub fn place(dc: *Dc) void {
@@ -288,6 +290,7 @@ pub const Dc = struct {
     }
 
     pub fn canvas(dc: *Dc) gdi.Canvas {
+        dc.drawn = true;
         return gdi.Canvas.init(&dc.surface, &dc.clip);
     }
 
@@ -345,6 +348,12 @@ fn zdos_gdi_end(h: HDC) callconv(cc) void {
     o.dc.?.free();
     a.destroy(o.dc.?);
     o.kind = .free;
+}
+
+// USER's, before zdos_gdi_end: was anything drawn?
+fn zdos_gdi_drawn(h: HDC) callconv(cc) BOOL {
+    const dc = dcOf(h) orelse return 0;
+    return @intFromBool(dc.drawn);
 }
 
 // The fonts, made at first use
@@ -730,6 +739,7 @@ fn drawText(hdc: HDC, text: []const u8, r: *w.RECT, flags: u32) i32 {
     defer clip.deinit();
     clip.copyFrom(&dc.clip) catch return 0;
     if (flags & w.DT_NOCLIP == 0) clip.intersect(dc.rect(r.*));
+    dc.drawn = true;
     var c = gdi.Canvas.init(&dc.surface, &clip);
     for (lines[0..count]) |line| {
         const lw = f.measure(line);
@@ -885,6 +895,7 @@ fn GetDeviceCaps(hdc: HDC, what: i32) callconv(cc) i32 {
         w.VERTRES => if (screen_size[1] > 0) screen_size[1] else dc.surface.height,
         w.BITSPIXEL => 32,
         w.PLANES => 1,
+        w.VREFRESH => @intCast(zdos.system.refreshRate()),
         else => 0,
     };
 }
@@ -1217,13 +1228,40 @@ fn lowDib(i: *align(1) const BITMAPINFOHEADER) ?struct { handle: HGDIOBJ, bits: 
 }
 
 // A DIB drawn into a DC (scaled to dw x dh)
+// 32-bpp pixels as they are, no copy
+fn asSurface(i: *align(1) const BITMAPINFOHEADER, bits: *const anyopaque) ?gdi.Surface {
+    if (i.biBitCount != 32 or i.biCompression != BI_RGB or @intFromPtr(bits) % 4 != 0) return null;
+    if (i.biWidth <= 0 or i.biHeight == 0) return null;
+    const px: [*]u32 = @ptrCast(@alignCast(@constCast(bits)));
+    const height: i32 = @intCast(@abs(i.biHeight));
+    if (i.biHeight < 0) return .{ .pixels = px, .width = i.biWidth, .height = height, .stride = i.biWidth };
+    const last = @as(usize, @intCast(height - 1)) * @as(usize, @intCast(i.biWidth));
+    return .{ .pixels = px + last, .width = i.biWidth, .height = height, .stride = -i.biWidth };
+}
+
+fn overlap(p: *const gdi.Surface, q: *const gdi.Surface) bool {
+    const x = memoryOf(p);
+    const y = memoryOf(q);
+    return x[0] < y[1] and y[0] < x[1];
+}
+
+fn memoryOf(s: *const gdi.Surface) [2]usize {
+    const first = @intFromPtr(s.row(0));
+    const last = @intFromPtr(s.row(@max(s.height, 1) - 1));
+    return .{ @min(first, last), @max(first, last) + @as(usize, @intCast(s.width)) * 4 };
+}
+
 fn StretchDIBits(hdc: HDC, dx: i32, dy: i32, dw: i32, dh: i32, sx: i32, sy: i32, sw: i32, sh: i32, bits: ?*const anyopaque, info: ?*align(1) const BITMAPINFOHEADER, _: u32, rop: u32) callconv(cc) i32 {
     const i = info orelse return 0;
     const p = bits orelse return 0;
+    const dc = dcOf(hdc) orelse return 0;
+    if (asSurface(i, p)) |s| if (!overlap(&s, &dc.surface)) {
+        blit(dc, dx, dy, dw, dh, &s, 0, 0, sx, sy, sw, sh, rop);
+        return dh;
+    };
     const tmp = makeBitmap(@intCast(@abs(i.biWidth)), @intCast(@abs(i.biHeight)), false) orelse return 0;
     defer freeBitmap(tmp);
     if (!decodeDib(i, @ptrCast(p), &tmp.surface)) return 0;
-    const dc = dcOf(hdc) orelse return 0;
     blit(dc, dx, dy, dw, dh, &tmp.surface, 0, 0, sx, sy, sw, sh, rop);
     return dh;
 }
@@ -1274,16 +1312,36 @@ fn usesSource(op: u32) bool {
     return op != PATCOPY and op != PATINVERT and op != DSTINVERT and op != BLACKNESS and op != WHITENESS;
 }
 
+// The same size, all of it there
+fn copyRows(to: gdi.Surface, area: Rect, src: *const gdi.Surface, from: Rect) void {
+    const n: usize = @intCast(area.width());
+    var y: i32 = 0;
+    while (y < area.height()) : (y += 1) {
+        const d = to.row(area.top + y)[@intCast(area.left)..][0..n];
+        const s = src.row(from.top + y)[@intCast(from.left)..][0..n];
+        for (d, s) |*p, v| p.* = v & 0xFFFFFF;
+    }
+}
+
 // dw x dh at dx, dy of dc from sw x sh at sx, sy of src (nearest pixel
 // when scaled), through dc's clip; overlapping copies in the right order
 pub fn blit(dc: *Dc, dx: i32, dy: i32, dw: i32, dh: i32, src: ?*const gdi.Surface, sox: i32, soy: i32, sx: i32, sy: i32, sw: i32, sh: i32, op: u32) void {
     if (dw == 0 or dh == 0) return;
+    dc.drawn = true;
     const pat = brushColor(dc, dc.brush) orelse 0;
     const target = Rect.xywh(dx + dc.ox, dy + dc.oy, @intCast(@abs(dw)), @intCast(@abs(dh)));
     const same = if (src) |s| s.pixels == dc.surface.pixels else false;
     for (dc.clip.items()) |clip| {
         const area = target.intersect(clip).intersect(dc.surface.bounds());
         if (area.isEmpty()) continue;
+        if (op == SRCCOPY and !same and sw == dw and sh == dh) if (src) |s| {
+            const from = area.offset(sx + sox - target.left, sy + soy - target.top);
+            const inside = from.intersect(s.bounds());
+            if (inside.width() == from.width() and inside.height() == from.height()) {
+                copyRows(dc.surface, area, s, from);
+                continue;
+            }
+        };
         // copying down, from the bottom row:
         const up = same and dy + dc.oy > sy + soy;
         const left = same and dx + dc.ox > sx + sox;
@@ -1502,6 +1560,7 @@ fn GetDIBits(_: HDC, hbm: HGDIOBJ, start: u32, lines: u32, bits: ?*anyopaque, in
 // (rectangles of the picture, valid until the DC changes)
 fn zdos_gdi_dc_target(h: HDC, out: *w.DcSetup) callconv(cc) BOOL {
     const dc = dcOf(h) orelse return 0;
+    dc.drawn = true;
     const r = dc.clip.items();
     out.* = std.mem.zeroes(w.DcSetup);
     out.pixels = @intFromPtr(dc.surface.pixels);

@@ -1,7 +1,6 @@
 // Builds ZDOS's editions into build/<edition>/.
-//   zig build [EDITION] [-Dtest-disks]
+//   zig build [EDITION]
 //   zig build test-disks | dist [-Dversion=...]
-//   zig build usb-<stick>: build/usb-<stick> for install.sh
 //   zig build test: the libraries' host tests (libs/host_tests.zig)
 // Editions: x86_64, arm64, riscv64 (metal), uefi-x86_64, uefi-arm64,
 // uefi-riscv64, x86 (BIOS).
@@ -54,13 +53,12 @@ pub fn build(b: *std.Build) void {
     const zdos_version = @import("src/kernel/version.zig").zdos;
     const version = b.option([]const u8, "version", "Version in the names of the release zips (default: src/kernel/version.zig's, as 0.2)") orelse
         b.fmt("{d}.{d}", .{ zdos_version[0], zdos_version[1] });
-    const rpi4_firmware = b.option([]const u8, "rpi4-firmware", "The Raspberry Pi 4 UEFI firmware folder, for the release");
-    const with_test_disks = b.option(bool, "test-disks", "Build each edition with its test disks") orelse false;
+    const rpi4_firmware = b.option([]const u8, "rpi4-firmware", "The Raspberry Pi 4 UEFI firmware folder, for the release and install.sh");
     const disks = hostTool(b, "disks");
     const release = runInSources(b, disks, &.{ "release", version });
     if (rpi4_firmware) |fw| release.addArg(fw);
     b.step("dist", "The release zips in dist/ (-Dversion=...)").dependOn(&release.step);
-    const test_disks = b.step("test-disks", "Extra disks for testing in QEMU (the run scripts attach them)");
+    b.step("test-disks", "Extra disks for testing in QEMU (the run scripts attach them with ZDOS_TEST_DISKS=1)").dependOn(&runInSources(b, disks, &.{"test-disks"}).step);
     // build/host/mkmfs3: Minix volumes on the host (the tests, USB sticks)
     const mkmfs3 = mkmfs3Tool(b);
     b.step("mkmfs3", "The host's Minix formatter (build/host/mkmfs3)").dependOn(mkmfs3);
@@ -79,42 +77,25 @@ pub fn build(b: *std.Build) void {
     host_tests.root_module.addImport("zdos", host_zdos);
     host_tests.root_module.addImport("zpng", b.createModule(.{ .root_source_file = b.path("apps/vendor/zpng/src/zpng.zig"), .target = b.graph.host }));
     host_tests.root_module.addImport("zjpeg", b.createModule(.{ .root_source_file = b.path("apps/vendor/zjpeg/src/root.zig"), .target = b.graph.host }));
-    b.step("test", "The libraries' host tests").dependOn(&b.addRunArtifact(host_tests).step);
+    const testing = b.step("test", "The libraries' host tests");
+    testing.dependOn(&b.addRunArtifact(host_tests).step);
+    // Math without SSE, as 32-bit programs of the host:
+    if (b.graph.host.result.cpu.arch == .x86_64 and b.graph.host.result.os.tag == .linux) {
+        const old_cpu = b.resolveTargetQuery(.{ .cpu_arch = .x86, .os_tag = .linux, .cpu_model = .{ .explicit = &std.Target.x86.cpu.i686 } });
+        const x87 = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("tests/sdk/x87.zig"), .target = old_cpu, .optimize = .ReleaseFast }) });
+        x87.root_module.addImport("x87", b.createModule(.{ .root_source_file = b.path("apps/zdos/x87.zig"), .target = old_cpu, .optimize = .ReleaseFast }));
+        testing.dependOn(&b.addRunArtifact(x87).step);
+    }
 
-    var images_of: [editions.len]*std.Build.Step = undefined;
-    for (editions, 0..) |e, i| {
+    for (editions) |e| {
         const images = runInSources(b, disks, &.{ "images", e.folder });
-        images_of[i] = &images.step;
+        if (rpi4_firmware) |fw| if (e.arch == .aarch64) images.addArg(fw);
         images.step.dependOn(compile(b, e, binutils));
         const edition = b.step(e.name, b.fmt("The {s} edition (build/{s})", .{ e.name, e.folder }));
         edition.dependOn(&images.step);
         edition.dependOn(mkmfs3);
         b.getInstallStep().dependOn(&images.step);
         release.step.dependOn(&images.step);
-        const edition_test_disks = runInSources(b, disks, &.{ "test-disks", e.folder });
-        test_disks.dependOn(&edition_test_disks.step);
-        if (with_test_disks) {
-            edition.dependOn(&edition_test_disks.step);
-            b.getInstallStep().dependOn(&edition_test_disks.step);
-        }
-    }
-
-    // A stick or card: the folder of its release zip, with its
-    // edition built first
-    for ([_][2][]const u8{
-        .{ "metal-x86_64", "metal-x86_64" },
-        .{ "metal-rpi4u", "metal-arm64" },
-        .{ "uefi-x86_64", "uefi-x86_64" },
-        .{ "uefi-rpi4u", "uefi-arm64" },
-        .{ "metal-riscv64", "metal-riscv64" },
-        .{ "uefi-riscv64", "uefi-riscv64" },
-    }) |stick| {
-        const usb = runInSources(b, disks, &.{ "usb", stick[0] });
-        if (rpi4_firmware) |fw| usb.addArg(fw);
-        for (editions, 0..) |e, i| {
-            if (std.mem.eql(u8, e.folder, stick[1])) usb.step.dependOn(images_of[i]);
-        }
-        b.step(b.fmt("usb-{s}", .{stick[0]}), b.fmt("build/usb-{s}, for install.sh", .{stick[0]})).dependOn(&usb.step);
     }
 }
 
@@ -138,6 +119,7 @@ fn compile(b: *std.Build, e: Edition, binutils: []const u8) *std.Build.Step {
     // BIOS edition: no MMX / SSE, runs on every CPU from the Pentium Pro on.
     if (e.arch == .x86) query.cpu_model = .{ .explicit = &std.Target.x86.cpu.i686 };
     const target = b.resolveTargetQuery(query);
+    const copying: Copying = .init(b, target);
     const kernel_options = b.addOptions();
     kernel_options.addOption(i64, "build_day", @divFloor(std.time.timestamp(), 86400)); // from 1970
 
@@ -145,8 +127,9 @@ fn compile(b: *std.Build, e: Edition, binutils: []const u8) *std.Build.Step {
     if (e.arch == .x86) {
         const kernel = b.addExecutable(.{
             .name = "kernel",
-            .root_module = b.createModule(.{ .root_source_file = b.path("src/main_bios.zig"), .target = target, .optimize = .ReleaseSmall }),
+            .root_module = b.createModule(.{ .root_source_file = b.path("src/main_bios.zig"), .target = target, .optimize = modeOf(b, "src/main_bios.zig") }),
         });
+        copying.addTo(kernel.root_module);
         kernel.setLinkerScript(b.path("src/boot/bios/kernel.ld"));
         kernel.root_module.addOptions("build_options", kernel_options);
         const run = b.addRunArtifact(hostTool(b, "bios-boot"));
@@ -165,18 +148,25 @@ fn compile(b: *std.Build, e: Edition, binutils: []const u8) *std.Build.Step {
         };
         // No PE files for RISC-V in Zig 0.14: an ELF kernel, converted
         const convert = e.arch == .riscv64;
+        const kernel_target = if (convert) target else b.resolveTargetQuery(.{ .cpu_arch = e.arch, .os_tag = .uefi });
+        const source = if (e.platform == .metal) "src/main.zig" else "src/main_uefi.zig";
         const kernel = b.addExecutable(.{
             .name = name,
             .root_module = b.createModule(.{
-                .root_source_file = b.path(if (e.platform == .metal) "src/main.zig" else "src/main_uefi.zig"),
-                .target = if (convert) target else b.resolveTargetQuery(.{ .cpu_arch = e.arch, .os_tag = .uefi }),
-                .optimize = .ReleaseSmall,
+                .root_source_file = b.path(source),
+                .target = kernel_target,
+                .optimize = modeOf(b, source),
                 // Metal takes interrupts on the kernel's stack: no red zone.
                 .red_zone = if (e.platform == .metal and e.arch == .x86_64) false else null,
                 .unwind_tables = if (convert) .none else null,
             }),
         });
         kernel.root_module.addOptions("build_options", kernel_options);
+        if (convert) copying.addTo(kernel.root_module) else {
+            // PE files take no second memcpy: all of the runtime library:
+            kernel.bundle_compiler_rt = false;
+            kernel.root_module.addObjectFile(runtime(b, kernel_target, "compiler_rt.zig"));
+        }
         if (e.platform == .metal) kernel.root_module.addAnonymousImport("default_font.zfn", .{ .root_source_file = b.path("fonts/terminal/spleen-12x24.zfn") });
         var image = kernel.getEmittedBin();
         if (convert) {
@@ -194,6 +184,10 @@ fn compile(b: *std.Build, e: Edition, binutils: []const u8) *std.Build.Step {
     const abi = b.createModule(.{ .root_source_file = b.path("src/kernel/abi.zig"), .target = target, .optimize = .ReleaseSmall });
     const zdos = b.createModule(.{ .root_source_file = b.path("apps/zdos/zdos.zig"), .target = target, .optimize = .ReleaseSmall });
     zdos.addImport("abi", abi);
+    // The 3D libraries, for GPUTEST:
+    const three_d = b.addWriteFiles();
+    for ([_][]const u8{ "d3d", "opengl" }) |name| _ = three_d.addCopyDirectory(b.path(b.fmt("libs/{s}", .{name})), name, .{});
+    const three_d_root = three_d.add("libs.zig", "pub const dev = @import(\"d3d/device.zig\");\npub const api = @import(\"opengl/api.zig\");\npub const context = @import(\"opengl/context.zig\");\n");
     for ([_][2][]const u8{ .{ "apps", "APPS" }, .{ "games", "GAMES" } }) |folder| {
         for (sourceFiles(b, folder[0])) |source| {
             const stem = std.fs.path.stem(source);
@@ -201,7 +195,7 @@ fn compile(b: *std.Build, e: Edition, binutils: []const u8) *std.Build.Step {
             const mod = b.createModule(.{
                 .root_source_file = if (is_zig) b.path(source) else null,
                 .target = target,
-                .optimize = .ReleaseSmall,
+                .optimize = modeOf(b, source),
                 .red_zone = if (e.arch == .x86_64) false else null,
                 .stack_protector = if (is_zig) null else false,
                 .unwind_tables = .none, // the linker scripts keep .eh_frame (C++ exceptions)
@@ -212,6 +206,12 @@ fn compile(b: *std.Build, e: Edition, binutils: []const u8) *std.Build.Step {
                 // The games get apps/zdos as module "zdos":
                 mod.addImport("abi", abi);
                 if (std.mem.eql(u8, folder[0], "games")) mod.addImport("zdos", zdos);
+                if (std.mem.eql(u8, stem, "gputest")) {
+                    const libs = b.createModule(.{ .root_source_file = three_d_root });
+                    libs.addImport("abi", abi);
+                    mod.addImport("libs", libs);
+                    mod.addImport("drv", abi);
+                }
                 // ZWIN of the UEFI edition makes key releases itself:
                 if (std.mem.eql(u8, stem, "zwin")) {
                     const edition = b.addOptions();
@@ -233,14 +233,15 @@ fn compile(b: *std.Build, e: Edition, binutils: []const u8) *std.Build.Step {
                 mod.addCSourceFile(.{ .file = b.path(source), .flags = &.{"-ffreestanding"} });
                 mod.addIncludePath(b.path("sdk/src"));
             }
+            copying.addTo(mod);
             const exe = b.addExecutable(.{ .name = stem, .root_module = mod });
             exe.entry = .{ .symbol_name = "zdos_entry" };
             exe.pie = true;
             exe.setLinkerScript(b.path(e.linker_script));
-            const app = b.addObjCopy(exe.getEmittedBin(), .{ .format = .bin });
+            const app = flatApp(b, exe);
             const name = std.ascii.allocUpperString(b.allocator, stem) catch @panic("OOM");
             const to = if (isSystemApp(stem)) "SYSTEM" else folder[1];
-            out.addCopyFileToSource(app.getOutput(), b.fmt("{s}/{s}/{s}.APP", .{ dir, to, name }));
+            out.addCopyFileToSource(app, b.fmt("{s}/{s}/{s}.APP", .{ dir, to, name }));
         }
     }
 
@@ -255,8 +256,7 @@ fn compile(b: *std.Build, e: Edition, binutils: []const u8) *std.Build.Step {
             const mod = b.createModule(.{
                 .root_source_file = b.path(source),
                 .target = target,
-                // DDRAW rasterizes Direct3D; speed over size:
-                .optimize = if (std.mem.eql(u8, stem, "ddraw")) .ReleaseFast else .ReleaseSmall,
+                .optimize = modeOf(b, source),
                 .red_zone = if (e.arch == .x86_64) false else null,
                 .single_threaded = if (is_lib and std.mem.eql(u8, stem, "zcrypt")) true else null,
             });
@@ -265,10 +265,11 @@ fn compile(b: *std.Build, e: Edition, binutils: []const u8) *std.Build.Step {
                 mod.addImport("zdos", zdos);
                 // GDI+'s codecs: the vendored PNG and JPEG ones
                 if (std.mem.eql(u8, stem, "gdiplus")) {
-                    mod.addImport("zpng", b.createModule(.{ .root_source_file = b.path("apps/vendor/zpng/src/zpng.zig"), .target = target, .optimize = .ReleaseSmall }));
-                    mod.addImport("zjpeg", b.createModule(.{ .root_source_file = b.path("apps/vendor/zjpeg/src/root.zig"), .target = target, .optimize = .ReleaseSmall }));
+                    mod.addImport("zpng", b.createModule(.{ .root_source_file = b.path("apps/vendor/zpng/src/zpng.zig"), .target = target, .optimize = modeOf(b, source) }));
+                    mod.addImport("zjpeg", b.createModule(.{ .root_source_file = b.path("apps/vendor/zjpeg/src/root.zig"), .target = target, .optimize = modeOf(b, source) }));
                 }
             } else mod.addImport("drv", drv);
+            copying.addTo(mod);
             const exe = b.addExecutable(.{ .name = stem, .root_module = mod });
             exe.entry = if (is_lib) .disabled else .{ .symbol_name = "zdos_driver_init" };
             exe.pie = true;
@@ -291,11 +292,12 @@ fn compile(b: *std.Build, e: Edition, binutils: []const u8) *std.Build.Step {
         const stem = std.fs.path.stem(source);
         const mod = b.createModule(.{
             .target = target,
-            .optimize = .ReleaseSmall,
+            .optimize = modeOf(b, source),
             .red_zone = if (e.arch == .x86_64) false else null,
             .stack_protector = false,
             .unwind_tables = .none,
         });
+        copying.addTo(mod);
         const flags = &.{ "-ffreestanding", "-fno-builtin" };
         mod.addCSourceFile(.{ .file = b.path(source), .flags = flags });
         for (sdk_sources) |s| mod.addCSourceFile(.{ .file = b.path(b.fmt("sdk/src/{s}", .{s})), .flags = flags });
@@ -314,14 +316,79 @@ fn compile(b: *std.Build, e: Edition, binutils: []const u8) *std.Build.Step {
         exe.entry = .{ .symbol_name = "zdos_entry" };
         exe.pie = true;
         exe.setLinkerScript(b.path(e.linker_script));
-        const app = b.addObjCopy(exe.getEmittedBin(), .{ .format = .bin });
+        const app = flatApp(b, exe);
         const name = std.ascii.allocUpperString(b.allocator, stem) catch @panic("OOM");
-        out.addCopyFileToSource(app.getOutput(), b.fmt("{s}/APPS/{s}.APP", .{ dir, name }));
+        out.addCopyFileToSource(app, b.fmt("{s}/APPS/{s}.APP", .{ dir, name }));
     }
     return &out.step;
 }
 
 // HELPERS
+
+// ELF -> the flat .APP ZDOS loads. objcopy's file has no permission
+// to run, this one has.
+fn flatApp(b: *std.Build, exe: *std.Build.Step.Compile) std.Build.LazyPath {
+    const flat = b.addObjCopy(exe.getEmittedBin(), .{ .format = .bin });
+    const r = b.allocator.create(Runnable) catch @panic("OOM");
+    r.* = .{
+        .step = std.Build.Step.init(.{ .id = .custom, .name = b.fmt("mode of {s}", .{exe.name}), .owner = b, .makeFn = Runnable.make }),
+        .from = flat.getOutput(),
+        .file = .{ .step = &r.step },
+    };
+    r.step.dependOn(&flat.step);
+    return .{ .generated = .{ .file = &r.file } };
+}
+
+const Runnable = struct {
+    step: std.Build.Step,
+    from: std.Build.LazyPath,
+    file: std.Build.GeneratedFile,
+
+    fn make(step: *std.Build.Step, _: std.Build.Step.MakeOptions) !void {
+        const r: *Runnable = @fieldParentPtr("step", step);
+        const path = r.from.getPath2(step.owner, step);
+        if (std.fs.has_executable_bit) {
+            const f = try std.fs.cwd().openFile(path, .{});
+            defer f.close();
+            try f.chmod(0o755);
+        }
+        r.file.path = path;
+    }
+};
+
+// Drivers fast, the rest small, unless the main source file has
+// zdos_optimize = .fast or .small (in C: in a comment)
+fn modeOf(b: *std.Build, source: []const u8) std.builtin.OptimizeMode {
+    const text = b.build_root.handle.readFileAlloc(b.allocator, source, 16 << 20) catch @panic("can't read a source file");
+    if (std.mem.indexOf(u8, text, "zdos_optimize = .fast") != null) return .ReleaseFast;
+    if (std.mem.indexOf(u8, text, "zdos_optimize = .small") != null) return .ReleaseSmall;
+    return if (std.mem.startsWith(u8, source, "sys")) .ReleaseFast else .ReleaseSmall;
+}
+
+// Fast memcpy and memmove for small programs: their own copy bytes
+const Copying = struct {
+    parts: [2]std.Build.LazyPath,
+
+    fn init(b: *std.Build, target: std.Build.ResolvedTarget) Copying {
+        return .{ .parts = .{ runtime(b, target, "compiler_rt/memcpy.zig"), runtime(b, target, "compiler_rt/memmove.zig") } };
+    }
+
+    fn addTo(c: Copying, m: *std.Build.Module) void {
+        for (c.parts) |part| m.addObjectFile(part);
+    }
+};
+
+// A part of the Zig runtime library, built fast
+fn runtime(b: *std.Build, target: std.Build.ResolvedTarget, file: []const u8) std.Build.LazyPath {
+    const triple = target.result.zigTriple(b.allocator) catch @panic("OOM");
+    // -fno-builtin: no calls of itself; std.Build has no such option:
+    const make = b.addSystemCommand(&.{ b.graph.zig_exe, "build-obj", "-target", triple, "-OReleaseFast", "-fno-builtin", "-ffunction-sections", "-fPIC", "-fstrip", "-fno-unwind-tables" });
+    if (target.result.cpu.arch == .x86) make.addArg("-mcpu=i686");
+    if (target.result.cpu.arch == .x86_64) make.addArg("-mno-red-zone");
+    const object = make.addPrefixedOutputFileArg("-femit-bin=", b.fmt("{s}.o", .{std.fs.path.stem(file)}));
+    make.addFileArg(.{ .cwd_relative = b.graph.zig_lib_directory.join(b.allocator, &.{file}) catch @panic("OOM") });
+    return object;
+}
 
 // NetBSD's rint / lrint family, replaced on x86 by zdos_math_x87.c
 fn x87Replaced(file: []const u8) bool {

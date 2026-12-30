@@ -7,6 +7,8 @@ const zpng = @import("vendor/zpng/src/zpng.zig");
 const jpeg = @import("vendor/zjpeg/src/root.zig");
 const lzw = @import("zdos/lzw.zig");
 
+pub const zdos_optimize = .fast;
+
 comptime {
     _ = zdos;
 }

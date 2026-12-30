@@ -56,6 +56,7 @@ to_app() {
         exit 1
     fi
     zig objcopy -O binary "$1" "$2"
+    case ${2,,} in *.app) chmod +x "$2" ;; esac
 }
 
 if [ "${1:-}" = --app ]; then
@@ -92,7 +93,14 @@ library() {
     # zdos_wchar16.c: in the -fshort-wchar libc++ only:
     for src in "$SDK"/src/*.c "$SDK"/win/src/*.c; do
         case $(basename "$src") in zdos_winmain.c | zdos_wchar16.c) continue ;; esac
-        zig cc "${libflags[@]}" -Os -ffunction-sections -fdata-sections -c "$src" -o "$tmp/$(basename "$src" .c).o"
+        zig cc "${libflags[@]}" -O2 -ffunction-sections -fdata-sections -c "$src" -o "$tmp/$(basename "$src" .c).o"
+    done
+    # Fast copying from Zig; -fno-builtin: no calls of itself
+    local zig_lib name
+    zig_lib=$(zig env | sed -n 's/.*"lib_dir": "\(.*\)".*/\1/p')
+    for name in memcpy memmove memset; do
+        zig build-obj ${target/-mcpu=/-mcpu } -OReleaseFast -fno-builtin -fPIC -fstrip -fno-unwind-tables \
+            "$zig_lib/compiler_rt/$name.zig" -femit-bin="$tmp/zdos_$name.o" --cache-dir "$tmp/cache"
     done
     # NetBSD's math (src/libm/README.md says why these flags):
     for src in "$SDK"/src/libm/*.c; do
@@ -100,12 +108,12 @@ library() {
         if [ $arch = x86 ]; then
             case $(basename "$src") in s_rint.c | s_rintf.c | lrint.c | lrintf.c | llrint.c | llrintf.c) continue ;; esac
         fi
-        zig cc "${libflags[@]}" -Os -fno-builtin -D_IEEE_LIBM -D__HAVE_LONG_DOUBLE -include sys/cdefs.h -include endian.h \
+        zig cc "${libflags[@]}" -O2 -fno-builtin -D_IEEE_LIBM -D__HAVE_LONG_DOUBLE -include sys/cdefs.h -include endian.h \
             -I"$SDK/src/libm" -w -c "$src" -o "$tmp/zdos_m_$(basename "$src" .c).o"
     done
     # long double math: musl's and FreeBSD's:
     for src in "$SDK"/src/libml/*.c; do
-        zig cc "${libflags[@]}" -Os -c "$src" -o "$tmp/zdos_ml_$(basename "$src" .c).o"
+        zig cc "${libflags[@]}" -O2 -c "$src" -o "$tmp/zdos_ml_$(basename "$src" .c).o"
     done
     mv "$tmp/zdos_crt0.o" "$tmp/crt0.o"
     zig ar rcs "$tmp/libzdos.a" "$tmp"/zdos_*.o
@@ -114,7 +122,7 @@ library() {
     cp "$tmp/libzdos.a" "$tmp/libzdos-zdl.a"
     mkdir "$tmp/zdl"
     for src in $(grep -l '_Thread_local' "$SDK"/src/*.c); do
-        zig cc "${libflags[@]}" -Os -ffunction-sections -fdata-sections -femulated-tls -c "$src" \
+        zig cc "${libflags[@]}" -O2 -ffunction-sections -fdata-sections -femulated-tls -c "$src" \
             -o "$tmp/zdl/$(basename "$src" .c).o"
     done
     zig ar rcs "$tmp/libzdos-zdl.a" "$tmp"/zdl/*.o
@@ -250,8 +258,8 @@ cxx_libraries() {
 win32_libs=(KERNEL:kernel USER:user GDI:gdi COMCTL:comctl OLE:ole ADVAPI:advapi SHELL:shell COMDLG:comdlg
     UXTHEME:uxtheme VERSION:version SHLWAPI:shlwapi WINMM:winmm LEGACY:legacy OLEAUT:oleaut
     WININET:wininet GDIPLUS:gdiplus)
-win32_more=(WS2:ws2 DSOUND:dsound DINPUT:dinput XINPUT:xinput DDRAW:ddraw D3DXOF:d3dxof) # on request: socket function names clash with the C library
-win32_aliases=(iphlpapi:ws2 dnsapi:ws2 userenv:advapi wtsapi32:advapi netapi32:advapi crypt32:advapi)
+win32_more=(WS2:ws2 DSOUND:dsound DINPUT:dinput XINPUT:xinput DDRAW:ddraw D3DXOF:d3dxof OPENGL:opengl) # on request: socket function names clash with the C library
+win32_aliases=(iphlpapi:ws2 dnsapi:ws2 userenv:advapi wtsapi32:advapi netapi32:advapi crypt32:advapi opengl32:opengl glu32:opengl)
 win32_runtime() {
     local dir=$1 l name def out tmp part
     mkdir -p "$dir"
@@ -399,6 +407,14 @@ if [ $win32 = 2 ]; then
     w16=1
 fi
 
+# ZDOS_SOURCE_ROOTS=FOLDER:...: __FILE__ is relative to them
+IFS=: read -r -a roots <<<"${ZDOS_SOURCE_ROOTS:-}"
+for a in ${roots[@]+"${roots[@]}"}; do cflags+=("-ffile-prefix-map=$a/="); done
+# The version as numbers alone:
+cflags+=(-fno-ident -U__clang_version__ -U__VERSION__ '-DZDOS_STR_(x)=#x' '-DZDOS_STR(x)=ZDOS_STR_(x)'
+    '-D__clang_version__=ZDOS_STR(__clang_major__.__clang_minor__.__clang_patchlevel__)'
+    '-D__VERSION__="Clang " __clang_version__')
+
 # Headers of the ZDOS libraries (<ft2build.h>), then the port libraries
 # in build/sdk-ports, found as system ones are (<SDL2/SDL.h>, -lSDL2).
 # -isystem comes after the -I of a build, so a port rebuilding itself
@@ -440,8 +456,13 @@ no_deplibs() {
     "$tool" "${objs[@]}"
 }
 
+if [[ " ${args[*]-} " == *" --version "* ]]; then
+    zig cc "${cflags[@]}" "${args[@]}" | sed '1s/ ([^)]*)$//'
+    exit
+fi
+
 if [ $link = 0 ] || [ ${#args[@]} -eq 0 ] || [[ " ${args[*]} " == *" -v "* ]] ||
-    [[ " ${args[*]} " == *" --version "* ]] || [[ " ${args[*]} " == *" -dumpversion "* ]] ||
+    [[ " ${args[*]} " == *" -dumpversion "* ]] ||
     [[ " ${args[*]} " == *" -dumpmachine "* ]]; then
     if [ $win32 != 0 ] && [[ " ${args[*]} " == *" -c "* ]]; then
         zig cc "${cflags[@]}" "${args[@]}"

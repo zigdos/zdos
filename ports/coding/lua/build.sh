@@ -12,6 +12,6 @@ for arch in $(arches "$@"); do
     echo "=== lua.app for $arch ==="
     obj=$ZIGDOS/build/lua/$arch
     mkdir -p "$obj"
-    $CC -Os -I"$LUA_SRC" -include "$PORT/luaconf-zdos.h" "$LUA_SRC/onelua.c" "$PORT/version.c" -o "$obj/lua.app"
+    $CC -O2 -I"$LUA_SRC" -include "$PORT/luaconf-zdos.h" "$LUA_SRC/onelua.c" "$PORT/version.c" -o "$obj/lua.app"
     install_app "$obj/lua.app" APPS_3RD
 done

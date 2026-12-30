@@ -80,6 +80,7 @@ pub fn draw16(hdc: HDC, x: i32, y: i32, options: UINT, rect: ?*const w.RECT, s: 
     var clip = gdi.Region.init(a);
     defer clip.deinit();
     clip.copyFrom(&dc.clip) catch return 0;
+    dc.drawn = true;
     if (rect) |r| {
         if (options & ETO_OPAQUE != 0) {
             var c0 = gdi.Canvas.init(&dc.surface, &dc.clip);

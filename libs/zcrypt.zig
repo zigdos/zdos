@@ -12,7 +12,8 @@ comptime {
     _ = zdos;
 }
 
-pub const zdos_file_version = [4]u8{ 0, 8, 1, 0 };
+pub const zdos_file_version = [4]u8{ 0, 8, 2, 0 };
+pub const zdos_optimize = .fast;
 
 pub const std_options: std.Options = .{
     .cryptoRandomSeed = zdos.randomBytes,
@@ -85,20 +86,30 @@ fn sha256(data: [*]const u8, len: usize, out: *[32]u8) callconv(cc) void {
     Sha256.hash(data[0..len], out, .{});
 }
 
-fn state(s: *zc.Sha256State) *Sha256 {
-    return @ptrCast(@alignCast(&s.bytes));
+// Programs align the state to 8 bytes, Sha256 needs 16: use a copy
+fn load(s: *const zc.Sha256State) Sha256 {
+    var h: Sha256 = undefined;
+    @memcpy(std.mem.asBytes(&h), s.bytes[0..@sizeOf(Sha256)]);
+    return h;
+}
+
+fn store(s: *zc.Sha256State, h: *const Sha256) void {
+    @memcpy(s.bytes[0..@sizeOf(Sha256)], std.mem.asBytes(h));
 }
 
 fn sha256Init(s: *zc.Sha256State) callconv(cc) void {
-    state(s).* = Sha256.init(.{});
+    store(s, &Sha256.init(.{}));
 }
 
 fn sha256Update(s: *zc.Sha256State, data: [*]const u8, len: usize) callconv(cc) void {
-    state(s).update(data[0..len]);
+    var h = load(s);
+    h.update(data[0..len]);
+    store(s, &h);
 }
 
 fn sha256Final(s: *zc.Sha256State, out: *[32]u8) callconv(cc) void {
-    state(s).final(out);
+    var h = load(s);
+    h.final(out);
 }
 
 fn hmacSha256(key: [*]const u8, key_len: usize, data: [*]const u8, len: usize, out: *[32]u8) callconv(cc) void {

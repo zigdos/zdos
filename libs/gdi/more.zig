@@ -32,6 +32,7 @@ pub fn ExtFloodFill(hdc: HDC, x: i32, y: i32, col: COLORREF, kind: UINT) callcon
     const dc = core.dcOf(hdc) orelse return 0;
     const fill = core.brushColor(dc, dc.brush) orelse return 0;
     core.syncSource(dc);
+    dc.drawn = true;
     const key = palettes.rgb(col) & 0xFFFFFF;
     const surface = kind == FLOODFILLSURFACE;
     const box = dc.clip.bounds().intersect(dc.surface.bounds());
@@ -123,6 +124,7 @@ pub fn MaskBlt(hdc: HDC, x: i32, y: i32, cx: i32, cy: i32, hsrc: HDC, sx: i32, s
         core.syncDib(mask.?);
     }
     const pat = core.brushColor(dc, dc.brush) orelse 0;
+    dc.drawn = true;
     const target = Rect.xywh(x + dc.ox, y + dc.oy, @max(cx, 0), @max(cy, 0));
     for (dc.clip.items()) |clip| {
         const area = target.intersect(clip).intersect(dc.surface.bounds());

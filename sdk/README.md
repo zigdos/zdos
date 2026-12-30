@@ -77,6 +77,7 @@ SDK/bin/zdos-c++ -O2 hello.cpp -o HELLO.APP       # C++ with its standard librar
 
 - x86_64, arm64, and riscv64 programs run on the UEFI and metal editions of that CPU, x86 ones on the BIOS edition.
 - The C library is built once per CPU into `ZDOS_SDK_CACHE` (default `~/.cache/zdos-sdk`); a program gets only the parts it uses. `-lm`, `-lpthread`, `-ldl` and the like are in it; `-shared` links a library, as `-o NAME.ZDL` does. `__zdos__` is defined.
+- `-O2` for most programs, `-Os` for small tools; the C library itself is built with `-O2`.
 - FreeType is part of ZDOS: `#include <ft2build.h>` (headers in `include/freetype2`) and `-lfreetype` work without flags; the stubs are made on first use.
 - Ports' libraries in `build/sdk-ports` are found as a system's are (`#include <SDL2/SDL.h>`, `-lSDL2`).
 - A library: `-o NAME.ZDL`, its export table from an `exports.def` list of `X(function)` and `D(variable)` lines through `src/zdos_exports.h`, or from `--export=NAME` (`--export-pyinit`: for a Python module); `bin/zdos-stubs NAME exports.def libNAME.a` makes the import stubs programs link with `-lNAME`. Its sources are compiled with `--zdl` (`thread_local` emulated; `-shared` and `-o NAME.ZDL` imply it) ([docs/ZDL.md](../docs/ZDL.md)).
@@ -109,6 +110,7 @@ zig cc -target x86_64-freestanding -mno-red-zone -Os -ffreestanding -fPIE -pie -
     -nostdlib -Wl,-e,zdos_entry -Wl,-T,SDK/linkers/app-x86_64.ld -ISDK/src -ISDK/compat \
     -o hello.elf SDK/examples/hello.c SDK/src/zdos_crt0.c SDK/src/zdos_libc.c SDK/src/zdos_fs.c SDK/src/zdos_tls.c
 zig objcopy -O binary hello.elf HELLO.APP
+chmod +x HELLO.APP
 ```
 
 Add the other `src/zdos_*.c` files for what they have, and `src/libm`, `src/libml` with the flags `zdos-cc` gives them.

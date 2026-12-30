@@ -340,39 +340,7 @@ void *calloc(size_t count, size_t size) {
 
 /* MEMORY AND STRINGS */
 
-void *memcpy(void *dest, const void *src, size_t n) {
-    unsigned char *d = dest;
-    const unsigned char *s = src;
-    for (size_t i = 0; i < n; ++i) {
-        d[i] = s[i];
-    }
-    return dest;
-}
-
-void *memset(void *dest, int value, size_t n) {
-    unsigned char *d = dest;
-    for (size_t i = 0; i < n; ++i) {
-        d[i] = (unsigned char)value;
-    }
-    return dest;
-}
-
-void *memmove(void *dest, const void *src, size_t n) {
-    unsigned char *d = dest;
-    const unsigned char *s = src;
-    uintptr_t du = (uintptr_t)d;
-    uintptr_t su = (uintptr_t)s;
-    if (du <= su || du - su >= n) {
-        for (size_t i = 0; i < n; ++i) {
-            d[i] = s[i];
-        }
-    } else {
-        for (size_t i = n; i > 0; --i) {
-            d[i - 1] = s[i - 1];
-        }
-    }
-    return dest;
-}
+// memcpy, memmove, and memset come from Zig (library() in zdos-cc)
 
 int memcmp(const void *lhs, const void *rhs, size_t n) {
     const unsigned char *a = lhs;

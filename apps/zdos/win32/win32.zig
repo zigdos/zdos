@@ -672,6 +672,7 @@ pub const HORZRES = 8;
 pub const VERTRES = 10;
 pub const BITSPIXEL = 12;
 pub const PLANES = 14;
+pub const VREFRESH = 116;
 pub const LOGPIXELSX = 88;
 pub const LOGPIXELSY = 90;
 
