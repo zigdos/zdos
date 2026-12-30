@@ -231,6 +231,54 @@ pub const Surface = struct {
         }
     }
 
+    // An antialiased polygon through pixel positions, even-odd;
+    // four scan lines a row, exact coverage along each
+    pub fn fillPoly(self: *Surface, points: []const [2]f32, color: u32, clip: Rect) void {
+        if (points.len < 3) return;
+        var lo = points[0];
+        var hi = points[0];
+        for (points) |p| {
+            lo = .{ @min(lo[0], p[0]), @min(lo[1], p[1]) };
+            hi = .{ @max(hi[0], p[0]), @max(hi[1], p[1]) };
+        }
+        const a = self.area(.{
+            .left = @intFromFloat(@floor(lo[0])),
+            .top = @intFromFloat(@floor(lo[1])),
+            .right = @intFromFloat(@ceil(hi[0])),
+            .bottom = @intFromFloat(@ceil(hi[1])),
+        }, clip);
+        var y = a.top;
+        while (y < a.bottom) : (y += 1) {
+            var at: [4][16]f32 = undefined;
+            var n = [4]usize{ 0, 0, 0, 0 };
+            for (&at, &n, 0..) |*xs, *k, i| {
+                const sy = @as(f32, @floatFromInt(y)) + 0.125 + 0.25 * @as(f32, @floatFromInt(i));
+                var q = points[points.len - 1];
+                for (points) |p| {
+                    if ((p[1] <= sy) != (q[1] <= sy) and k.* < xs.len) {
+                        xs[k.*] = q[0] + (sy - q[1]) * (p[0] - q[0]) / (p[1] - q[1]);
+                        k.* += 1;
+                    }
+                    q = p;
+                }
+                std.mem.sort(f32, xs[0..k.*], {}, std.sort.asc(f32));
+            }
+            const to = self.row(y);
+            var x = a.left;
+            while (x < a.right) : (x += 1) {
+                const l: f32 = @floatFromInt(x);
+                var cov: f32 = 0;
+                for (&at, n) |*xs, k| {
+                    var i: usize = 0;
+                    while (i + 1 < k) : (i += 2) cov += @max(0, @min(l + 1, xs[i + 1]) - @max(l, xs[i]));
+                }
+                const v: u8 = @intFromFloat(@min(cov / 4, 1) * 255 + 0.5);
+                const p = &to[@intCast(x)];
+                if (v == 255) p.* = color else if (v > 0) p.* = mix(p.*, color, v);
+            }
+        }
+    }
+
     // An ellipse filling r, its edge antialiased
     pub fn fillEllipse(self: *Surface, r: Rect, color: u32, alpha: u8, clip: Rect) void {
         const a = self.area(r, clip);
@@ -384,6 +432,10 @@ pub const Canvas = struct {
 
     pub fn polyline(self: *Canvas, points: []const [2]f32, w: f32, color: u32) void {
         for (self.clips()) |c| self.surface.polyline(points, w, color, c);
+    }
+
+    pub fn fillPoly(self: *Canvas, points: []const [2]f32, color: u32) void {
+        for (self.clips()) |c| self.surface.fillPoly(points, color, c);
     }
 
     pub fn copy(self: *Canvas, src: *const Surface, sx: i32, sy: i32, r: Rect) void {

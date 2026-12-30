@@ -366,3 +366,6 @@ X(CryptStringToBinaryA)
 X(CryptStringToBinaryW)
 X(CryptUnprotectData)
 X(CryptUnprotectMemory)
+
+# ZDOS's own (no Windows DLL exports these)
+X(zdos_reg_batch)

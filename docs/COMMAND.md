@@ -660,7 +660,7 @@ C:\>path ;                  clears it: only the current directory is searched
 
 ## SCREEN
 
-`SCREEN` *(program)*: lists the screen modes the firmware offers, smallest first, and shows the one in use in brackets (`[1280x800]`), in four columns. Any of them can go into `RESOLUTION=` in `SYSTEM.CFG` (see [SYSTEM.CFG](CONFIG.md)). The Metal editions record the list at startup, before leaving the firmware; UEFI asks the firmware each time. BIOS lists 320x200, 640x480 and the VESA BIOS's modes; in brackets the one programs get for the whole screen, the largest true-color mode up to 1024x768 (`RESOLUTION=` has no effect there).
+`SCREEN [WxH]` *(program)*: lists the screen modes the firmware or the GPU driver offers, smallest first, and shows the one in use in brackets (`[1280x800]`), in four columns. Any of them can go into `RESOLUTION=` in `SYSTEM.CFG` (see [SYSTEM.CFG](CONFIG.md)). The Metal editions record the list at startup, before leaving the firmware; UEFI asks the firmware each time. BIOS lists 320x200, 640x480, and the VESA modes; in brackets the one programs get for the whole screen, the largest true-color mode up to 1024x768 (`RESOLUTION=` has no effect there). `SCREEN 1920x1080` switches at once with a GPU driver that can; otherwise it takes `RESOLUTION=` and a restart.
 
 ## SET
 

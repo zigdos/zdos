@@ -273,9 +273,8 @@ const SFGAO_CANMOVE: u32 = 0x2;
 const SFGAO_CANRENAME: u32 = 0x10;
 const SFGAO_CANDELETE: u32 = 0x20;
 
-// THE SYSTEM IMAGE LIST: the desktop's pictures (as Files draws
-// them), small and large, in the theme's colours: 0 a file, 1 a
-// folder, 2 a program, 3 a drive
+// THE SYSTEM IMAGE LIST: desktop icons, small and large, in theme
+// colors, by icons.Kind numbers
 
 const icon_file = 0;
 const icon_folder = 1;
@@ -364,11 +363,11 @@ pub fn systemList(small: bool) usize {
     const base: i32 = if (small) 16 else 32;
     const size: i32 = @min(64, @divTrunc(base * @max(dpi, 96), 96));
     // ILC_MASK | ILC_COLOR32:
-    const h = comctl.ImageList_Create(size, size, 0x21, 4, 8);
+    const h = comctl.ImageList_Create(size, size, 0x21, @intCast(std.enums.values(zdos.gdi.icons.Kind).len), 8);
     if (h == 0) return 0;
     var px: [64 * 64]u32 = undefined;
     var mask: [64 * 64]u32 = undefined;
-    for ([_]zdos.gdi.icons.Kind{ .file, .folder, .program, .drive }) |kind| {
+    for (std.enums.values(zdos.gdi.icons.Kind)) |kind| {
         picture(size, kind, &px, &mask);
         const bmp = gdi.CreateBitmap(size, size, 1, 32, &px);
         const msk = gdi.CreateBitmap(size, size, 1, 32, &mask);
@@ -386,8 +385,7 @@ fn iconOf(path: []const u8, dir: bool) i32 {
     if (std.mem.startsWith(u8, path, "::")) return icon_drive;
     if (path.len >= 2 and path.len <= 3 and path[1] == ':') return icon_drive;
     if (dir) return icon_folder;
-    if (std.ascii.endsWithIgnoreCase(path, ".APP") or std.ascii.endsWithIgnoreCase(path, ".EXE")) return icon_program;
-    return icon_file;
+    return @intFromEnum(zdos.gdi.icons.kindOf(std.fs.path.basenameWindows(path)));
 }
 
 pub fn typeName(path: []const u8, dir: bool, buf: []u8) []const u8 {

@@ -56,6 +56,8 @@ pub const Hive = struct {
     root: ?*Key = null,
     stamp: Stamp = .{},
     lock: Lock = .{},
+    held: ?i32 = null, // the lock file of a batch
+    unsaved: bool = false, // by the batch
 
     pub fn path(h: *const Hive) []const u8 {
         return h.path_buf[0..h.path_len];
@@ -152,6 +154,7 @@ pub const Hive = struct {
     // WRITING: the hive's lock file held, its file read first
 
     pub fn begin(h: *Hive) ?i32 {
+        if (h.held) |fd| return fd;
         var lb: [410]u8 = undefined;
         const lp = std.fmt.bufPrint(&lb, "{s}.LCK", .{h.path()}) catch return null;
         ensureFolder(h.path());
@@ -167,6 +170,10 @@ pub const Hive = struct {
 
     // Written whole: .TMP, then renamed into place; false: not written
     pub fn commit(h: *Hive, lock_fd: i32) bool {
+        if (h.held != null) {
+            h.unsaved = true;
+            return true;
+        }
         defer {
             _ = F().unlock(lock_fd, 0, 0);
             F().close(lock_fd);
@@ -190,6 +197,28 @@ pub const Hive = struct {
         if (!F().move(tmp.ptr, tmp.len, p.ptr, p.len)) return false;
         h.stamp = stampOf(p);
         return true;
+    }
+
+    // Many changes written once, at the end; other programs wait
+    pub fn batch(h: *Hive, on: bool) bool {
+        h.lock.take();
+        defer h.lock.give();
+        if (on) {
+            if (h.held != null) return false;
+            h.unsaved = false;
+            h.held = h.begin();
+            return h.held != null;
+        }
+        const fd = h.held orelse return false;
+        h.held = null;
+        if (!h.unsaved) {
+            _ = F().unlock(fd, 0, 0);
+            F().close(fd);
+            return true;
+        }
+        if (h.commit(fd)) return true;
+        h.load();
+        return false;
     }
 };
 

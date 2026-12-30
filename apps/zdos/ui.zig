@@ -787,6 +787,7 @@ pub const Ui = struct {
                     }
                 } else checkBox(c, s, t, box, w.checked, w.hot, focused and u.cues);
                 u.textMid(c, f, w.rect, box.right + s.px(Theme.gap), w.value(), t.text);
+                if (!w.enabled) c.blend(w.rect, bg, 140);
             },
             .field => {
                 c.fill(w.rect, bg);
@@ -977,7 +978,7 @@ pub const Ui = struct {
         return .{ x, x };
     }
 
-    fn drawList(u: *Ui, c: *gdi.Canvas, w: *Widget, focused: bool) void {
+    fn drawList(u: *Ui, canvas: *gdi.Canvas, w: *Widget, focused: bool) void {
         const t = u.t;
         const s = u.s;
         const f = u.ui() orelse return;
@@ -986,12 +987,12 @@ pub const Ui = struct {
         const back = if (w.flat) t.background else t.list;
         const rad: f32 = @floatFromInt(s.px(Theme.radius));
         if (!w.flat) {
-            c.fill(w.rect, back);
-            c.frame(w.rect, s.line(1), if (focused and u.cues) t.focus else t.border);
+            canvas.fill(w.rect, back);
+            canvas.frame(w.rect, s.line(1), if (focused and u.cues) t.focus else t.border);
         }
         if (g.header.height() > 0) {
-            c.fill(g.header, t.background);
-            c.fill(.{ .left = g.header.left, .top = g.header.bottom - s.line(1), .right = g.header.right, .bottom = g.header.bottom }, t.border);
+            canvas.fill(g.header, t.background);
+            canvas.fill(.{ .left = g.header.left, .top = g.header.bottom - s.line(1), .right = g.header.right, .bottom = g.header.bottom }, t.border);
             for (w.columns, 0..) |col, k| {
                 const sp = u.colSpan(w, g.rows.left, g.rows.right, k);
                 const cell = Rect{ .left = sp[0], .top = g.header.top, .right = sp[1], .bottom = g.header.bottom - s.line(1) };
@@ -999,8 +1000,8 @@ pub const Ui = struct {
                 const title = if (w.sort == k) std.fmt.bufPrint(&tb, "{s} {s}", .{ col.title, if (w.descending) "\u{2193}" else "\u{2191}" }) catch col.title else col.title;
                 const tw = f.measure(title);
                 const x = if (col.right) cell.right - s.px(6) - tw else cell.left + s.px(6);
-                u.textMid(c, f, cell, x, title, t.text);
-                if (k + 1 < w.columns.len) c.fill(.{ .left = cell.right - s.line(1), .top = g.header.top + s.px(5), .right = cell.right, .bottom = g.header.bottom - s.px(5) }, t.border);
+                u.textMid(canvas, f, cell, x, title, t.text);
+                if (k + 1 < w.columns.len) canvas.fill(.{ .left = cell.right - s.line(1), .top = g.header.top + s.px(5), .right = cell.right, .bottom = g.header.bottom - s.px(5) }, t.border);
             }
         }
         const src = w.source orelse return;
@@ -1008,11 +1009,17 @@ pub const Ui = struct {
         const step = u.pitch(w);
         const ncol = @max(1, w.columns.len);
         var buf: [512]u8 = undefined;
+        // clip a partly visible last row to the list:
+        var part = gdi.Region.init(a);
+        defer part.deinit();
+        for (canvas.clips()) |q| part.add(q.intersect(g.rows)) catch return;
+        var cut = gdi.Canvas.init(canvas.surface, &part);
+        const c = &cut;
         var r = w.top;
         while (r < n and r < w.top + g.shown + 1) : (r += 1) {
             const y = g.rows.top + @as(i32, @intCast(r - w.top)) * step;
-            const row = Rect{ .left = g.rows.left, .top = y, .right = g.rows.right, .bottom = @min(y + rh, g.rows.bottom) };
-            if (row.isEmpty()) break;
+            if (y >= g.rows.bottom) break;
+            const row = Rect{ .left = g.rows.left, .top = y, .right = g.rows.right, .bottom = y + rh };
             const marked = if (src.marked) |m| m(src.ctx, r) else false;
             const selected = marked or w.sel == r;
             // a flat list's (a panel's pages or places): rounded
@@ -1044,7 +1051,7 @@ pub const Ui = struct {
                 u.textMid(c, f, .{ .left = cell.left, .top = cell.top, .right = cell.right - s.px(2), .bottom = cell.bottom }, tx, text, if (k == 0 or sel_ink) ink else t.text_dim);
             }
         }
-        if (g.bar) |br| bar.draw(c, br, true, listBar(n, g.shown, w.top), .none, .none, t, s);
+        if (g.bar) |br| bar.draw(canvas, br, true, listBar(n, g.shown, w.top), .none, .none, t, s);
     }
 
     // On row r's check box (a little round it too)
@@ -1378,7 +1385,8 @@ pub const Ui = struct {
     }
 
     fn dropRowAt(u: *Ui, w: *const Widget, x: i32, y: i32) ?usize {
-        const r = u.dropRect(w).inset(u.s.line(1));
+        var r = u.dropRect(w).inset(u.s.line(1));
+        if (w.items.len > drop_rows) r.right -= bar.thickness(u.s);
         if (!r.contains(x, y)) return null;
         const k = w.top + @as(usize, @intCast(@divFloor(y - r.top, u.rowH())));
         return if (k < w.items.len) k else null;
@@ -1647,6 +1655,12 @@ pub const Ui = struct {
 
     fn scrollOf(u: *Ui, w: *const Widget) ?Scroll {
         switch (w.kind) {
+            .dropdown => {
+                if (!w.open or w.items.len <= drop_rows) return null;
+                var r = u.dropRect(w).inset(u.s.line(1));
+                r.left = r.right - bar.thickness(u.s);
+                return .{ .r = r, .b = listBar(w.items.len, drop_rows, w.top) };
+            },
             .list => {
                 const n = w.rows();
                 const g = u.listGeo(w, n);
@@ -2029,18 +2043,7 @@ pub const Ui = struct {
                     }
                     const dr = u.dropRect(w);
                     if (dr.contains(e.x, e.y)) {
-                        // its scroll bar:
-                        const n = w.items.len;
-                        const inner = dr.inset(u.s.line(1));
-                        const br = Rect{ .left = inner.right - bar.thickness(u.s), .top = inner.top, .right = inner.right, .bottom = inner.bottom };
-                        const top: isize = @intCast(w.top);
-                        switch (bar.hit(br, true, listBar(n, drop_rows, w.top), u.s, e.x, e.y)) {
-                            .up => u.scrollBy(w, top - 1),
-                            .down => u.scrollBy(w, top + 1),
-                            .page_up => u.scrollBy(w, top - drop_rows),
-                            .page_down => u.scrollBy(w, top + drop_rows),
-                            else => {},
-                        }
+                        if (u.scrollOf(w)) |sc| return u.barClick(i, sc, e.x, e.y);
                         return .redraw;
                     }
                     w.open = false;

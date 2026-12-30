@@ -108,14 +108,14 @@ pub fn drawEntry(id: i32, lp: isize, folders: bool) bool {
     var nb: [600]u8 = undefined;
     const line = w.fromWide(@ptrCast(&wide), @intCast(n), &nb);
     const folder = folders or std.mem.eql(u8, line, "..") or std.mem.endsWith(u8, line, "\\");
-    const program = std.ascii.endsWithIgnoreCase(line, ".APP") or std.ascii.endsWithIgnoreCase(line, ".EXE");
+    const kind: zdos.gdi.icons.Kind = if (folder) .folder else zdos.gdi.icons.kindOf(line);
     const name = if (std.mem.endsWith(u8, line, "\\") and line.len > 1) line[0 .. line.len - 1] else line;
     const r = di.rcItem;
     const sel = di.itemState & 1 != 0; // ODS_SELECTED
     // COLOR_HIGHLIGHT:
     if (sel) _ = g.zdos_gdi_fill_rect(di.hDC, &r, g.zdos_gdi_sys_color_brush(13));
     const size = @max(8, r.bottom - r.top - 6);
-    const icon = u.zdos_user_kind_icon(if (folder) 0 else if (program) 2 else 1, size);
+    const icon = u.zdos_user_kind_icon(@intFromEnum(kind), size);
     if (icon != 0) _ = u.DrawIconEx(di.hDC, r.left + 6, r.top + @divFloor(r.bottom - r.top - size, 2), icon, size, size, 0, 0, 3); // DI_NORMAL
     const old = g.SelectObject(di.hDC, @bitCast(u.SendMessageW(di.hwndItem, 0x0031, 0, 0))); // WM_GETFONT
     defer _ = g.SelectObject(di.hDC, old);

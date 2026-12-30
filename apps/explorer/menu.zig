@@ -183,7 +183,7 @@ fn openMenu() void {
     }
     const top = if (ex.config.panel_top) s.px(panel.height) else 0;
     const bottom = if (ex.config.panel_top) ex.info.height else ex.info.height - s.px(panel.height);
-    // panel below: taller, the rows from the top; above: lower down
+    // panel below: taller, the rows from the top; above: always under it:
     const below = !ex.config.panel_top;
     if (anchor) |a| {
         if (below) h = @max(h, bottom - a + s.px(4));
@@ -191,10 +191,7 @@ fn openMenu() void {
     h = @min(h, ex.info.height - s.px(panel.height + 8));
     // from the panel's left end, toward the screen's middle:
     const mb = panel.menuButton();
-    var y = if (below) bottom - h else top;
-    if (anchor) |a| {
-        if (!below) y = std.math.clamp(a - s.px(4), top, @max(top, bottom - h));
-    }
+    const y = if (below) bottom - h else top;
     menu_y = y;
     win = ex.client.create("", mb.left, y, w, h, zwin.Flag.popup | zwin.Flag.top) catch return;
     opened_at = zdos.millis();
@@ -383,7 +380,7 @@ fn choose(i: usize) void {
             var cb: [40]u8 = undefined;
             ex.run(std.fmt.bufPrint(&cb, "{c}:\\APPS\\CONSOLE.APP", .{ex.drive}) catch return, "", ex.home);
         },
-        .settings => dialog.settings(),
+        .settings => dialog.settings(""),
         .lock => ex.client.lockScreen() catch {},
         .logoff => ex.quit = true,
         .shutdown => zdos.table().system.shutdown(),

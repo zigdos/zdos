@@ -392,4 +392,7 @@ pub const Api = extern struct {
     CryptStringToBinaryW: *const fn (?[*]const u16, D, D, ?[*]u8, PD, PD, PD) callconv(cc) B,
     CryptUnprotectData: *const fn (?*const DATA_BLOB, ?*?[*:0]u16, ?*const DATA_BLOB, P, P, D, ?*DATA_BLOB) callconv(cc) B,
     CryptUnprotectMemory: *const fn (P, D, D) callconv(cc) B,
+
+    // Many changes: 1 before them, 0 writes them once
+    zdos_reg_batch: *const fn (B) callconv(cc) B,
 };

@@ -51,7 +51,8 @@ ZDOS kernel: the program API
       │ UXTHEME, KERNEL, OLE, ADVAPI, WS2,
       │ SHLWAPI, VERSION, WINMM, LEGACY,
       │ OLEAUT, WININET, DSOUND, DDRAW,
-      │ D3DXOF, DINPUT, XINPUT, GDIPLUS
+      │ D3DXOF, DINPUT, XINPUT, GDIPLUS,
+      │ OPENGL
       │
       └─ Win32 programs
 ```
@@ -85,7 +86,8 @@ Each is a ZDL in `C:\LIBS`, made from `libs/NAME.zig` (and `libs/NAME/`, its C f
 - `GDIPLUS.ZDL`: GDI+'s flat API (C++ programs use `gdiplus.h`'s classes over it): anti-aliased paths, pens, brushes and gradients, regions, matrices, text, bitmaps in any pixel format; PNG, JPEG, BMP, GIF and ICO read, PNG and BMP written; no metafiles or effects.
 - `WININET.ZDL`: HTTP and HTTPS (TLS by `ZCRYPT.ZDL`), URLs, cookies for the program's run; no FTP, no URL cache.
 - `SHLWAPI.ZDL` (SHLWAPI, SHCORE's DPI calls), `UXTHEME.ZDL` (UXTHEME with themes off, DWMAPI), `VERSION.ZDL`, `WINMM.ZDL` (also MSACM32, converting PCM only; MIDI out and the MCI sequencer on `MIDI.ZDL`): the basic calls of the Windows DLLs with these names.
-- `DSOUND.ZDL`, `DDRAW.ZDL`, `D3DXOF.ZDL`, `DINPUT.ZDL` (DINPUT, DINPUT8), `XINPUT.ZDL` (all its versions): DirectSound with 3D sound, DirectDraw 1-7 (display modes emulated, scaled to the screen), Direct3D 7 drawn by the CPU on all its cores, `.x` files, DirectInput keyboard, mouse, and gamepads (no rumble).
+- `DSOUND.ZDL`, `DDRAW.ZDL`, `D3DXOF.ZDL`, `DINPUT.ZDL` (DINPUT, DINPUT8), `XINPUT.ZDL` (all its versions): DirectSound with 3D sound, DirectDraw 1-7 (display modes emulated, scaled to the screen), Direct3D 7 drawn by the GPU or by all cores of the CPU, `.x` files, DirectInput keyboard, mouse, and gamepads (no rumble).
+- `OPENGL.ZDL`: OpenGL 1.2 with most of 1.3 to 1.5 as extensions, drawn like Direct3D; no shaders or accumulation buffer.
 - `LEGACY.ZDL`: rarely used and outdated calls, loaded only by the programs that use them: TAPI32 (no telephone lines, as a PC without a modem), DDE and WinHelp, the 16-bit era file calls (`OpenFile`, `_lopen` ...) and the old metafiles. Windows programs find them under USER32, KERNEL32 and GDI32 as on Windows.
 
 ## Starting
@@ -101,7 +103,7 @@ GUISCALE=1.0                      ; 0.75, 1.0, 1.25, 1.5, 2.0 or 3.0: until a us
 
 1. ZDOS starts as before: drives, `SYSTEM.CFG`, drivers, network, services.
 2. With `GUI=true` and a true-color screen, ZDOS runs `AUTOEXEC.CMD` (with `LOGIN=true` LOGON does), then `\SYSTEM\ZWIN.APP` as root, again whenever it ends. Without a true-color screen or `ZWIN.APP`, or after three ends within 30 seconds, the shell of the text console starts instead.
-3. ZWIN starts the programs on its command line (`ZWIN KILO;CONSOLE`, separated by `;`), else `LOGON.APP` (with `LOGIN=false` as `LOGON -a`: the first session for `USER`, unasked), else `GUISHELL`, else `C:\APPS\EXPLORER.APP`.
+3. ZWIN starts the programs on its command line (`ZWIN KILO;CONSOLE`, separated by `;`), else `LOGON.APP` (with `LOGIN=false` as `LOGON -a`: the first session for `USER`, unasked), else `GUISHELL`, else `C:\APPS\EXPLORER.APP`. ZWIN shows a turning ZDOS disk until the first window is drawn, after each logon, and over a window that is not responding. If the programs of the command line end without a window, or can't be started, it says so instead.
 
 ZWIN can be started by hand from the text console too, as root: `C:\SYSTEM\ZWIN`. Ctrl+Alt+End ends it; its client programs end with it (`SIGHUP`).
 
@@ -147,7 +149,7 @@ On UEFI the firmware gives keystrokes only, no releases: a key counts as held wh
 
 The switcher shows the windows, most recent first, then the spaces, each with its picture. Tab steps on (Shift+Tab back), letting Alt go goes to the one picked, Esc stays, a click picks one.
 
-A full-screen program (a graphics tab of ZDOS) is a space. The panel shows it like a window; the switcher and Ctrl+Win+Left / Right go to it. From a space, Alt+Tab brings the ZWIN tab and its switcher back.
+A full-screen program (a graphics tab of ZDOS) is a space. The panel shows it like a window; the switcher and Ctrl+Win+Left / Right go to it. From a space, Alt+Tab brings the ZWIN tab and its switcher back, and the Win key the ZWIN tab with the start menu.
 
 ### The protocol
 
@@ -159,9 +161,9 @@ A program connects with `zwin.Client.connect()` (Zig) or `zwin_connect` (C). `Cl
 
 Requests make, show and destroy windows, set the title, move, size, activate, minimize, restore and make full screen; flags give a window without a frame (`popup`), of a fixed size, in the bottom, top or secure layer, hidden, without minimize or maximize, unaware of DPI or not on the panel. A window may have an owner: it stays above it, and a modal one takes the clicks and activation of the owner. The least and largest sizes of the client area limit resizing (`WM_GETMINMAXINFO` in Win32).
 
-A program presents changed rectangles of its picture. After a size event it asks for the new picture, and only then the old one goes. A window may have a shape (rectangles of its frame that show; clicks elsewhere go to the window below) and be see-through: the picture's own alpha, one alpha for the whole window, or a colour key (`SetWindowRgn`, layered windows).
+A program presents changed rectangles of its picture, or a GPU texture (`Op.picture`), which the GPU copies to the screen unless something see-through lies over the window. After a size event it asks for the new picture, and only then the old one goes. A window may have a shape (rectangles of its frame that show; clicks elsewhere go to the window below) and be see-through: the picture's own alpha, one alpha for the whole window, or a color key (`SetWindowRgn`, layered windows).
 
-Events come in client coordinates: mouse moves, buttons, the wheel and the mouse leaving; keys and characters; size (and whether maximized), move, close and activation; a theme or DPI change. A client that asks gets the mouse movement itself too while its window is active, on past the edges of the screen (raw input: a game's mouse look).
+Events come in client coordinates: mouse moves, buttons, the wheel, and the mouse leaving; keys and characters; size (and whether maximized), move, close, and activation; a theme or DPI change. A client that asks gets the mouse movement itself too while its window is active, on past the edges of the screen (raw input: a game's mouse look). It can also hold the pointer inside its active window, or move it there (Win32: `ClipCursor`, `SetCursorPos`).
 
 #### Between programs
 
@@ -175,7 +177,7 @@ The shell lists the windows and spaces, focuses, minimizes or closes one, subscr
 
 ## USER and GDI
 
-C programs include `windows.h` (and `commctrl.h`) and call the functions by name through import stubs; `zdos-cc --win32` builds them. That means `-fshort-wchar` (`WCHAR` and `L"..."` 16-bit; the wide functions of the C library keep its 32-bit `wchar_t`, so not for `WCHAR` strings) and `zdos_winmain.c` (`main` calling `WinMain` or `wWinMain`). The types, constants and layouts are those of Windows, the calling convention `WINAPI` (Windows x64 on x86-64, `stdcall` on x86, AAPCS on ARM64, LP64D on RISC-V). The libraries check their tables against `libs/*/exports.def` at compile time. Linked by default: KERNEL, USER, GDI, COMCTL, OLE, OLEAUT, ADVAPI, SHELL, COMDLG, UXTHEME, VERSION, SHLWAPI, WINMM, WININET, GDIPLUS, LEGACY; on request `-lws2` (also as `-liphlpapi`, `-ldnsapi`), `-ldsound`, `-lddraw` (Direct3D too), `-ld3dxof`, `-ldinput`, `-lxinput` (their names clash with the C library, or few programs use them). The Windows names of ADVAPI parts (`-luserenv`, `-lcrypt32` ...) link `ADVAPI.ZDL`.
+C programs include `windows.h` (and `commctrl.h`) and call the functions by name through import stubs; `zdos-cc --win32` builds them. That means `-fshort-wchar` (`WCHAR` and `L"..."` 16-bit; the wide functions of the C library keep its 32-bit `wchar_t`, so not for `WCHAR` strings) and `zdos_winmain.c` (`main` calling `WinMain` or `wWinMain`). The types, constants, and layouts are those of Windows, the calling convention `WINAPI` (Windows x64 on x86-64, `stdcall` on x86, AAPCS on ARM64, LP64D on RISC-V). The libraries check their tables against `libs/*/exports.def` at compile time. Linked by default: KERNEL, USER, GDI, COMCTL, OLE, OLEAUT, ADVAPI, SHELL, COMDLG, UXTHEME, VERSION, SHLWAPI, WINMM, WININET, GDIPLUS, LEGACY; on request `-lws2` (also as `-liphlpapi`, `-ldnsapi`), `-ldsound`, `-lddraw` (Direct3D too), `-lopengl32` (GLU too), `-ld3dxof`, `-ldinput`, `-lxinput` (their names clash with the C library, or few programs use them). The Windows names of ADVAPI parts (`-luserenv`, `-lcrypt32` ...) link `ADVAPI.ZDL`.
 
 ### Windows and messages
 
@@ -290,7 +292,7 @@ Corners of buttons, fields, menus and panels are 2 px rounded. Buttons are fille
 
 ### Desktop and panel
 
-The desktop is the bottom window: `C:\USERS\<name>\Desktop` as icons (drawn: folders, files, programs, the arrow of a shortcut). A double click opens one, Ctrl and Shift clicks select several. While no other window is open it is the active one: arrows select, Tab goes on to the panel.
+The desktop is the bottom window: `C:\USERS\<name>\Desktop` as icons (drawn: folders, programs, files by their type (`apps/zdos/gdi/icons.zig`), the arrow of a shortcut). A double click opens one, Ctrl and Shift clicks select several. While no other window is open it is the active one: arrows select, Tab goes on to the panel.
 
 The panel runs along the bottom (or top): the menu button, a button per window and space (the active one marked; its button minimizes it), the keyboard layout (with more than one loaded) and the clock. ZWIN takes its height off the work area. From the desktop, Tab goes through the menu button, the window buttons, the layout and clock and back; arrows move within a part, Enter or Space presses, Esc goes back.
 
@@ -324,7 +326,7 @@ Icon=C:\DATA\NOTES\notes.png
 CloseOnExit=false
 ```
 
-`Target` is required (a program, folder or document; `%VARIABLES%` expanded); `Name` defaults to the file name, `Dir` to the folder of the target; `Args` are fixed switches; `CloseOnExit=false` keeps the window of a text program after it ends (`CONSOLE -k`, as "Close on exit" of a `.PIF`); `Icon` is a picture (PNG, JPEG, BMP) the menu and desktop show instead of the kind of the target (ports make theirs from the `.ico` of the program with `tools/ico2png.py`). `.LNK` stays free for Windows.
+`Target` is required (a program, folder, or document; `%VARIABLES%` expanded); `Name` defaults to the file name, `Dir` to the folder of the target (`Dir=.`: the folder the shortcut is in); `Args` are fixed switches; `CloseOnExit=false` keeps the window of a text program after it ends (`CONSOLE -k`, as "Close on exit" of a `.PIF`); `Icon` is a picture (PNG, JPEG, BMP) the menu and desktop show instead of the kind of the target (ports make theirs from the `.ico` of the program with `tools/ico2png.py`). `.LNK` stays free for Windows.
 
 ### EXPLORER.CFG
 
@@ -349,11 +351,11 @@ EXPLORER sets the theme and scale in ZWIN at its start and alone writes the file
 
 **File types** are in the registry, as on Windows (`HKEY_CURRENT_USER\Software\Classes`: `.ext` naming a class, its `shell\open\command` `"C:\APPS\KILO.APP" "%1"`; a scheme such as `https` a class with `URL Protocol`), those of the user before those of every user, matched without regard to case. EXPLORER, `ShellExecute` in `SHELL.ZDL` and Settings use them; the class EXPLORER writes for an extension is its own (`ZDOS.txt`). `[open]` (`TXT,LOG=KILO %f`) and `[protocols]` (`HTTP,HTTPS=NETSURF %u`) of an older file move there on the first start of EXPLORER.
 
-The defaults are added at each start for the extensions the registry lacks: text and sources Notepad++ (`C:\PROGRAMS\Notepad++`), else LITE, else KILO; pictures PICTVIEW; WAV and MIDI PLAY; MP3, M4A, AVI, MKV, MOV, MP4 FFPLAY; documents MUPDF; HTML, `http` and `https` NETSURF.
+The defaults, listed in `apps/explorer.zig`, are added at each start for the extensions the registry lacks. A file with no program that holds text (`README`, `.gitignore`) opens as `.txt`. For any other, or when its program is missing, EXPLORER asks for an app; **Open this file type with this app** saves the choice to the registry.
 
 ## Settings
 
-`SETTINGS.APP` runs one at a time (a second start shows the first), with OK, Cancel and Apply under its pages. The look, wallpaper, keyboard layouts, mouse speed and volume belong to each user, kept in `EXPLORER.CFG` and applied at once; `KEYB=`, `MOUSESPEED=` and `VOLUME=` in `SYSTEM.CFG` are the defaults for a user without settings of their own, and a scale set by an admin sets `GUISCALE=` too. File types go to the registry on Apply. Date and time, sound output, mixing, the sample rate, and recording (`SNDOUTPUT=`, `MIXER=`, `SOUNDRATE=`, `SNDINPUT=`, `RECVOLUME=`; the rate changes once no program plays, the input with the next recording), Network (`IPV4=` ... `NETn=`, `DNS=` in `SYSTEM.CFG`), and Services (`SERVICES.CFG`; started and stopped by ZDOS as root, apart from the session) are for admins, who may write `\CONF` on the boot drive ([Users](USERS.md)); other users see them greyed. Settings sends EXPLORER the changes by ZWIN messages (`Op.listen`, `Op.post`), which EXPLORER applies, saves and answers; without EXPLORER running, Settings edits `[options]` in `EXPLORER.CFG` itself.
+`SETTINGS.APP` runs one at a time (a second start shows the first), with OK, Cancel, and Apply under its pages; `SETTINGS wallpaper` opens at a page. The look, wallpaper, keyboard layouts, mouse speed, and volume belong to each user, kept in `EXPLORER.CFG` and applied at once; `KEYB=`, `MOUSESPEED=`, and `VOLUME=` in `SYSTEM.CFG` are the defaults for a user without settings of their own, and a scale set by an admin sets `GUISCALE=` too. File types go to the registry on Apply. Display changes the resolution at once if the GPU driver can, for any user, and writes `RESOLUTION=` for admins; with other drivers it takes effect after a restart. The refresh rate (`REFRESH=`) can be changed when the GPU driver and the display allow it. The old resolution and rate return after 15 seconds unless **Keep changes** is pressed. Date and time, sound output, mixing, the sample rate, and recording (`SNDOUTPUT=`, `MIXER=`, `SOUNDRATE=`, `SNDINPUT=`, `RECVOLUME=`; the rate changes once no program plays, the input with the next recording), Network (`IPV4=` ... `NETn=`, `DNS=` in `SYSTEM.CFG`), and Services (`SERVICES.CFG`; started and stopped by ZDOS as root, apart from the session) are for admins, who may write `\CONF` on the boot drive ([Users](USERS.md)); other users see them grayed. Settings sends EXPLORER the changes by ZWIN messages (`Op.listen`, `Op.post`), which EXPLORER applies, saves, and answers; without EXPLORER running, Settings edits `[options]` in `EXPLORER.CFG` itself.
 
 ## CONSOLE
 
@@ -369,15 +371,15 @@ Its pty is local (`term_set_local`, as for `TERM`), so a program in it may start
 
 ## SDL programs
 
-The ZDOS driver of `SDL2.ZDL` (`ports/graphics/SDL/src/video/zdos/`) uses ZWIN when it runs: each window SDL makes is a ZWIN window, its framebuffer the window picture, its events from ZWIN; a full-screen program (kind 2) takes a space instead. It has several windows, resizing, titles, raising, and borderless, fixed-size and always-on-top windows as ZWIN flags. A real full-screen window (`SDL_WINDOW_FULLSCREEN`) is full screen in ZWIN, minimized when it loses the focus, as on Windows. The system cursors I-beam, hand and resizing are the ZWIN pointers (in a tab the I-beam and hand of the glue). Without ZWIN, or without a free slot, a window takes a tab of its own. FFPLAY plays in a window so.
+The ZDOS driver of `SDL2.ZDL` (`ports/graphics/SDL/src/video/zdos/`) uses ZWIN when it runs: each window SDL makes is a ZWIN window, its framebuffer the window picture, its events from ZWIN; a full-screen program (kind 2) takes a space instead. It has several windows, resizing, titles, raising, and borderless, fixed-size, and always-on-top windows as ZWIN flags. A real full-screen window (`SDL_WINDOW_FULLSCREEN`) is full screen in ZWIN, minimized when it loses the focus, as on Windows. The system cursors I-beam, hand, and resizing are the ZWIN pointers (in a tab the I-beam and hand of the glue). `SDL_WINDOW_OPENGL` windows are drawn by `OPENGL.ZDL`. Without ZWIN, or without a free slot, a window takes a tab of its own. FFPLAY plays in a window so.
 
 Programs on the display glue of the SDK (`zdos_display_*` in `sdk/src/zdos_media.h`: NetSurf, the PortableGL demo) get a ZWIN window too (a full-screen program a space instead), titled by the file name of the program. It is full screen at once when their picture would fill most of the screen, else scaled up by a whole number; F11 switches. `zdos_display_fullscreen` is the choice of the program itself (`SDL_FULLSCREEN` in SDL 1.2): minimized when it loses the focus, as a game on Windows, and F11 is then a key for the program. `zdos_display_pointer` shows the arrow, hand or I-beam of ZDOS (by ZWIN, else drawn into the picture). The close button sends `ZDOS_EVENT_QUIT` (a second one ends the program). After a resize `ZDOS_EVENT_RESIZE` gives the picture size that fills the window at the first scale: NetSurf lays its page out anew, others are scaled. Without ZWIN they take the screen as before.
 
 ## What ZDOS gives it
 
-Groups `display` and `gfx` ([API.md](API.md)): `draw_rgb_rect`, `wait_input`; `claim`, `set_hold`, `publish`, `server`, `notify`, `tab_count`, `tab_info`, `show_tab`, `tab_picture`, `next_event` (tabs added, removed, changed, front changed, switch key, task and program ended), `program_id`. `startup.zig` starts and watches ZWIN (`GUI=true`).
+Groups `display` and `gfx` ([API.md](API.md)): `draw_rgb_rect`, `wait_input`; `claim`, `set_hold`, `publish`, `server`, `notify`, `tab_count`, `tab_info`, `show_tab`, `tab_picture`, `next_event` (tabs added, removed, changed, front changed, screen changed, switch key, task and program ended), `program_id`. `startup.zig` starts and watches ZWIN (`GUI=true`).
 
-While a window server runs, Alt+Tab and Win+Tab from another tab bring its tab forward (`switch_key`), Ctrl+Win+Left / Right step through the tabs, Ctrl+Alt+F12 shows the text console, and a tab closing in front gives the screen to the server. Graphics are for programs without a terminal or on a local one (`term_set_local`: CONSOLE, TERM), not for SSH sessions.
+While a window server runs, Alt+Tab and Win+Tab from another tab bring its tab forward (`switch_key`), Win alone also opens the start menu (`start_key`), Ctrl+Win+Left / Right step through the tabs, Ctrl+Alt+F12 shows the text console, and a tab closing in front gives the screen to the server. Graphics are for programs without a terminal or on a local one (`term_set_local`: CONSOLE, TERM), not for SSH sessions.
 
 ## Not yet
 

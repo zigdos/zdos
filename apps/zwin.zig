@@ -14,7 +14,8 @@ comptime {
     _ = zdos;
 }
 
-pub const zdos_file_version = [4]u8{ 0, 4, 0, 0 };
+pub const zdos_file_version = [4]u8{ 0, 4, 2, 0 };
+pub const zdos_optimize = .fast;
 
 pub const zdos_program_flags = zdos.ProgramFlags{ .kind = .gui, .dpi = .aware };
 // ZDOS 0.3's: ZWIN and what came with it
@@ -36,6 +37,7 @@ const Win = struct {
     title: [zwin.max_title]u8 = undefined,
     title_len: usize = 0,
     visible: bool = true,
+    painted: bool = false, // its first picture came (Op.present)
     minimized: bool = false,
     maximized: bool = false,
     // Op.limits: the client area's least and most, in the
@@ -61,6 +63,11 @@ const Win = struct {
     alpha: u8 = 255,
     key: u32 = 0,
     look: ?*const Theme = null, // Op.frame_look's, null: the theme
+    // Op.picture: the client area is this texture; copied: the
+    // surface has it too
+    texture: u32 = 0,
+    copied: bool = false,
+    no_texture: bool = false, // the GPU failed: present only
 
     // A DPI-unaware window's picture is in 96 DPI pixels
     fn num(w: *const Win) i32 {
@@ -77,6 +84,20 @@ const Win = struct {
 
     fn framed(w: *const Win) bool {
         return w.flags & zwin.Flag.popup == 0 and !w.fullscreen;
+    }
+
+    // Full screen: asked for, or a frameless window as big as the screen
+    fn covers(w: *const Win) bool {
+        if (w.fullscreen) return true;
+        const f = zwin.Flag;
+        if (w.flags & (f.popup | f.top | f.bottom | f.secure | f.no_panel) != f.popup) return false;
+        return w.frame.left <= 0 and w.frame.top <= 0 and w.frame.right >= screen.width and w.frame.bottom >= screen.height;
+    }
+
+    // On the panel and in Alt+Tab
+    fn listed(w: *const Win) bool {
+        if (w.flags & (zwin.Flag.top | zwin.Flag.bottom | zwin.Flag.secure) != 0) return false;
+        return w.framed() or w.covers();
     }
 
     fn shown(w: *const Win) bool {
@@ -116,7 +137,7 @@ const Win = struct {
         if (w.flags & zwin.Flag.secure != 0) return 3;
         if (w.flags & zwin.Flag.bottom != 0) return 0;
         if (w.flags & zwin.Flag.top != 0) return 2;
-        if (w.fullscreen and w == active) return 2; // over the panel
+        if (w == active and w.covers()) return 2; // over the panel
         return 1;
     }
 };
@@ -165,6 +186,16 @@ var logo_alone = false; // Win pressed, no other key since
 var session_user: [64]u8 = undefined; // logged on (LOGON.APP)
 var session_len: usize = 0;
 var light = false;
+// The turning disk while the first program or a session starts:
+// until millis() reaches this, 0 none; the time it was last drawn for
+var loading_until: u64 = 0;
+var disk_time: u64 = 0;
+// The programs of the command line that still run, and what is said
+// without windows once none does
+var started: [16]u32 = undefined;
+var started_len: usize = 0;
+var ended_text: [160]u8 = undefined;
+var ended_len: usize = 0;
 var held = false; // display's hold, while a secure window is shown
 // Each slot's events last taken: a client with events waiting longer
 // than 5 s doesn't answer
@@ -217,18 +248,23 @@ fn run(args: []const u8) !void {
     }
     px = @divFloor(screen.width, 2);
     py = @divFloor(screen.height, 2);
+    tellPointer();
     try dirty.add(screen.bounds());
+    startLoading();
     compose();
     startPrograms(args);
     while (true) {
-        const wait: u32 = if (uefi) keys_uefi.waitMs(1000) else 1000;
+        const most: u32 = if (diskTurns()) gdi.disk.step_ms else 1000;
+        const wait: u32 = if (uefi) keys_uefi.waitMs(most) else most;
         _ = gfx.waitInput(wait) catch {};
         watchClients();
+        watchStarted();
         displayEvents();
         requests();
         if (!keys()) return;
         mouse();
         afterChanges();
+        diskTick();
         compose();
         answerHeld();
     }
@@ -330,10 +366,42 @@ fn startPrograms(args: []const u8) void {
         const cmd = std.mem.trim(u8, cmd_, " ");
         if (cmd.len == 0) continue;
         const sp = std.mem.indexOfScalar(u8, cmd, ' ') orelse cmd.len;
-        _ = system.taskSpawn(cmd[0..sp], std.mem.trim(u8, cmd[sp..], " ")) catch |err| {
+        const id = system.taskSpawn(cmd[0..sp], std.mem.trim(u8, cmd[sp..], " ")) catch |err| {
             zdos.printf("ZWIN: {s}: {s}\n", .{ cmd[0..sp], zdos.message(err) });
+            sayEnded("{s}: {s}", .{ cmd[0..sp], zdos.message(err) });
+            continue;
         };
+        if (started_len < started.len) {
+            started[started_len] = id;
+            started_len += 1;
+        }
     }
+    if (started_len == 0) stopLoading();
+}
+
+// The programs that ended leave the list; with the last one there
+// is nothing to wait for
+fn watchStarted() void {
+    if (started_len == 0) return;
+    var i: usize = 0;
+    while (i < started_len) {
+        const code = system.taskEnded(started[i]) orelse {
+            i += 1;
+            continue;
+        };
+        _ = system.taskWait(started[i]) catch {};
+        started_len -= 1;
+        started[i] = started[started_len];
+        if (code != 0) sayEnded("The program ended with code {d}", .{code});
+    }
+    if (started_len > 0) return;
+    if (ended_len == 0) sayEnded("The program has ended", .{});
+    stopLoading();
+}
+
+fn sayEnded(comptime text: []const u8, args: anytype) void {
+    ended_len = (std.fmt.bufPrint(&ended_text, text, args) catch return).len;
+    damage(hintRect());
 }
 
 // GEOMETRY
@@ -360,7 +428,7 @@ fn barOf(w: *const Win) Rect {
 fn workArea() Rect {
     var r = screen.bounds();
     for (wins.items) |w| {
-        if (w.layer() != 2 or w.fullscreen or !w.shown() or w.frame.width() < @divFloor(screen.width, 2)) continue;
+        if (w.layer() != 2 or w.covers() or !w.shown() or w.frame.width() < @divFloor(screen.width, 2)) continue;
         if (w.frame.top <= 0) r.top = @max(r.top, w.frame.bottom);
         if (w.frame.bottom >= screen.height) r.bottom = @min(r.bottom, w.frame.top);
     }
@@ -395,14 +463,188 @@ fn compose() void {
     pointer_moved = false;
     // the pointer off (the screen as composed), the changes, back on:
     liftPointer();
+    // what is under it must be in memory:
+    if (!pointerHidden()) for (wins.items) |w| if (w.texture != 0) {
+        damage(pointerRect().intersect(clientOf(w)));
+    };
     composeDirty();
     dropPointer();
     for (flush.items()) |r| dirty.add(r) catch {};
     flush.clear();
-    for (dirty.items()) |r| {
-        gfx.drawRgbRect(screen.slice(), @intCast(r.left), @intCast(r.top), @intCast(r.width()), @intCast(r.height()));
-    }
+    for (direct.items) |d| dirty.subtract(d.rect) catch {};
+    waitUnseen();
+    for (dirty.items()) |r| upload(r);
     dirty.clear();
+    showDirect();
+}
+
+// Large changes between two pictures of the display
+fn waitUnseen() void {
+    var top = screen.height;
+    var bottom: i32 = 0;
+    for (dirty.items()) |r| {
+        top = @min(top, r.top);
+        bottom = @max(bottom, r.bottom);
+    }
+    for (direct.items) |d| {
+        top = @min(top, d.rect.top);
+        bottom = @max(bottom, d.rect.bottom);
+    }
+    if (bottom - top < @divFloor(screen.height, 12)) return;
+    if (direct.items.len > 0) if (gpuTable()) |g| {
+        if (g.features & system.gpu.Feature.beam != 0) _ = g.finish(g.ctx);
+    };
+    system.waitUnseen(top, bottom);
+}
+
+fn upload(r: Rect) void {
+    gfx.drawRgbRect(screen.slice(), @intCast(r.left), @intCast(r.top), @intCast(r.width()), @intCast(r.height()));
+}
+
+// PICTURES ON THE GPU (Op.picture): the GPU copies them to the screen.
+// Parts with something drawn over them are read back and composed.
+
+const Direct = struct { win: *Win, rect: Rect };
+var direct: std.ArrayListUnmanaged(Direct) = .empty; // of this compose
+
+fn gpuTable() ?*const system.gpu.Gpu {
+    const g = zdos.table().gpu;
+    if (g.count() == 0) return null;
+    const table = g.get(0) orelse return null;
+    return if (table.present != null and table.features & system.gpu.Feature.present != 0) table else null;
+}
+
+fn setTexture(w: *Win, texture: u32, width: i32, height: i32) bool {
+    if (w.no_texture or w.num() != 96 or texture == 0 or gpuTable() == null) return false;
+    if (width != w.surface.width or height != w.surface.height) return false;
+    w.texture = texture;
+    w.copied = false;
+    return true;
+}
+
+// Part r of the picture, in client coordinates, into the surface
+fn readTexture(w: *Win, r_: Rect) bool {
+    const r = r_.intersect(w.surface.bounds());
+    if (r.isEmpty() or w.copied) return true;
+    const g = gpuTable() orelse return false;
+    const to = w.surface.row(r.top) + @as(usize, @intCast(r.left));
+    return g.texture_read(g.ctx, w.texture, &.{ .x = @intCast(r.left), .y = @intCast(r.top), .w = @intCast(r.width()), .h = @intCast(r.height()) }, @ptrCast(to), @as(usize, @intCast(w.surface.stride)) * 4);
+}
+
+// The whole picture into the surface
+fn copyTexture(w: *Win) void {
+    if (w.texture == 0 or w.copied) return;
+    w.copied = readTexture(w, w.surface.bounds());
+    if (!w.copied) failTexture(w);
+}
+
+fn failTexture(w: *Win) void {
+    w.texture = 0;
+    w.no_texture = true;
+}
+
+// The client drew r of the surface: the rest is read back first
+fn leaveTexture(w: *Win, r: Rect) void {
+    if (w.texture == 0) return;
+    var rest: [4]Rect = undefined;
+    for (gdi.cut(w.surface.bounds(), r, &rest)) |q| _ = readTexture(w, q);
+    w.texture = 0;
+    damage(clientOf(w));
+}
+
+fn blendedOver(w: *const Win) bool {
+    for (wins.items[indexOf(w) + 1 ..]) |x| {
+        if (x.shown() and x.seeThrough() and x.frame.overlaps(clientOf(w))) return true;
+    }
+    return false;
+}
+
+// Clipped parts of the client area left to the GPU, all but those
+// under the pointer; false: draw everything from the surface
+fn leaveDirect(w: *Win, c: *gdi.Canvas) bool {
+    if (w.texture == 0) return false;
+    if (switching or loading_until != 0 or notResponding(w) or w.seeThrough() or blendedOver(w)) {
+        copyTexture(w);
+        return false;
+    }
+    const cr = clientOf(w);
+    const at = if (pointerHidden()) Rect{} else pointerRect();
+    var under_it = gdi.Region.init(a);
+    defer under_it.deinit();
+    for (c.clips()) |clip| {
+        const r = clip.intersect(cr);
+        if (r.isEmpty()) continue;
+        under_it.add(r.intersect(at)) catch {};
+        var rest: [4]Rect = undefined;
+        for (gdi.cut(r, at, &rest)) |q| direct.append(a, .{ .win = w, .rect = q }) catch {};
+    }
+    for (under_it.items()) |r| {
+        if (!readTexture(w, r.offset(-cr.left, -cr.top))) failTexture(w);
+    }
+    var pc = gdi.Canvas.init(&screen, &under_it);
+    pc.copy(&w.surface, 0, 0, cr);
+    return true;
+}
+
+fn showDirect() void {
+    defer direct.clearRetainingCapacity();
+    for (direct.items) |d| {
+        const w = d.win;
+        const cr = clientOf(w);
+        const from: system.gpu.Rect = .{ .x = d.rect.left - cr.left, .y = d.rect.top - cr.top, .w = d.rect.width(), .h = d.rect.height() };
+        if (w.texture != 0 and zdos.table().gpu.show(0, w.texture, &from, d.rect.left, d.rect.top)) continue;
+        copyTexture(w);
+        failTexture(w);
+        screen.copy(&w.surface, from.x, from.y, d.rect, screen.bounds());
+        upload(d.rect);
+    }
+}
+
+// THE TURNING DISK: over the empty desktop until a window other than
+// the panel is drawn, and over windows not responding
+
+const loading_most = 120_000; // if no window comes
+
+fn startLoading() void {
+    loading_until = zdos.millis() + loading_most;
+    damage(diskIn(screen.bounds()));
+}
+
+fn stopLoading() void {
+    loading_until = 0;
+    damage(diskIn(screen.bounds()));
+    damage(hintRect());
+}
+
+// In the middle of r; empty if r is too small
+fn diskIn(r: Rect) Rect {
+    const n = @min(s.px(56), @divFloor(@min(r.width(), r.height()), 2));
+    if (n < 12) return .{};
+    return Rect.xywh(r.left + @divFloor(r.width() - n, 2), r.top + @divFloor(r.height() - n, 2), n, n);
+}
+
+fn diskTurns() bool {
+    if (loading_until != 0) return true;
+    for (wins.items) |w| if (w.shown() and notResponding(w)) return true;
+    return false;
+}
+
+fn diskTick() void {
+    const now = zdos.millis();
+    if (loading_until != 0) {
+        const done = now >= loading_until or for (wins.items) |w| {
+            if (w.painted and w.shown() and (w.layer() != 2 or w.covers())) break true;
+        } else false;
+        if (done) stopLoading();
+    }
+    if (now - disk_time < gdi.disk.step_ms) return;
+    disk_time = now;
+    if (loading_until != 0) damage(diskIn(screen.bounds()));
+    for (wins.items) |w| if (w.shown() and notResponding(w)) damage(diskIn(clientOf(w)));
+}
+
+fn drawDisk(r: Rect, clips: []const Rect) void {
+    for (clips) |c| gdi.disk.draw(&screen, diskIn(r), t, disk_time, c);
 }
 
 // What changed, composed from the windows (the pointer off): each
@@ -451,6 +693,7 @@ fn composeDirty() void {
     }
     var c = gdi.Canvas.init(&screen, &remaining);
     c.fill(screen.bounds(), t.background);
+    if (hintShown()) drawHint(&c);
     var k = parts.items.len;
     while (k > 0) {
         k -= 1;
@@ -459,6 +702,7 @@ fn composeDirty() void {
         drawWindow(p.win, &pc);
         if (p.win.seeThrough()) blendClient(p.win, &p.region);
     }
+    if (loading_until != 0) drawDisk(screen.bounds(), dirty.items());
     if (switching) {
         var sc = gdi.Canvas.init(&screen, &dirty);
         drawSwitcher(&sc);
@@ -551,18 +795,35 @@ fn drawWindow(w: *Win, c: *gdi.Canvas) void {
     }
     const cr = clientOf(w);
     // a see-through one's picture is blended after (blendClient):
-    if (w.seeThrough()) return;
+    if (w.seeThrough() or leaveDirect(w, c)) return;
     if (w.num() != 96) {
         c.stretch(&w.surface, w.surface.bounds(), Rect.xywh(cr.left, cr.top, w.up(w.surface.width), w.up(w.surface.height)));
     } else c.copy(&w.surface, 0, 0, cr);
     if (notResponding(w)) c.blend(cr, th.background, 110);
+    if (notResponding(w)) drawDisk(cr, c.clips());
     // a picture smaller than the area (being resized):
     if (w.up(w.surface.width) < cr.width()) c.fill(.{ .left = cr.left + w.up(w.surface.width), .top = cr.top, .right = cr.right, .bottom = cr.bottom }, th.background);
     if (w.up(w.surface.height) < cr.height()) c.fill(.{ .left = cr.left, .top = cr.top + w.up(w.surface.height), .right = cr.right, .bottom = cr.bottom }, th.background);
 }
 
+// Two lines on the empty screen, above the pointer in its middle,
+// once the programs of the command line have ended
+fn hintShown() bool {
+    return wins.items.len == 0 and loading_until == 0 and started_len == 0 and ended_len > 0;
+}
+
 fn hintRect() Rect {
-    return .{ .top = screen.height - s.px(32), .right = screen.width, .bottom = screen.height };
+    const middle = @divFloor(screen.height, 2);
+    return .{ .top = middle - s.px(80), .right = screen.width, .bottom = middle - s.px(16) };
+}
+
+fn drawHint(c: *gdi.Canvas) void {
+    const f = fonts.get(.{ .size = Theme.text_size, .weight = t.text_weight }, s.dpi) catch return;
+    const r = hintRect();
+    for ([_][]const u8{ ended_text[0..ended_len], "Ctrl+Alt+End closes ZWIN" }, 0..) |line, i| {
+        const x = @max(0, @divFloor(screen.width - f.measure(line), 2));
+        f.draw(c, x, r.top + f.ascent + @as(i32, @intCast(i)) * s.px(28), line, if (i == 0) t.text else t.text_dim);
+    }
 }
 
 fn lookOf(w: *const Win) frame.Look {
@@ -784,7 +1045,7 @@ fn activate(w_: ?*Win) void {
     }
     active = w;
     // a full-screen one no longer active: back among the others:
-    if (was) |old| if (old.fullscreen) raise(old);
+    if (was) |old| if (old.covers()) raise(old);
     if (w) |x| {
         x.minimized = false;
         raise(x);
@@ -868,6 +1129,8 @@ fn setFrame(w: *Win, f: Rect) void {
     const nh = w.down(cr.height());
     if (nw == w.surface.width and nh == w.surface.height) return;
     var next = newSurface(nw, nh) catch return;
+    copyTexture(w);
+    w.texture = 0;
     next.copy(&w.surface, 0, 0, w.surface.bounds(), next.bounds());
     retire(w);
     w.surface = next;
@@ -951,6 +1214,71 @@ fn toggleMaximize(w: *Win) void {
     }
 }
 
+// NEW SCREEN SIZE (gfx.setMode, by any program): the panel moves first,
+// as it makes the work area, then the windows
+
+fn newScreen() void {
+    const info = gfx.screen() catch return;
+    const width: i32 = @intCast(info.width);
+    const height: i32 = @intCast(info.height);
+    if (width == screen.width and height == screen.height) return;
+    var next = gdi.Surface.alloc(a, width, height) catch return;
+    gfx.beginRgb(info.width, info.height) catch return next.free(a);
+    var covering: [64]*Win = undefined;
+    var n: usize = 0;
+    for (wins.items) |w| if (n < covering.len and (w.covers() or fills(w))) {
+        covering[n] = w;
+        n += 1;
+    };
+    const was = screen.bounds();
+    screen.free(a);
+    screen = next;
+    pointer_at = null;
+    px = @min(px, width - 1);
+    py = @min(py, height - 1);
+    tellPointer();
+    drag = .none;
+    hover = null;
+    for (wins.items) |w| if (w.layer() == 2) setFrame(w, docked(w.frame, was));
+    for (covering[0..n]) |w| setFrame(w, screen.bounds());
+    const work = workArea();
+    for (wins.items) |w| {
+        w.restore = within(w.restore, work, w.flags);
+        w.windowed = within(w.windowed, work, w.flags);
+        if (w.maximized) setFrame(w, work.inset(-frame.border(s))) else if (w.framed()) setFrame(w, within(w.frame, work, w.flags));
+    }
+    dirty.set(screen.bounds()) catch {};
+    shell_dirty = true;
+    tellSettings();
+}
+
+// The logon and lock screens
+fn fills(w: *const Win) bool {
+    return w.layer() == 3 and w.frame.width() == screen.width and w.frame.height() == screen.height;
+}
+
+// A panel from an edge of the old screen to the same edge of the new
+fn docked(r: Rect, was: Rect) Rect {
+    var to = r;
+    if (r.width() == was.width()) to.right = screen.width;
+    if (r.bottom == was.bottom) {
+        to.bottom = screen.height;
+        to.top = to.bottom - r.height();
+    }
+    return to;
+}
+
+// r moved into work, smaller if it must be (a fixed size stays)
+fn within(r: Rect, work: Rect, flags: u32) Rect {
+    if (r.isEmpty()) return r;
+    const fixed = flags & zwin.Flag.fixed != 0;
+    const width = if (fixed) r.width() else @min(r.width(), work.width());
+    const height = if (fixed) r.height() else @min(r.height(), work.height());
+    const left = @max(work.left, @min(r.left, work.right - width));
+    const top = @max(work.top, @min(r.top, work.bottom - height));
+    return Rect.xywh(left, top, width, height);
+}
+
 // REQUESTS: each slot's waiting one answered; a slot given up or
 // whose program ended loses its windows
 
@@ -965,7 +1293,7 @@ fn requests() void {
         }
         if (owner == 0 or presenting[i] or @atomicLoad(u32, &slot.state, .seq_cst) != zwin.State.request) continue;
         slot.reply = handle(i, &slot.request);
-        if (slot.request.op == zwin.Op.present) {
+        if (slot.request.op == zwin.Op.present or slot.request.op == zwin.Op.picture) {
             presenting[i] = true;
             continue;
         }
@@ -1011,9 +1339,18 @@ fn displayEvents() void {
             }
             continue;
         }
+        if (e.kind == display.EventKind.start_key) {
+            if (secureShown() == null) startMenu();
+            continue;
+        }
         switch (e.kind) {
             display.EventKind.tab_added, display.EventKind.tab_removed, display.EventKind.tab_changed, display.EventKind.front_changed => {
                 shell_dirty = true;
+                for (wins.items) |w| if (w.texture != 0) damage(w.frame);
+                continue;
+            },
+            display.EventKind.screen_changed, display.EventKind.lost => {
+                newScreen();
                 continue;
             },
             else => {},
@@ -1209,17 +1546,44 @@ fn handle(i: usize, r: *const zwin.Request) zwin.Reply {
             if (w.framed()) damage(barOf(w));
         },
         zwin.Op.present => {
+            w.painted = true;
+            leaveTexture(w, Rect.xywh(r.x, r.y, r.w, r.h));
             if (w.shown()) {
                 const pr = Rect.xywh(r.x, r.y, r.w, r.h).intersect(w.surface.bounds());
                 const sr = Rect{ .left = @divFloor(pr.left * w.num(), 96), .top = @divFloor(pr.top * w.num(), 96), .right = w.up(pr.right) + 1, .bottom = w.up(pr.bottom) + 1 };
                 damage(sr.offset(clientOf(w).left, clientOf(w).top));
             }
         },
+        zwin.Op.picture => {
+            if (!setTexture(w, @bitCast(r.x), r.w, r.h)) return .{ .status = zwin.Status.bad_request };
+            w.painted = true;
+            if (w.shown()) damage(clientOf(w));
+        },
+        zwin.Op.pointer_move => {
+            // its own button held is fine (mouse look while shooting):
+            const free = drag == .none or (drag == .client and drag.client == w);
+            if (w != active or !w.shown() or !free or dnd != null or switching or secureShown() != null) return .{ .status = zwin.Status.bad_request };
+            const in = clientOf(w);
+            var x = in.left + w.up(r.x);
+            var y = in.top + w.up(r.y);
+            // what the client couldn't see yet, or lost to rounding:
+            if (r.flags & 1 != 0) {
+                x += px - in.left - w.up(w.down(r.w - in.left));
+                y += py - in.top - w.up(w.down(r.h - in.top));
+            }
+            movePointer(x, y);
+        },
         zwin.Op.surface => given(w),
         zwin.Op.move => {
             if (r.w < 1 or r.h < 1) return .{ .status = zwin.Status.bad_request };
             w.maximized = false;
+            const covered = w.covers();
             setFrame(w, frameFor(Rect.xywh(r.x, r.y, w.up(r.w), w.up(r.h)), w.flags));
+            // over the panel now, or under it again:
+            if (w.covers() != covered) {
+                shell_dirty = true;
+                if (w == active) raise(w);
+            }
             given(w);
         },
         zwin.Op.activate => activate(w),
@@ -1298,8 +1662,7 @@ fn shellOp(i: usize, r: *const zwin.Request) ?zwin.Reply {
                     if (w == active) info.state |= zwin.WinState.active;
                     if (w.minimized) info.state |= zwin.WinState.minimized;
                     if (w.visible) info.state |= zwin.WinState.visible;
-                    // full screen: still the program's window (on the panel):
-                    if (w.flags & zwin.Flag.no_panel == 0 and ((w.framed() and w.layer() == 1) or (w.fullscreen and w.flags & (zwin.Flag.top | zwin.Flag.bottom | zwin.Flag.secure) == 0))) info.state |= zwin.WinState.normal;
+                    if (w.flags & zwin.Flag.no_panel == 0 and w.listed()) info.state |= zwin.WinState.normal;
                     out[n] = info;
                 }
                 n += 1;
@@ -1358,6 +1721,7 @@ fn shellOp(i: usize, r: *const zwin.Request) ?zwin.Reply {
                 }
                 session_len = @min(r.text_len, session_user.len);
                 @memcpy(session_user[0..session_len], r.text[0..session_len]);
+                if (session_len > 0) startLoading();
                 return .{};
             }
             const out: [*]u8 = @ptrFromInt(r.ptr);
@@ -1411,6 +1775,10 @@ fn setLook(is_light: bool, dpi_in: u32) void {
         }
     }
     damage(screen.bounds());
+    tellSettings();
+}
+
+fn tellSettings() void {
     for (&shared.slots, 0..) |*slot, k| {
         if (owners[k] != 0) zwin.post(slot, .{ .kind = zwin.EventKind.settings, .a = @intFromBool(light), .b = s.dpi });
     }
@@ -1634,9 +2002,7 @@ fn openSwitcher(back: bool, from_tab: u32) void {
     while (i > 0 and choice_count < choices.len) {
         i -= 1;
         const w = wins.items[i];
-        // full screen ones too (layer 2 while active):
-        const normal = (w.layer() == 1 and w.framed()) or (w.fullscreen and w.flags & (zwin.Flag.top | zwin.Flag.bottom | zwin.Flag.secure) == 0);
-        if (!normal or !w.visible) continue;
+        if (!w.listed() or !w.visible) continue;
         var c: Choice = .{ .win = w };
         c.title_len = @min(w.title_len, c.title.len);
         @memcpy(c.title[0..c.title_len], w.title[0..c.title_len]);
@@ -1701,7 +2067,11 @@ fn closeSwitcher(go: bool) void {
             activate(w);
             return;
         };
-    } else display.showTab(c.tab) catch {};
+        return;
+    }
+    // an open menu closes:
+    if (active) |w| if (w.layer() == 2 and !w.covers()) activate(topWindow(w));
+    display.showTab(c.tab) catch {};
 }
 
 // The window under all others (the desktop's), if any
@@ -1740,6 +2110,7 @@ fn drawSwitcher(c: *gdi.Canvas) void {
         // the desktop: its own window's picture (EXPLORER's):
         const shown_win = ch.win orelse if (ch.desktop) desktopWin() else null;
         if (shown_win) |w| {
+            copyTexture(w);
             // the window's picture, its aspect kept:
             const sw = w.surface.width;
             const sh = w.surface.height;
@@ -1834,16 +2205,7 @@ fn mouse() void {
     };
     if (m.dx != 0 or m.dy != 0) {
         // the pointer alone moves: no window composed for it:
-        px = std.math.clamp(px + m.dx, 0, screen.width - 1);
-        py = std.math.clamp(py + m.dy, 0, screen.height - 1);
-        // held_mouse: the pointer stays in the client area:
-        if (active) |w| if (held_mouse[w.slot] and !switching and secureShown() == null) {
-            const in = clientOf(w);
-            px = std.math.clamp(px, in.left, @max(in.left, in.right - 1));
-            py = std.math.clamp(py, in.top, @max(in.top, in.bottom - 1));
-        };
-        pointer_moved = true;
-        moved();
+        movePointer(px + m.dx, py + m.dy);
     }
     if (m.wheel != 0) {
         const w = if (drag == .client) drag.client else switch (hitTest(px, py)) {
@@ -1860,6 +2222,26 @@ fn mouse() void {
         if (changed & bit == 0) continue;
         if (buttons & bit != 0) press(bit) else release(bit);
     }
+}
+
+fn tellPointer() void {
+    @atomicStore(u32, &shared.pointer, @as(u32, @intCast(px)) | @as(u32, @intCast(py)) << 16, .release);
+}
+
+fn movePointer(x: i32, y: i32) void {
+    const was = .{ px, py };
+    px = std.math.clamp(x, 0, screen.width - 1);
+    py = std.math.clamp(y, 0, screen.height - 1);
+    // held_mouse: the pointer stays in the client area:
+    if (active) |w| if (held_mouse[w.slot] and !switching and secureShown() == null) {
+        const in = clientOf(w);
+        px = std.math.clamp(px, in.left, @max(in.left, in.right - 1));
+        py = std.math.clamp(py, in.top, @max(in.top, in.bottom - 1));
+    };
+    if (px == was[0] and py == was[1]) return;
+    tellPointer();
+    pointer_moved = true;
+    moved();
 }
 
 fn setHover(h: @TypeOf(hover)) void {

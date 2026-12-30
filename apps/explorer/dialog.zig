@@ -173,10 +173,11 @@ pub fn showInfo(d: *Dialog) void {
     show(d);
 }
 
-// SETTINGS.APP (one at a time: a second one shows the first)
-pub fn settings() void {
+// SETTINGS.APP (one at a time: a second one shows the first) at a
+// page, "" its first
+pub fn settings(page: []const u8) void {
     var b: [40]u8 = undefined;
-    ex.run(std.fmt.bufPrint(&b, "{c}:\\APPS\\SETTINGS.APP", .{ex.drive}) catch return, "", null);
+    ex.run(std.fmt.bufPrint(&b, "{c}:\\APPS\\SETTINGS.APP", .{ex.drive}) catch return, page, null);
 }
 
 // For an operation started away from a file manager (the desktop)

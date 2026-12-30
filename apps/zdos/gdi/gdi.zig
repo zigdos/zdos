@@ -7,6 +7,7 @@ const theme = @import("theme.zig");
 
 pub const Rect = region.Rect;
 pub const Region = region.Region;
+pub const cut = region.cut;
 pub const Surface = surface.Surface;
 pub const Canvas = surface.Canvas;
 pub const mix = surface.mix;
@@ -22,3 +23,4 @@ pub const light = theme.light;
 pub const frame = @import("frame.zig");
 pub const scrollbar = @import("scrollbar.zig");
 pub const icons = @import("icons.zig");
+pub const disk = @import("disk.zig");

@@ -59,6 +59,27 @@ pub fn command(ext: []const u8, out: []u8) ?[]const u8 {
     return null;
 }
 
+// Text by its first bytes, whatever the name (README, .gitignore)
+pub fn isText(path: []const u8) bool {
+    const f = zdos.open(path, .read) catch return false;
+    defer f.close();
+    var buf: [4096]u8 = undefined;
+    const n = f.read(&buf) catch return false;
+    return looksText(buf[0..n]);
+}
+
+// No NUL and hardly any control characters, or UTF-16 with its mark
+pub fn looksText(b: []const u8) bool {
+    if (std.mem.startsWith(u8, b, "\xFF\xFE") or std.mem.startsWith(u8, b, "\xFE\xFF")) return true;
+    var odd: usize = 0;
+    for (b) |c| switch (c) {
+        0 => return false,
+        '\t', '\n', '\r', 0x0C, 0x1A, 0x1B => {},
+        else => odd += @intFromBool(c < 0x20 or c == 0x7F),
+    };
+    return odd * 50 <= b.len;
+}
+
 // The command line registered for an address's scheme ("https")
 pub fn protocolCommand(scheme: []const u8, out: []u8) ?[]const u8 {
     for ([_]advapi_api.HKEY{ HKCU, HKLM }) |root| {
@@ -70,6 +91,12 @@ pub fn protocolCommand(scheme: []const u8, out: []u8) ?[]const u8 {
 }
 
 // WRITING: the user's own (HKEY_CURRENT_USER); names in lower case
+
+// Many changes: batch(true) before them, batch(false) writes them
+pub fn batch(on: bool) bool {
+    const api = A() orelse return false;
+    return api.zdos_reg_batch(@intFromBool(on)) != 0;
+}
 
 fn wide(s: []const u8, buf: []u16) [*:0]const u16 {
     const n = w.toWide(s, buf[0 .. buf.len - 1]);

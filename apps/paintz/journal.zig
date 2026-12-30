@@ -1,4 +1,4 @@
-// THE HISTORY'S FILE: %TEMP%\PAINTZ\ZP<task>.ZPJ. Records gather in
+// THE HISTORY FILE: %TEMP%\PAINTZ\ZP<task>.ZPJ. Records gather in
 // memory and go to the disk together, once the picture has been left
 // alone a moment, before saving and at the end (or when many wait):
 // strokes never mean a write each. Each write ends with a commit:
@@ -155,7 +155,7 @@ pub fn findOrphan() ?Orphan {
         const name = e.name();
         if (name.len < 7 or !std.ascii.startsWithIgnoreCase(name, "ZP") or !std.ascii.endsWithIgnoreCase(name, ".ZPJ")) continue;
         const id = std.fmt.parseInt(u32, name[2 .. name.len - 4], 10) catch continue;
-        // its program still running (another PAINTZ): not ours:
+        // its program still running (another Paintz): not ours:
         if (id == sys.taskId() or sys.taskEnded(id) == null) continue;
         var o: Orphan = .{};
         const p = std.fmt.bufPrint(&o.path_buf, "{s}\\{s}", .{ d, name }) catch continue;

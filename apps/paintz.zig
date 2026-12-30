@@ -11,6 +11,7 @@ const popup = @import("zdos/popup.zig");
 const filedialog = @import("zdos/filedialog.zig");
 const colordialog = @import("zdos/colordialog.zig");
 const image = @import("paintz/image.zig");
+const icons = @import("paintz/icons.zig");
 const history = @import("paintz/history.zig");
 const journal = @import("paintz/journal.zig");
 const paint = @import("paintz/paint.zig");
@@ -26,7 +27,7 @@ comptime {
     _ = zdos;
 }
 
-pub const zdos_file_version = [4]u8{ 0, 6, 1, 0 };
+pub const zdos_file_version = [4]u8{ 0, 6, 3, 0 };
 pub const zdos_program_flags = zdos.ProgramFlags{ .kind = .gui, .dpi = .aware };
 pub const zdos_api_version: u32 = 2;
 
@@ -122,7 +123,7 @@ var last_airbrush: u64 = 0;
 
 pub fn main(args: []const u8) u8 {
     run(std.mem.trim(u8, args, " \t\r\n\"")) catch |err| {
-        zdos.print("PAINTZ: ");
+        zdos.print("Paintz: ");
         zdos.print(@errorName(err));
         zdos.print("\n");
         return 1;
@@ -141,7 +142,7 @@ fn run(arg: []const u8) !void {
     } else |_| {}
     const ww = @min(s.px(1100), info.work.width() - s.px(40));
     const wh = @min(s.px(760), info.work.height() - s.px(60));
-    win = try client.create("PaintZ", info.work.left + @divFloor(info.work.width() - ww, 2), info.work.top + @divFloor(info.work.height() - wh, 2), ww, wh, zwin.Flag.hidden);
+    win = try client.create("Paintz", info.work.left + @divFloor(info.work.width() - ww, 2), info.work.top + @divFloor(info.work.height() - wh, 2), ww, wh, zwin.Flag.hidden);
     ui = .{ .fonts = &fonts, .t = t, .s = s, .clipboard = &client, .window = &win };
     buildPanel();
     tb.set(&toolbar_items);
@@ -215,7 +216,7 @@ fn setDoc(d: *image.Doc, path: []const u8) void {
 fn setTitle() void {
     var b: [300]u8 = undefined;
     const name = if (path_len > 0) std.fs.path.basenameWindows(path_buf[0..path_len]) else "Untitled";
-    const title = std.fmt.bufPrint(&b, "{s}{s} - PaintZ", .{ name, if (modified) " *" else "" }) catch "PaintZ";
+    const title = std.fmt.bufPrint(&b, "{s}{s} - Paintz", .{ name, if (modified) " *" else "" }) catch "Paintz";
     client.setTitle(&win, title) catch {};
 }
 
@@ -226,7 +227,7 @@ fn askQuit() void {
         return;
     }
     // Cancel the default: Enter keeps the picture:
-    form.ask(host(), "Close PaintZ", &.{
+    form.ask(host(), "Close Paintz", &.{
         "The picture has changes not saved.",
         "Close without saving them?",
     }, "Close", struct {
@@ -293,15 +294,15 @@ fn loadPicture(path: []const u8, psd_file: *bool) ?*image.Doc {
                 note("Only 8-bit RGB PSD files can be opened");
                 return null;
             };
-            if (r.flattened) note("Its layers use what PaintZ lacks: opened flattened");
+            if (r.flattened) note("Its layers use what Paintz lacks: opened flattened");
             break :blk r.doc;
         },
         .unknown => {
-            note("Not a picture PaintZ reads (PSD, PNG, JPEG, BMP, GIF)");
+            note("Not a picture Paintz reads (PSD, PNG, JPEG, BMP, GIF)");
             return null;
         },
     } catch {
-        note("A kind of that format PaintZ can't read");
+        note("A kind of that format Paintz can't read");
         return null;
     };
     return d;
@@ -452,7 +453,7 @@ var orphan: ?journal.Orphan = null;
 fn offerRecovery(o: journal.Orphan) void {
     orphan = o;
     form.open(host(), "Recover", &.{
-        .{ .kind = .note, .label = "PaintZ ended without saving a picture." },
+        .{ .kind = .note, .label = "Paintz ended without saving a picture." },
         .{ .kind = .note, .label = "Recover it as it was at its last step?" },
     }, null, recoveryDone);
 }
@@ -596,7 +597,7 @@ const menu_view = [_]popup.Item{
     .{ .label = "Fit in window\tCtrl+0", .id = id(.zoom_fit) },
     .{ .label = "Actual size\tCtrl+1", .id = id(.zoom_actual) },
 };
-const menu_help = [_]popup.Item{.{ .label = "About PaintZ", .id = id(.about) }};
+const menu_help = [_]popup.Item{.{ .label = "About Paintz", .id = id(.about) }};
 const menus = [_]menubar.Menu{
     .{ .label = "&File", .items = &menu_file },
     .{ .label = "&Edit", .items = &menu_edit },
@@ -697,8 +698,8 @@ fn command(c: Id) void {
         .f_hue => filterDialog(.hue),
         .f_invert => applyFilter(.invert, .{}),
         .f_grayscale => applyFilter(.grayscale, .{}),
-        .about => form.message(host(), "About PaintZ", &.{
-            "PaintZ 0.6.1",
+        .about => form.message(host(), "About Paintz", &.{
+            "Paintz 0.6.3",
             "Opens PSD, PNG, JPEG, BMP, GIF; saves PSD.",
             "Exports PNG, JPEG, BMP, GIF.",
         }),
@@ -1031,7 +1032,7 @@ fn panelDone() void {
 }
 
 // THE CLIPBOARD: pixels of the current layer (the selected ones,
-// else all it has), kept by PAINTZ itself with their place
+// else all it has), kept by Paintz itself with their place
 var clip: ?struct { x0: i32, y0: i32, w: i32, h: i32, px: []u32 } = null;
 
 fn copySelection() bool {
@@ -1912,165 +1913,14 @@ fn drawTools(c: *gdi.Canvas) void {
         const k: Tool = @enumFromInt(i);
         if (k == tool) c.fillRound(r.inset(s.px(2)), @floatFromInt(s.px(3)), t.selection);
         const ink = if (k == tool) t.selection_text else t.text;
-        drawToolIcon(c, r.inset(s.px(6)), k, ink);
+        drawToolIcon(r.inset(s.px(6)), k, ink);
     }
 }
 
-// The tools' pictures, in strokes
-fn drawToolIcon(c: *gdi.Canvas, r: Rect, k: Tool, ink: u32) void {
-    const lw: f32 = @floatFromInt(@max(1, s.line(1)));
-    const l: f32 = @floatFromInt(r.left);
-    const tp: f32 = @floatFromInt(r.top);
-    const w: f32 = @floatFromInt(r.width());
-    const h: f32 = @floatFromInt(r.height());
-    const P = struct {
-        fn p(x: f32, y: f32) [2]f32 {
-            return .{ x, y };
-        }
-    }.p;
-    switch (k) {
-        .move => {
-            c.polyline(&.{ P(l + w / 2, tp), P(l + w / 2, tp + h) }, lw, ink);
-            c.polyline(&.{ P(l, tp + h / 2), P(l + w, tp + h / 2) }, lw, ink);
-            c.polyline(&.{ P(l + w / 2 - 3, tp + 3), P(l + w / 2, tp), P(l + w / 2 + 3, tp + 3) }, lw, ink);
-            c.polyline(&.{ P(l + w / 2 - 3, tp + h - 3), P(l + w / 2, tp + h), P(l + w / 2 + 3, tp + h - 3) }, lw, ink);
-        },
-        .select_rect => {
-            var x = l;
-            while (x < l + w) : (x += 4) {
-                c.polyline(&.{ P(x, tp), P(@min(l + w, x + 2), tp) }, lw, ink);
-                c.polyline(&.{ P(x, tp + h), P(@min(l + w, x + 2), tp + h) }, lw, ink);
-            }
-            var y = tp;
-            while (y < tp + h) : (y += 4) {
-                c.polyline(&.{ P(l, y), P(l, @min(tp + h, y + 2)) }, lw, ink);
-                c.polyline(&.{ P(l + w, y), P(l + w, @min(tp + h, y + 2)) }, lw, ink);
-            }
-        },
-        .select_ellipse => c.frameRound(r, w / 2, lw, ink),
-        .pencil => {
-            // a wooden body, its sharpened end, the graphite:
-            const wood = gdi.mix(t.panel, ink, 120);
-            icon(r, &.{ D(0.24, -0.15), D(0.86, -0.15), D(0.86, 0.15), D(0.24, 0.15) }, ink);
-            icon(r, &.{ D(0.86, -0.15), D(1.0, -0.15), D(1.0, 0.15), D(0.86, 0.15) }, wood);
-            icon(r, &.{ D(0.0, 0.0), D(0.24, -0.15), D(0.24, 0.15) }, wood);
-            icon(r, &.{ D(0.0, 0.0), D(0.09, -0.056), D(0.09, 0.056) }, ink);
-        },
-        .brush => {
-            // a handle, its metal band, the bristles to a point:
-            icon(r, &.{ D(0.55, -0.06), D(1.0, -0.045), D(1.0, 0.045), D(0.55, 0.06) }, ink);
-            icon(r, &.{ D(0.42, -0.12), D(0.55, -0.12), D(0.55, 0.12), D(0.42, 0.12) }, gdi.mix(t.panel, ink, 150));
-            icon(r, &.{ D(0.0, 0.0), D(0.06, -0.05), D(0.14, -0.11), D(0.24, -0.16), D(0.33, -0.17), D(0.42, -0.12), D(0.42, 0.12), D(0.33, 0.17), D(0.24, 0.16), D(0.14, 0.11), D(0.06, 0.05) }, ink);
-        },
-        .airbrush => {
-            c.fillRound(Rect.xywh(r.left, r.top + @as(i32, @intFromFloat(h * 0.4)), @intFromFloat(w * 0.55), @intFromFloat(h * 0.6)), 2, ink);
-            var i: i32 = 0;
-            while (i < 5) : (i += 1) c.fill(Rect.xywh(r.left + @as(i32, @intFromFloat(w * 0.65)) + @mod(i * 7, 9), r.top + @mod(i * 5, 9), s.line(1), s.line(1)), ink);
-        },
-        .eraser => {
-            c.polyline(&.{ P(l, tp + h * 0.7), P(l + w * 0.5, tp + h * 0.2), P(l + w, tp + h * 0.55), P(l + w * 0.6, tp + h), P(l + w * 0.3, tp + h), P(l, tp + h * 0.7) }, lw, ink);
-        },
-        .smudge => {
-            // a hand pointing down: the finger, its nail, its crease,
-            // the fist with a line between the fingers:
-            const bg = if (k == tool) t.selection else t.panel;
-            var finger: [40][2]f32 = undefined;
-            icon(r, capsule(&finger, 0.1, 0.6, 0.11), ink);
-            var fist: [40][2]f32 = undefined;
-            icon(r, capsule(&fist, 0.66, 0.9, 0.27), ink);
-            var nail: [40][2]f32 = undefined;
-            icon(r, capsule(&nail, 0.1, 0.18, 0.06), gdi.mix(ink, bg, 100));
-            icon(r, &.{ D(0.5, -0.11), D(0.53, -0.11), D(0.53, 0.11), D(0.5, 0.11) }, bg);
-            icon(r, &.{ D(0.6, 0.0), D(0.95, 0.0), D(0.95, 0.03), D(0.6, 0.03) }, bg);
-        },
-        .gradient => {
-            var i: i32 = 0;
-            const n: i32 = 5;
-            while (i < n) : (i += 1) {
-                const x0 = r.left + @divFloor(r.width() * i, n);
-                const x1 = r.left + @divFloor(r.width() * (i + 1), n);
-                c.fill(.{ .left = x0, .top = r.top + @divFloor(r.height(), 5), .right = x1, .bottom = r.bottom - @divFloor(r.height(), 5) }, gdi.mix(ink, t.panel, @intCast(@divFloor(255 * i, n - 1))));
-            }
-            c.frame(.{ .left = r.left, .top = r.top + @divFloor(r.height(), 5), .right = r.right, .bottom = r.bottom - @divFloor(r.height(), 5) }, s.line(1), ink);
-        },
-        .fill => {
-            c.polyline(&.{ P(l + w * 0.2, tp + h * 0.45), P(l + w * 0.55, tp + h * 0.1), P(l + w * 0.95, tp + h * 0.5), P(l + w * 0.55, tp + h * 0.9), P(l + w * 0.2, tp + h * 0.45) }, lw, ink);
-            c.fillRound(Rect.xywh(r.left, r.top + @as(i32, @intFromFloat(h * 0.55)), @intFromFloat(w * 0.25), @intFromFloat(h * 0.4)), w * 0.12, ink);
-        },
-        .picker => {
-            c.polyline(&.{ P(l, tp + h), P(l + w * 0.6, tp + h * 0.4) }, lw, ink);
-            c.fillRound(Rect.xywh(r.left + @as(i32, @intFromFloat(w * 0.55)), r.top, @intFromFloat(w * 0.45), @intFromFloat(h * 0.45)), w * 0.2, ink);
-        },
-        .line => c.polyline(&.{ P(l, tp + h), P(l + w, tp) }, lw, ink),
-        .rect => c.frame(r, s.line(1), ink),
-        .ellipse => c.frameRound(Rect.xywh(r.left, r.top + @divFloor(r.height(), 6), r.width(), @divFloor(r.height() * 2, 3)), w / 2, lw, ink),
-        .text => {
-            // a bar and its stem, filled (no line ends showing):
-            icon(r, &.{ .{ 0.12, 0.1 }, .{ 0.88, 0.1 }, .{ 0.88, 0.26 }, .{ 0.12, 0.26 } }, ink);
-            icon(r, &.{ .{ 0.42, 0.26 }, .{ 0.58, 0.26 }, .{ 0.58, 0.92 }, .{ 0.42, 0.92 } }, ink);
-        },
-    }
-}
-
-// TOOL PICTURES: shapes along the box's diagonal, u from the tip (at
-// the bottom left, 0) to the end (top right, 1), v across it
-fn D(u: f32, v: f32) [2]f32 {
-    const tip = [2]f32{ 0.08, 0.92 };
-    const end = [2]f32{ 0.92, 0.08 };
-    const n = [2]f32{ 0.7071, 0.7071 };
-    return .{ tip[0] + u * (end[0] - tip[0]) + v * n[0], tip[1] + u * (end[1] - tip[1]) + v * n[1] };
-}
-
-// A bar of radius rad from u at from to u at to, its ends round
-fn capsule(out: *[40][2]f32, from: f32, to: f32, rad: f32) []const [2]f32 {
-    // in u, v: half circles, the tip's end then the far end:
-    const len = 1.1879; // the diagonal's length in the box
-    const k = rad / len;
-    var n: usize = 0;
-    for (0..20) |i| {
-        const a0 = std.math.pi / 2.0 + std.math.pi * @as(f32, @floatFromInt(i)) / 19.0;
-        out[n] = D(from + k * @cos(a0), rad * @sin(a0));
-        n += 1;
-    }
-    for (0..20) |i| {
-        const a0 = -std.math.pi / 2.0 + std.math.pi * @as(f32, @floatFromInt(i)) / 19.0;
-        out[n] = D(to + k * @cos(a0), rad * @sin(a0));
-        n += 1;
-    }
-    return out[0..n];
-}
-
-// A polygon (box units) filled in r, smoothed: 4 x 4 samples a pixel
-fn icon(r: Rect, pts: []const [2]f32, color: u32) void {
-    const fw: f32 = @floatFromInt(r.width());
-    const fh: f32 = @floatFromInt(r.height());
-    var y = r.top;
-    while (y < r.bottom) : (y += 1) {
-        const row = win.surface.row(y);
-        var x = r.left;
-        while (x < r.right) : (x += 1) {
-            var hits: u32 = 0;
-            for (0..4) |j| for (0..4) |i| {
-                const px = (@as(f32, @floatFromInt(x - r.left)) + (@as(f32, @floatFromInt(i)) + 0.5) / 4) / fw;
-                const py = (@as(f32, @floatFromInt(y - r.top)) + (@as(f32, @floatFromInt(j)) + 0.5) / 4) / fh;
-                if (inPolygon(pts, px, py)) hits += 1;
-            };
-            if (hits == 0) continue;
-            const o = &row[@intCast(x)];
-            o.* = if (hits == 16) color else gdi.mix(o.*, color, @intCast(hits * 255 / 16));
-        }
-    }
-}
-
-fn inPolygon(pts: []const [2]f32, x: f32, y: f32) bool {
-    var in = false;
-    var j = pts.len - 1;
-    for (pts, 0..) |p, i| {
-        const q = pts[j];
-        if ((p[1] > y) != (q[1] > y) and x < (q[0] - p[0]) * (y - p[1]) / (q[1] - p[1]) + p[0]) in = !in;
-        j = i;
-    }
-    return in;
+fn drawToolIcon(r: Rect, k: Tool, ink: u32) void {
+    icons.draw(&win.surface, r, switch (k) {
+        inline else => |x| @field(icons, @tagName(x)),
+    }, ink);
 }
 
 fn layerRowHeight() i32 {
@@ -2218,6 +2068,7 @@ fn dispatch(e: zwin.Event) void {
         K.settings => {
             t = if (e.a != 0) &gdi.light else &gdi.dark;
             s = .{ .dpi = e.b };
+            info = client.info() catch info;
             fonts.reset();
             setupMenus();
             layout();

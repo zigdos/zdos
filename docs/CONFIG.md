@@ -28,7 +28,9 @@ Every `NAME=value` line becomes a global variable, so batch files and programs s
 
 `PS2INPUT=` (metal x86_64) is the PS/2 keyboard and mouse: `auto` (default) uses them if they answer at startup and otherwise never polls them, `on` uses them without asking, `off` leaves the controller alone. Read before leaving the firmware, like `SERIAL=`.
 
-`RESOLUTION=` (UEFI and metal editions) picks the screen mode: a size the firmware offers (`RESOLUTION=1280x800`; `SCREEN` lists them) or `max`. Without it the firmware's mode stays. The metal editions read this setting from C: before leaving the firmware, since only the firmware switches modes. BIOS ignores it.
+`RESOLUTION=` (UEFI and metal editions) picks the screen mode: a size the firmware offers (`RESOLUTION=1280x800`; `SCREEN` lists them) or `max`. Without it the mode set by the firmware stays. The metal editions read this setting from C: before leaving the firmware, since only the firmware switches modes; a GPU driver that can switch modes sets the size itself when it starts, but not `max`. BIOS ignores it. Settings (Display) writes it.
+
+`REFRESH=` (metal and BIOS editions) is the refresh rate in Hz (`REFRESH=48`), one of those Settings (Display) offers. Without a GPU driver that can change it, the rate set by the firmware stays.
 
 `CLSONSTART=true` clears the screen before the `ZDOS Version` banner (messages about `SYSTEM.CFG` itself stay). Anything else keeps the startup messages visible (useful for kernel debugging).
 

@@ -61,5 +61,5 @@ for arch in $(arches "$@"); do
     done
     install_app "$obj/mupdf.app" APPS_3RD MUPDF.APP
     install_app "$obj/mutool.app" APPS_3RD MUTOOL.APP
-    shortcut "" MuPDF 'C:\APPS\MUPDF.APP' 'C:\DATA\MUPDF\mupdf.png'
+    shortcut Office MuPDF 'C:\APPS\MUPDF.APP' 'C:\DATA\MUPDF\mupdf.png'
 done

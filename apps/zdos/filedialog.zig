@@ -12,7 +12,7 @@ const Rect = gdi.Rect;
 const Theme = gdi.Theme;
 const a = zdos.allocator;
 
-pub const Mode = enum { open, save };
+pub const Mode = enum { open, save, folder };
 
 // A type in the dropdown: "Pictures", "PNG,JPG" ("" every file)
 pub const Filter = struct {
@@ -26,6 +26,7 @@ pub const Options = struct {
     filters: []const Filter = &.{},
     start: []const u8 = "", // a file or folder to begin at
     name: []const u8 = "", // save: the name offered
+    many: bool = false, // open: several files, done gets a path per line
 };
 
 pub const Done = *const fn (path: []const u8) void;
@@ -42,6 +43,7 @@ const Entry = struct {
     dir: bool = false,
     size: u64 = 0,
     modified: @import("abi").Time = undefined,
+    marked: bool = false,
 
     fn label(e: *const Entry) []const u8 {
         return e.name[0..e.len];
@@ -83,6 +85,8 @@ const State = struct {
     note_bad: bool = false,
     confirm: bool = false, // save: a file there, Replace asked
     making: bool = false, // the name a new folder's
+    many: bool = false,
+    anchor: usize = 0, // start of a Shift+click range
     // the widgets:
     up: usize = 0,
     new_dir: usize = 0,
@@ -130,7 +134,12 @@ fn entryCell(ctx: *anyopaque, row: usize, col: usize, buf: []u8) []const u8 {
 }
 
 fn entryIcon(ctx: *anyopaque, row: usize) ?gdi.icons.Kind {
-    return if (of(ctx).entries.items[row].dir) .folder else .file;
+    const e = &of(ctx).entries.items[row];
+    return if (e.dir) .folder else gdi.icons.kindOf(e.label());
+}
+
+fn entryMarked(ctx: *anyopaque, row: usize) bool {
+    return of(ctx).entries.items[row].marked;
 }
 
 fn placeCount(ctx: *anyopaque) usize {
@@ -183,8 +192,12 @@ pub fn open(host: uikit.Host, opts: Options, done: Done) void {
     // one at a time, the new question in the old one's place:
     close();
     const st = a.create(State) catch return;
-    st.* = .{ .win = undefined, .ui = host.newUi(), .host = host, .done = done, .mode = opts.mode };
-    const title = if (opts.title.len > 0) opts.title else if (opts.mode == .save) "Save as" else "Open";
+    st.* = .{ .win = undefined, .ui = host.newUi(), .host = host, .done = done, .mode = opts.mode, .many = opts.many and opts.mode == .open };
+    const title = if (opts.title.len > 0) opts.title else switch (opts.mode) {
+        .open => "Open",
+        .save => "Save as",
+        .folder => "Choose a folder",
+    };
     st.win = host.window(title, width, height) orelse {
         a.destroy(st);
         return;
@@ -192,7 +205,7 @@ pub fn open(host: uikit.Host, opts: Options, done: Done) void {
     st.ui.window = &st.win;
     state = st;
     for (opts.filters) |f| addType(st, f.label, f.exts);
-    if (st.type_count == 0) addType(st, "All files", "");
+    if (st.type_count == 0) addType(st, if (opts.mode == .folder) "Folders" else "All files", "");
     var w: uikit.Widget = .{ .kind = .button, .glyph = .up, .flat = true };
     w.set("Up");
     st.up = st.ui.add(w);
@@ -201,7 +214,7 @@ pub fn open(host: uikit.Host, opts: Options, done: Done) void {
     st.new_dir = st.ui.add(w);
     st.path = st.ui.add(.{ .kind = .field });
     st.place_list = st.ui.add(.{ .kind = .list, .flat = true, .source = .{ .ctx = st, .count = placeCount, .cell = placeCell, .icon = placeIcon } });
-    st.list = st.ui.add(.{ .kind = .list, .columns = &columns, .source = .{ .ctx = st, .count = entryCount, .cell = entryCell, .icon = entryIcon } });
+    st.list = st.ui.add(.{ .kind = .list, .columns = &columns, .source = .{ .ctx = st, .count = entryCount, .cell = entryCell, .icon = entryIcon, .marked = if (st.many) entryMarked else null } });
     st.name = st.ui.add(.{ .kind = .field });
     st.kind = st.ui.add(.{ .kind = .dropdown, .items = st.type_labels[0..st.type_count], .sel = 0 });
     w = .{ .kind = .button, .default = true };
@@ -309,6 +322,8 @@ fn go(st: *State, path: []const u8) void {
     defer d.close();
     st.dir_len = copyTo(&st.dir, path);
     list(st, d);
+    st.anchor = 0;
+    if (st.many) tellMarked(st);
     st.ui.get(st.list).top = 0;
     st.ui.select(st.list, null);
     st.ui.get(st.path).set(st.folder());
@@ -325,7 +340,7 @@ fn list(st: *State, d: zdos.Dir) void {
     while (d.next(&e) catch false) {
         const n = e.name();
         if (n.len == 0 or n[0] == '.' or n.len > 128) continue;
-        if (!e.is_dir and !wanted(st, n)) continue;
+        if (!e.is_dir and (st.mode == .folder or !wanted(st, n))) continue;
         if (st.entries.items.len == max_entries) break;
         var en: Entry = .{ .dir = e.is_dir, .len = n.len, .size = e.size, .modified = e.modified };
         @memcpy(en.name[0..n.len], n);
@@ -369,6 +384,102 @@ fn upward(st: *State) void {
     selectName(st, wb[0..wn]);
 }
 
+// SEVERAL FILES: Ctrl adds or removes one, Shift marks a range
+
+fn mark(st: *State, i: usize, mods: u32) void {
+    const M = zdos.Mod;
+    const shift = mods & (M.left_shift | M.right_shift) != 0;
+    const ctrl = mods & (M.left_ctrl | M.right_ctrl) != 0;
+    const l = st.entries.items;
+    if (ctrl and !shift) {
+        l[i].marked = !l[i].marked and !l[i].dir;
+        if (!l[i].marked) st.ui.get(st.list).sel = null;
+    } else {
+        if (!ctrl) unmark(st);
+        const from = if (shift) @min(st.anchor, l.len - 1) else i;
+        for (l[@min(from, i) .. @max(from, i) + 1]) |*en| en.marked = !en.dir;
+    }
+    if (!shift) st.anchor = i;
+    tellMarked(st);
+}
+
+fn unmark(st: *State) void {
+    for (st.entries.items) |*en| en.marked = false;
+}
+
+fn tellMarked(st: *State) void {
+    var n: usize = 0;
+    var one: usize = 0;
+    for (st.entries.items, 0..) |*en, i| if (en.marked) {
+        n += 1;
+        one = i;
+    };
+    if (!st.making) if (n < 2) setName(st, if (n == 1) st.entries.items[one].label() else "") else nameMarked(st);
+    if (n > 1) setNote(st, false, "{d} files", .{n}) else setNote(st, false, "Ctrl or Shift and a click: several files, Ctrl+A: all", .{});
+}
+
+// "A.TXT" "B.TXT", as many as the field holds
+fn nameMarked(st: *State) void {
+    const w = st.ui.get(st.name);
+    var b: [w.text.len]u8 = undefined;
+    var n: usize = 0;
+    for (st.entries.items) |*en| if (en.marked) {
+        const room = b.len - "...".len;
+        const part = std.fmt.bufPrint(b[n..@max(n, room)], "\"{s}\" ", .{en.label()}) catch {
+            @memcpy(b[n..][0..3], "...");
+            n += 3;
+            break;
+        };
+        n += part.len;
+    };
+    setName(st, std.mem.trimRight(u8, b[0..n], " "));
+    w.caret = 0;
+    w.anchor = 0;
+}
+
+// Typed names, each in quotes
+fn finishNames(st: *State, names: []const u8) void {
+    var all: std.ArrayListUnmanaged(u8) = .empty;
+    defer all.deinit(a);
+    var parts = std.mem.splitScalar(u8, names, '"');
+    while (parts.next()) |part| {
+        const typed = std.mem.trim(u8, part, " ");
+        if (typed.len == 0) continue;
+        var b: [500]u8 = undefined;
+        const full = if (std.mem.indexOfScalar(u8, typed, ':') != null) typed else join(&b, st.folder(), typed);
+        const there = if (zdos.stat(full)) |x| !x.is_dir else |_| false;
+        if (!there) return setNote(st, true, "No such file: {s}", .{typed});
+        all.appendSlice(a, full) catch return;
+        all.append(a, '\n') catch return;
+    }
+    if (all.items.len == 0) return;
+    const done = st.done;
+    close();
+    done(all.items);
+}
+
+fn countMarked(st: *const State) usize {
+    var n: usize = 0;
+    for (st.entries.items) |*en| n += @intFromBool(en.marked);
+    return n;
+}
+
+// Answers with the marked paths, one per line; false: none marked
+fn finishMarked(st: *State) bool {
+    var all: std.ArrayListUnmanaged(u8) = .empty;
+    defer all.deinit(a);
+    for (st.entries.items) |*en| if (en.marked) {
+        var b: [500]u8 = undefined;
+        all.appendSlice(a, join(&b, st.folder(), en.label())) catch return false;
+        all.append(a, '\n') catch return false;
+    };
+    if (all.items.len == 0) return false;
+    const done = st.done;
+    close();
+    done(all.items);
+    return true;
+}
+
 // THE ANSWER
 
 fn setNote(st: *State, bad: bool, comptime fmt: []const u8, args: anytype) void {
@@ -377,7 +488,11 @@ fn setNote(st: *State, bad: bool, comptime fmt: []const u8, args: anytype) void 
 }
 
 fn okLabel(st: *State) void {
-    st.ui.get(st.ok).set(if (st.making) "Create" else if (st.confirm) "Replace" else if (st.mode == .save) "Save" else "Open");
+    st.ui.get(st.ok).set(if (st.making) "Create" else if (st.confirm) "Replace" else switch (st.mode) {
+        .open => "Open",
+        .save => "Save",
+        .folder => "Choose",
+    });
 }
 
 fn unconfirm(st: *State) void {
@@ -404,7 +519,10 @@ fn hasExt(name: []const u8) bool {
 fn accept(st: *State) void {
     const typed = std.mem.trim(u8, st.ui.get(st.name).value(), " \"");
     if (st.making) return makeFolder(st, typed);
+    if (countMarked(st) > 1 and finishMarked(st)) return;
+    if (st.many and std.mem.indexOfScalar(u8, typed, '"') != null) return finishNames(st, typed);
     if (typed.len == 0) {
+        if (st.mode == .folder) return finishFolder(st);
         if (st.sel()) |i| if (st.entries.items[i].dir) return take(st, i);
         return;
     }
@@ -412,12 +530,14 @@ fn accept(st: *State) void {
     var full = if (std.mem.indexOfScalar(u8, typed, ':') != null) typed else join(&b, st.folder(), typed);
     if (zdos.stat(full)) |info| {
         if (info.is_dir) {
+            if (st.mode == .folder) return finish(st, full);
             var copy: [300]u8 = undefined;
             go(st, copy[0..copyTo(&copy, full)]);
             st.ui.get(st.name).set("");
             return;
         }
     } else |_| {}
+    if (st.mode == .folder) return setNote(st, true, "No such folder: {s}", .{full});
     if (st.mode == .open) {
         if (zdos.stat(full)) |_| return finish(st, full) else |_| {}
         return setNote(st, true, "No such file: {s}", .{std.fs.path.basenameWindows(full)});
@@ -440,6 +560,12 @@ fn accept(st: *State) void {
         }
     } else |_| {}
     finish(st, full);
+}
+
+// The one selected in the list, else the one it shows
+fn finishFolder(st: *State) void {
+    var b: [500]u8 = undefined;
+    finish(st, if (st.sel()) |i| join(&b, st.folder(), st.entries.items[i].label()) else st.folder());
 }
 
 // Entry i chosen: a folder opened, a file given
@@ -548,7 +674,7 @@ fn paintIn(st: *State, part: ?Rect) void {
     const lr = st.ui.get(st.list).rect;
     if (st.entries.items.len == 0) {
         const er = Rect.xywh(lr.left, lr.top + s.px(Theme.row_height + 4), lr.width(), s.px(Theme.row_height));
-        st.ui.textMid(&c, f, er, lr.left + s.px(8), "Nothing of this type here", t.text_dim);
+        st.ui.textMid(&c, f, er, lr.left + s.px(8), if (st.mode == .folder) "No folders here" else "Nothing of this type here", t.text_dim);
     }
     if (st.note_len > 0) {
         const r = Rect{ .left = s.px(12), .top = lr.bottom + s.px(6), .right = all.right - s.px(12), .bottom = nr.top - s.px(4) };
@@ -598,6 +724,12 @@ pub fn event(e: zwin.Event) void {
                 upward(st);
                 return paint(st);
             }
+            // Ctrl+A in the list marks every file:
+            if (e.a == 0x1E and e.b & (zdos.Mod.left_ctrl | zdos.Mod.right_ctrl) != 0 and st.many and st.ui.focus == st.list) {
+                for (st.entries.items) |*en| en.marked = !en.dir;
+                tellMarked(st);
+                return paint(st);
+            }
             // Esc while naming a folder: not made
             if (e.a == 0x01 and st.making) {
                 stopFolder(st);
@@ -612,7 +744,9 @@ pub fn event(e: zwin.Event) void {
         .enter => accept(st),
         .escape => return close(),
         .changed => |i| {
-            if (i == st.list) {
+            if (i == st.list and st.many) {
+                if (st.sel()) |k| mark(st, k, if (e.kind == K.button_down or e.kind == K.key_down) e.b else 0);
+            } else if (i == st.list) {
                 if (st.sel()) |k| if (!st.entries.items[k].dir and !st.making) setName(st, st.entries.items[k].label());
             } else if (i == st.place_list) {
                 if (st.ui.get(st.place_list).sel) |k| {
@@ -622,6 +756,7 @@ pub fn event(e: zwin.Event) void {
                 }
             } else if (i == st.name) {
                 unconfirm(st);
+                unmark(st);
             } else if (i == st.kind) {
                 typeChanged(st);
             }

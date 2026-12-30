@@ -11,7 +11,8 @@ comptime {
     _ = zdos;
 }
 
-pub const zdos_file_version = [4]u8{ 0, 3, 0, 0 };
+pub const zdos_file_version = [4]u8{ 0, 3, 1, 0 };
+pub const zdos_optimize = .fast;
 
 pub const zdos_program_flags = zdos.ProgramFlags{ .kind = .gui, .dpi = .aware };
 // ZDOS 0.3's: ZWIN and what came with it
@@ -362,6 +363,10 @@ fn event(e: zwin.Event, task: u32) bool {
                 font.free(a);
                 loadFont(e.b) catch {};
             }
+            if (client.info()) |now| {
+                screen_w = now.width;
+                screen_h = now.height;
+            } else |_| {}
             client.refresh(&win) catch {};
             resize();
         },

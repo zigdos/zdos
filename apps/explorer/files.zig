@@ -1221,7 +1221,10 @@ pub fn event(e: zwin.Event) void {
         .none, .activate, .header => {},
         .redraw => if (fm.ui.takeHover()) |r| paintIn(fm, r) else paint(fm),
         .changed => paint(fm),
-        .enter => if (fm.ui.focus == fm.f_path) go(fm, std.mem.trim(u8, fm.ui.get(fm.f_path).value(), " "), false),
+        .enter => if (fm.ui.focus == fm.f_path) {
+            const typed = std.mem.trim(u8, fm.ui.get(fm.f_path).value(), " ");
+            go(fm, typed, false);
+        },
         .escape => {
             fm.ui.get(fm.f_path).set(fm.dir());
             fm.ui.focus = null;

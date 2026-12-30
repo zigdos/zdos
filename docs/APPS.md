@@ -13,6 +13,7 @@ The applications that come with ZDOS, in `C:\APPS`, and the scripts in `C:\SCRIP
 [DNSD](NETWORK.md#dns-server)  
 [DOCZ](#docz)  
 [FETCH](NETWORK.md#tools)  
+[GPUTEST](GPUS.md#gputest)  
 [HTTPTEST](#httptest)  
 [HTTPZ](HTTPZ.md)  
 [IPCONFIG](NETWORK.md#tools)  
@@ -24,7 +25,7 @@ The applications that come with ZDOS, in `C:\APPS`, and the scripts in `C:\SCRIP
 [NSLOOKUP](NETWORK.md#tools)  
 [NTP](NETWORK.md#time)  
 [NUMZ](#numz)  
-[PAINTZ](#paintz)  
+[Paintz](#paintz)  
 [PICTVIEW](#pictview)  
 [PING](NETWORK.md#tools)  
 [PLAY](#play)  
@@ -115,7 +116,7 @@ Saving rewrites only the paragraphs that changed; everything else in the file st
 - Saving: only the sheets that changed are rewritten. CSV keeps its delimiter (`,` `;` or tab) and saves the values of the current sheet.
 - Inserting or deleting rows and columns: refused on sheets with tables or pivot tables; defined names, charts and conditional formats are not moved.
 
-## PAINTZ
+## Paintz
 
 `PAINTZ [FILE]`: a paint program for the desktop, with layers.
 
@@ -124,7 +125,7 @@ Saving rewrites only the paragraphs that changed; everything else in the file st
 - Filters: blur, pixelate, sharpen, brightness and contrast, hue and saturation, invert, grayscale, with a live preview.
 - Image and layer: resize, crop to the selection, rotate, flip, scale.
 - Zoom: 1/8 to 32 times; Ctrl+wheel at the pointer, Ctrl+= and Ctrl+-, Ctrl+0 fits, Ctrl+1 is actual size. Space or the middle button pans.
-- Files: PSD with its layers (8-bit RGB); PNG, JPEG, BMP and GIF (its first frame) opened as one layer, and exported (File, Export: the format by the name's ending). Pictures dropped on the canvas become new layers there. Files Edit on a picture opens it in PAINTZ.
+- Files: PSD with its layers (8-bit RGB); PNG, JPEG, BMP, and GIF (its first frame) opened as one layer, and exported (File, Export: the format by the name's ending). Pictures dropped on the canvas become new layers there. Files Edit on a picture opens it in Paintz.
 - Undo: no limit; the history is kept in `%TEMP%\PAINTZ` and written to disk only when the picture is left alone a moment, at saving and at the end. After a crash the next start offers to recover the picture.
 
 ## PICTVIEW
@@ -157,7 +158,7 @@ Saving rewrites only the paragraphs that changed; everything else in the file st
 
 ## SFTP
 
-`SFTP`: a graphical SFTP client, laid out like Files. Saved servers on the left, the remote folder on the right (details or icons). Uploads and downloads take whole folders, by drag and drop, Ctrl+V or the context menus; one transfer at a time, with progress and Cancel. A file that exists already: Replace, Keep both, Skip. Double-click downloads a file to `%TEMP%\SFTP` and opens it there (changes stay local).
+`SFTP`: a graphical SFTP client, laid out like Files. Saved servers on the left, the remote folder on the right (details or icons). Uploads and downloads take whole folders, by drag and drop, Ctrl+V, or the context menus; one transfer at a time, with progress and Cancel. A file that exists already: Replace, Keep both, or Skip. Double-click downloads a file to `%TEMP%\SFTP` and opens it there (changes stay local).
 
 - Servers: `%HOME%\SFTP.CFG`; passwords and passphrases are asked each time, never stored.
 - Keys and host keys: as [SSH](SSH.md#client), the server's key file, else `%HOME%\.SSH\ID_ED25519` then `ID_RSA`, and `KNOWN_HOSTS`; a changed host key is refused.

@@ -19,6 +19,8 @@ const a = app.a;
 const common = @import("common.zig");
 const about = @import("about.zig");
 const appearance = @import("appearance.zig");
+const confirm = @import("confirm.zig");
+const display = @import("display.zig");
 const wallpaper = @import("wallpaper.zig");
 const datetime = @import("datetime.zig");
 const filetypes = @import("filetypes.zig");
@@ -54,10 +56,20 @@ const systemPath = common.systemPath;
 const width = common.width;
 const writeEdits = common.writeEdits;
 
-// Another SETTINGS started: this one in front
-pub fn show() void {
+// Another SETTINGS started: this one to the front, at the page asked for
+pub fn show(name: []const u8) void {
     const st = common.state orelse return;
+    if (pageNamed(name)) |p| {
+        showPage(st, p);
+        paint(st);
+    }
     app.client.activate(&st.win) catch {};
+}
+
+fn pageNamed(name: []const u8) ?Page {
+    var b: [16]u8 = undefined;
+    if (name.len > b.len) return null;
+    return std.meta.stringToEnum(Page, std.ascii.lowerString(&b, name));
 }
 
 pub fn owns(id: u32) bool {
@@ -65,9 +77,9 @@ pub fn owns(id: u32) bool {
     return st.win.id == id;
 }
 
-// OPENING: the widgets of every page made once, the first page shown
+// OPENING: at the page named, else the first
 
-pub fn open() void {
+pub fn open(name: []const u8) void {
     if (common.state) |st| {
         app.client.activate(&st.win) catch {};
         return;
@@ -85,6 +97,7 @@ pub fn open() void {
         st.first[p] = st.ui.widgets.items.len;
         switch (@as(Page, @enumFromInt(p))) {
             .about => about.build(st),
+            .display => display.build(st),
             .appearance => appearance.build(st),
             .wallpaper => wallpaper.build(st),
             .datetime => datetime.build(st),
@@ -107,12 +120,13 @@ pub fn open() void {
             if (i != st.dns_more) st.get(i).enabled = false;
         }
     };
-    layout(st);
+    showPage(st, pageNamed(name) orelse .about);
     app.client.show(&st.win, true) catch {};
     paint(st);
 }
 
 pub fn close() void {
+    if (confirm.isOpen()) confirm.answer(false);
     const st = common.state orelse return;
     filedialog.close();
     colordialog.close();
@@ -174,6 +188,7 @@ pub fn apply(st: *State) void {
     // default for users without their own):
     if (d[@intFromEnum(Page.appearance)] and st.admin) appearance.adminScale(st, &e);
     if (d[@intFromEnum(Page.audio)] and st.admin) audio.adminRate(st, &e);
+    if (d[@intFromEnum(Page.display)]) display.apply(st, &e);
     if (e.count > 0) {
         var pb: [40]u8 = undefined;
         const path = systemPath(&pb);
@@ -275,6 +290,7 @@ pub fn showFocus(st: *State) void {
 pub fn layoutPage(st: *State, p: Page, g: Geo, y0: i32) i32 {
     return switch (p) {
         .about => about.place(st, p, g, y0),
+        .display => display.place(st, p, g, y0),
         .appearance => appearance.place(st, p, g, y0),
         .wallpaper => wallpaper.place(st, p, g, y0),
         .filetypes => filetypes.place(st, p, g, y0),
@@ -484,6 +500,11 @@ pub fn finish(st: *State, ok: bool) void {
         apply(st);
         // a problem shown, the window stays:
         if (common.state != null and st.note_bad) return paint(st);
+        // the new display settings to answer for:
+        if (confirm.isOpen()) {
+            st.closing = true;
+            return paint(st);
+        }
     }
     close();
 }

@@ -1,6 +1,6 @@
 // PSD FILES: 8-bit RGB with layers (each with its effects and text
 // drawn in, so any program shows them as here), PackBits rows, the
-// flattened picture last. A block of PAINTZ's own ("zpLY") keeps a
+// flattened picture last. A private block ("zpLY") keeps a
 // layer's text and effects and, with effects, its pixels without
 // them, for opening here again. Read back: those and plain layered
 // files; anything else (groups, smart objects, adjustment layers,
@@ -180,7 +180,7 @@ pub fn write(a: std.mem.Allocator, doc: *Doc) ![]u8 {
         for (units[0..nu]) |u| try be16(&o, a, u);
         if ((o.items.len - ln - 4) % 2 != 0) try o.append(a, 0);
         patch32(&o, ln, @intCast(o.items.len - ln - 4));
-        // PAINTZ's own: properties, and its pixels before effects:
+        // the private block: properties, and pixels before effects:
         try ownBlock(&o, a, doc, l);
         patch32(&o, extra, @intCast(o.items.len - extra - 4));
     }
@@ -459,7 +459,7 @@ fn layers(a: std.mem.Allocator, doc: *Doc, r: *In, lm_len: u32) !bool {
     return true;
 }
 
-// PAINTZ's block: the properties, the pixels before the effects
+// The private block: the properties, the pixels before the effects
 fn applyOwn(doc: *Doc, l: *Layer, b: []const u8) !void {
     const n = @sizeOf(history.Props);
     if (b.len < 4 + n + 4 or !std.mem.eql(u8, b[0..4], "ZP01")) return;

@@ -12,7 +12,7 @@ Sources: `$ZDOS_PORTS_SRC/mupdf` (`../mupdf` when that variable is unset; `MUPDF
 - `sdl_main.c`: the viewer's front end, as MuPDF's X11 one, around its `platform/x11/pdfapp.c`.
 - Left out: OCR (Tesseract, Leptonica), barcodes (ZXing, Zint), curl, GLUT. Fonts built in: the Base 14 (URW) and Droid Sans Fallback for CJK (`-DTOFU -DTOFU_CJK_EXT`); other scripts' Noto fonts are not, so a document without its fonts shows boxes for them.
 
-The build adds `MuPDF.LNT` to the menu's Programs, its picture `C:\DATA\MUPDF\mupdf.png`; EXPLORER opens PDF, XPS, EPUB, CBZ and FB2 files with it.
+The build adds `MuPDF.LNT` to Programs\Office of the menu, its picture `C:\DATA\MUPDF\mupdf.png`; EXPLORER opens PDF, XPS, EPUB, CBZ, and FB2 files with it.
 
 ## Viewer
 

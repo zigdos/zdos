@@ -6,6 +6,7 @@ const zdos = @import("../zdos/zdos.zig");
 const gdi = @import("../zdos/gdi/gdi.zig");
 const zwin = @import("../zdos/zwin.zig");
 const uikit = @import("../zdos/ui.zig");
+const gfx = @import("../zdos/gfx.zig");
 const assoc = zdos.assoc;
 
 const Rect = gdi.Rect;
@@ -13,8 +14,8 @@ const Widget = uikit.Widget;
 const a = app.a;
 const preview = @import("wallpaper.zig").preview;
 
-pub const Page = enum { about, appearance, wallpaper, datetime, filetypes, keyboard, mouse, audio, network, services };
-pub const page_names = [_][]const u8{ "About", "Appearance", "Wallpaper", "Date and time", "File types", "Keyboard", "Mouse", "Audio", "Network", "Services" };
+pub const Page = enum { about, display, appearance, wallpaper, datetime, filetypes, keyboard, mouse, audio, network, services };
+pub const page_names = [_][]const u8{ "About", "Display", "Appearance", "Wallpaper", "Date and time", "File types", "Keyboard", "Mouse", "Audio", "Network", "Services" };
 pub const pages = page_names.len;
 
 // Logical sizes
@@ -126,6 +127,21 @@ pub const State = struct {
     // about
     lines: [max_lines]Line = undefined,
     line_count: usize = 0,
+    // display
+    modes: [64]gfx.ScreenSize = undefined,
+    mode_text: [64][16]u8 = undefined,
+    mode_items: [64][]const u8 = undefined,
+    mode: usize = none, // a dropdown
+    mode_now: [32]u8 = undefined,
+    switches: bool = false, // at once, by the GPU driver
+    bios: bool = false,
+    rates: [16]u32 = undefined, // refresh rates to choose
+    rate_count: usize = 0,
+    hz: usize = none, // a dropdown
+    hz_text: [16][12]u8 = undefined,
+    hz_items: [16][]const u8 = undefined,
+    hz_now: [40]u8 = undefined,
+    closing: bool = false, // OK pressed, waiting for confirm.zig
     // appearance
     themes: [2]usize = undefined,
     scales: [gdi.dpis.len]usize = undefined,

@@ -297,7 +297,7 @@ fn command(id: u32) void {
         Cmd.new_file => actions.newFile(dir),
         Cmd.refresh => reload(),
         Cmd.open_window => files.openWindow(dir),
-        Cmd.settings => dialog.settings(),
+        Cmd.settings => dialog.settings("wallpaper"),
         else => {},
     }
 }

@@ -11,6 +11,7 @@ const files = @import("explorer/files.zig");
 const menu = @import("explorer/menu.zig");
 const popup = @import("explorer/popup.zig");
 const dialog = @import("explorer/dialog.zig");
+const openwith = @import("explorer/openwith.zig");
 const filedialog = @import("zdos/filedialog.zig");
 const colordialog = @import("zdos/colordialog.zig");
 const ops = @import("explorer/ops.zig");
@@ -21,7 +22,7 @@ comptime {
     _ = zdos;
 }
 
-pub const zdos_file_version = [4]u8{ 0, 3, 0, 0 };
+pub const zdos_file_version = [4]u8{ 0, 4, 2, 0 };
 
 pub const zdos_program_flags = zdos.ProgramFlags{ .kind = .gui, .dpi = .aware };
 // ZDOS 0.3's: ZWIN and what came with it
@@ -82,17 +83,19 @@ fn filesOnly(args: []const u8) !void {
     const st = zdos.stat(path) catch return error.NotFound;
     // a file: by its program (Windows' explorer FILE); /select: its
     // folder, the file picked out:
-    if (!st.is_dir and !select) return open(path);
-    if (st.is_dir and !select) {
+    if (!st.is_dir and !select) {
+        open(path);
+    } else if (st.is_dir and !select) {
         files.openWindowAt(path, null);
     } else {
         const dir = std.fs.path.dirnameWindows(path) orelse path;
         files.openWindowAt(if (dir.len == 2) path[0..3] else dir, std.fs.path.basenameWindows(path));
     }
-    while (files.count() > 0 or ops.busy() or dialog.count() > 0) {
+    while (files.count() > 0 or ops.busy() or dialog.count() > 0 or openwith.isOpen()) {
         const working = ops.step(40);
         files.tick();
         files.refresh(files.changesMoved());
+        filedialog.tick();
         dialog.tick();
         const e = (client.waitEvent(if (working) 0 else 500) catch return) orelse continue;
         dispatch(e);
@@ -190,6 +193,7 @@ fn cfgValue(text: []const u8, name: []const u8) ?[]const u8 {
 pub fn relayout() void {
     files.relayoutAll();
     dialog.relayoutAll();
+    openwith.relayout();
     filedialog.relayout(host());
     colordialog.relayout(host());
     popup.close();
@@ -279,6 +283,7 @@ fn dispatch(e: zwin.Event) void {
         return;
     }
     if (dialog.owns(e.window)) |d| return dialog.event(d, e);
+    if (openwith.owns(e.window)) return openwith.event(e);
     if (filedialog.owns(e.window)) return filedialog.event(e);
     if (colordialog.owns(e.window)) return colordialog.event(e);
     if (popup.owns(e.window)) return popup.event(e);
@@ -428,8 +433,7 @@ fn shrink(src: *const gdi.Surface, size: i32) ?gdi.Surface {
 // What a directory entry is shown as
 pub fn kindOf(name: []const u8, is_dir: bool) IconKind {
     if (is_dir) return .folder;
-    if (std.ascii.endsWithIgnoreCase(name, ".APP")) return .program;
-    return .file;
+    return gdi.icons.kindOf(name);
 }
 
 // SHORTCUTS: .LNT files (docs/GUI.md)
@@ -521,6 +525,8 @@ pub fn readShortcut(path: []const u8, out: *Shortcut) bool {
         if (std.ascii.eqlIgnoreCase(key, "Icon")) setField(&out.icon, &out.icon_len, val);
         if (std.ascii.eqlIgnoreCase(key, "CloseOnExit")) out.close_on_exit = !(std.ascii.eqlIgnoreCase(val, "false") or std.ascii.eqlIgnoreCase(val, "no") or std.mem.eql(u8, val, "0"));
     }
+    // Its own folder:
+    if (std.mem.eql(u8, out.dir[0..out.dir_len], ".")) setField(&out.dir, &out.dir_len, std.fs.path.dirnameWindows(path) orelse "");
     return out.target_len > 0;
 }
 
@@ -545,32 +551,16 @@ pub fn open(path: []const u8) void {
     }
     if (std.ascii.endsWithIgnoreCase(path, ".APP")) return run(path, "", null);
     const ext = std.fs.path.extension(path);
+    var rb: [600]u8 = undefined;
     // the registry's program (Settings' File types):
-    if (ext.len > 1) {
-        var rb: [600]u8 = undefined;
-        if (zdos.assoc.command(ext[1..], &rb)) |cmd| {
-            var pb: [300]u8 = undefined;
-            var ab: [700]u8 = undefined;
-            const line = zdos.assoc.split(cmd, path, &pb, &ab) orelse return;
-            _ = zdos.stat(line.program) catch {
-                // the text editor port not built: Lite XL, else KILO:
-                const npp = std.ascii.endsWithIgnoreCase(line.program, "\\Notepad++.APP");
-                if (!npp and !std.ascii.endsWithIgnoreCase(line.program, "\\LITE.APP")) return;
-                var kb: [300]u8 = undefined;
-                if (npp) if (findProgram("LITE", &kb)) |lite| return run(lite, line.args, null);
-                const kilo = findProgram("KILO", &kb) orelse return;
-                return run(kilo, line.args, null);
-            };
-            return run(line.program, line.args, null);
-        }
-    }
+    if (ext.len > 1) if (zdos.assoc.command(ext[1..], &rb)) |cmd| return openBy(cmd, path);
     // else an old EXPLORER.CFG's [open], not yet in the registry:
     if (ext.len > 1) if (config.opener(ext[1..])) |cmd| {
         // "KILO %f": the program, its arguments with the file:
         var cb: [600]u8 = undefined;
         const sp = std.mem.indexOfScalar(u8, cmd, ' ') orelse cmd.len;
         var pb: [300]u8 = undefined;
-        const prog = findProgram(cmd[0..sp], &pb) orelse return;
+        const prog = findProgram(cmd[0..sp], &pb) orelse return openwith.open(path);
         var args = std.mem.trim(u8, cmd[sp..], " ");
         if (std.mem.indexOf(u8, args, "%f")) |at| {
             args = std.fmt.bufPrint(&cb, "{s}{s}{s}", .{ args[0..at], path, args[at + 2 ..] }) catch return;
@@ -578,6 +568,27 @@ pub fn open(path: []const u8) void {
         run(prog, args, null);
         return;
     };
+    // no program for it, but text: as .txt:
+    if (zdos.assoc.isText(path)) if (zdos.assoc.command("txt", &rb)) |cmd| return openBy(cmd, path);
+    openwith.open(path);
+}
+
+// A file by a registry command line; asks for another program if
+// that one is missing
+fn openBy(cmd: []const u8, path: []const u8) void {
+    var pb: [300]u8 = undefined;
+    var ab: [700]u8 = undefined;
+    const line = zdos.assoc.split(cmd, path, &pb, &ab) orelse return openwith.open(path);
+    _ = zdos.stat(line.program) catch {
+        // the text editor port not built: Lite XL, else KILO:
+        const npp = std.ascii.endsWithIgnoreCase(line.program, "\\Notepad++.APP");
+        if (!npp and !std.ascii.endsWithIgnoreCase(line.program, "\\LITE.APP")) return openwith.open(path);
+        var kb: [300]u8 = undefined;
+        if (npp) if (findProgram("LITE", &kb)) |lite| return run(lite, line.args, null);
+        const kilo = findProgram("KILO", &kb) orelse return openwith.open(path);
+        return run(kilo, line.args, null);
+    };
+    run(line.program, line.args, null);
 }
 
 // A name on the PATH's \APPS (KILO: C:\APPS\KILO.APP)
@@ -699,14 +710,26 @@ pub const config = struct {
     // Text and sources to Notepad++ (missing: Lite XL, then KILO)
     const default_open =
         \\TXT,CFG,INI,LOG,MD,CMD,ZIG,C,H,CPP,GO,JS,SH,LUA,RS,S,LD,PY,CSS,JSON=C:\PROGRAMS\Notepad++\Notepad++.APP %f
+        \\CONF,TOML,YAML,YML,XML,REG,BAT,SQL,TS,CC,HPP,ASM,MAK,PATCH,DIFF=C:\PROGRAMS\Notepad++\Notepad++.APP %f
         \\BMP,GIF,PNG,JPG,JPEG=PICTVIEW %f
         \\WAV,MID=PLAY %f
         \\MP3,M4A,AVI,MKV,MOV,MP4=FFPLAY %f
         \\PDF,XPS,EPUB,CBZ,FB2=MUPDF %f
         \\HTM,HTML=NETSURF %f
         \\DOCX=DOCZ %f
-        \\XLSX,CSV=NUMZ %f
+        \\XLSX,CSV,TSV=NUMZ %f
         \\PSD=PAINTZ %f
+        \\CADZ,STEP,STP,P21=CADZ %f
+        \\X,3DS,OBJ,STL,GLB,GLTF=3DVIZOR %f
+        \\SVG,DXF,AI=C:\PROGRAMS\VECTORZ\VECTORZ.APP %f
+        \\DBA=BASICZ --edit %f
+        \\WEZ,FLAC,AAC,OGG,OPUS=C:\PROGRAMS\WAVEZ\WAVEZ.APP %f
+        \\VED,WEBM,M4V,MPG,MTS=C:\PROGRAMS\VIDED\VIDED.APP %f
+        \\DB,DB3,SQLITE,SQLITE3=C:\PROGRAMS\SQLZBrowser\SQLZBROWSER.APP %f
+        \\KDBX=C:\PROGRAMS\KEYZ\KEYZ.APP %f
+        \\ZIP,TAR,TGZ,TXZ,7Z,RAR,R00,001,ARJ,CAB,LZH,LHA,GZ,XZ,BZ2,TBZ,TBZ2,ZST,TZST,LZMA,Z,ZIPX,Z01=C:\PROGRAMS\7-Zip\7zFM.APP %f
+        \\CPIO,RPM,DEB,XAR,PKG,JAR,APK,IPA,XPI,WIM,SWM,ESD,SQUASHFS=C:\PROGRAMS\7-Zip\7zFM.APP %f
+        \\ISO,IMG,DMG,VHD,VHDX,VDI,VMDK,QCOW,QCOW2,OVA=C:\PROGRAMS\7-Zip\7zFM.APP %f
         \\
     ;
 
@@ -804,17 +827,20 @@ pub const config = struct {
     // Once: [open], [protocols] and the defaults into the registry,
     // where they aren't yet ("KILO %f": "C:\APPS\KILO.APP" "%1")
     pub fn migrate() void {
+        const batch = zdos.assoc.batch(true);
         if (zdos.assoc.userFlag(flag_key, "Associations") == 1) {
             in_registry = true;
             // defaults added since, where the registry lacks them:
             moveAll(default_open, false);
             moveAll(default_protocols, true);
+            if (batch) _ = zdos.assoc.batch(false);
         } else {
             moveAll(open_text[0..open_len], false);
             moveAll(default_open, false);
             moveAll(proto_text[0..proto_len], true);
             moveAll(default_protocols, true);
             in_registry = zdos.assoc.setUserFlag(flag_key, "Associations", 1);
+            if (batch and !zdos.assoc.batch(false)) in_registry = false;
             if (in_registry) missing = true; // the sections dropped
         }
         if (in_registry) {

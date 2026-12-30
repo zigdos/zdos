@@ -18,7 +18,7 @@ comptime {
     w.checkExports(Api, @embedFile("shell/exports.def"));
 }
 
-pub const zdos_file_version = [4]u8{ 0, 1, 2, 0 };
+pub const zdos_file_version = [4]u8{ 0, 2, 0, 0 };
 
 pub const cc = w.cc;
 const BOOL = w.BOOL;
@@ -315,16 +315,19 @@ fn execute(verb: ?[]const u8, file_in: []const u8, params: []const u8, dir: ?[]c
             return command(line, dir);
         } else {
             const ext = std.fs.path.extension(file);
-            if (ext.len <= 1) return .{ .code = SE_ERR_NOASSOC };
-            // the registry's association first:
+            // the registry first, an old [open] next;
+            // text without either opens as .txt:
             var rb: [600]u8 = undefined;
-            if (zdos.assoc.command(ext[1..], &rb)) |reg| {
+            var cb: [400]u8 = undefined;
+            var known = if (ext.len > 1) zdos.assoc.command(ext[1..], &rb) else null;
+            const old = if (known == null and ext.len > 1) opener("[open]", ext[1..], &cb) else null;
+            if (known == null and old == null and zdos.assoc.isText(file)) known = zdos.assoc.command("txt", &rb);
+            if (known) |reg| {
                 const line = zdos.assoc.split(reg, file, &pb, &args_buf) orelse return .{ .code = SE_ERR_NOASSOC };
                 if (!exists(line.program)) return .{ .code = SE_ERR_FNF };
                 return spawn(line.program, line.args, dir);
             }
-            var cb: [400]u8 = undefined;
-            const cmd = opener("[open]", ext[1..], &cb) orelse return .{ .code = SE_ERR_NOASSOC };
+            const cmd = old orelse return .{ .code = SE_ERR_NOASSOC };
             const sp = std.mem.indexOfScalar(u8, cmd, ' ') orelse cmd.len;
             prog = findProgram(cmd[0..sp], &pb) orelse return .{ .code = SE_ERR_NOASSOC };
             const rest = std.mem.trim(u8, cmd[sp..], " ");

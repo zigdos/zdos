@@ -35,7 +35,7 @@ pub const Cmd = struct {
 };
 
 // Files whose Open runs them, opened as text by Edit; pictures, whose
-// Open shows them, edited in PAINTZ
+// Open shows them, edited in Paintz
 pub fn editable(name: []const u8) bool {
     return std.ascii.endsWithIgnoreCase(name, ".LNT") or std.ascii.endsWithIgnoreCase(name, ".CMD") or picture(name);
 }
@@ -48,7 +48,7 @@ fn picture(name: []const u8) bool {
 }
 
 // A file in the text editor: .txt's program (the registry), else KILO;
-// a picture in PAINTZ
+// a picture in Paintz
 pub fn editFile(path: []const u8) void {
     if (picture(path)) {
         var zb: [300]u8 = undefined;

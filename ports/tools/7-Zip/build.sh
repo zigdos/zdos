@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 7-Zip for Windows, from its sources on ZDOS's Win32: the file
 # manager 7zFM.APP (Bundles/Fm: every format inside) into
-# C:\PROGRAMS\7-Zip, a shortcut in the menu's Programs.
+# C:\PROGRAMS\7-Zip, a shortcut in Programs\Tools.
 # 7-Zip's nmake makefile gives the sources and flags (sources.py);
 # its .rc goes through zdos-rc.
 #   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
@@ -71,5 +71,5 @@ for arch in $(arches "$@"); do
         install_file "$obj/7zFM.APP" "$e/PROGRAMS/7-Zip"
         icon_png "$SEVENZIP_SRC/CPP/7zip/UI/FileManager/FM.ico" "$e/PROGRAMS/7-Zip/7zFM.png"
     done
-    shortcut "" "7-Zip File Manager" 'C:\PROGRAMS\7-Zip\7zFM.APP' 'C:\PROGRAMS\7-Zip\7zFM.png'
+    shortcut Tools "7-Zip File Manager" 'C:\PROGRAMS\7-Zip\7zFM.APP' 'C:\PROGRAMS\7-Zip\7zFM.png'
 done

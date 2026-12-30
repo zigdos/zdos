@@ -26,7 +26,7 @@ comptime {
     zdos.win32.checkExports(Api, @embedFile("advapi/exports.def"));
 }
 
-pub const zdos_file_version = [4]u8{ 0, 1, 0, 0 };
+pub const zdos_file_version = [4]u8{ 0, 1, 1, 0 };
 
 const cc = zdos.win32.cc;
 const a = zdos.allocator;
@@ -343,6 +343,10 @@ pub fn RegCloseKey(h: HKEY) callconv(cc) LSTATUS {
         return INVALID_HANDLE;
     }
     return SUCCESS; // a predefined root
+}
+
+pub fn zdos_reg_batch(on: i32) callconv(cc) i32 {
+    return @intFromBool(hiveOf(.user).batch(on != 0));
 }
 
 // Changes are written at once

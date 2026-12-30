@@ -2,7 +2,8 @@
 // options are EXPLORER's: asked for and changed through ZWIN's
 // messages ("explorer"), EXPLORER applying and saving them; without
 // EXPLORER, EXPLORER.CFG's [options] read and edited here.
-// One at a time: a second one shows the first.
+// One at a time: a second one shows the first. SETTINGS PAGE opens
+// at a page (names in common.Page).
 const std = @import("std");
 const zdos = @import("zdos/zdos.zig");
 const gdi = @import("zdos/gdi/gdi.zig");
@@ -12,6 +13,7 @@ const pictures = @import("zdos/picture.zig");
 const filedialog = @import("zdos/filedialog.zig");
 const colordialog = @import("zdos/colordialog.zig");
 const pages = @import("settings/pages.zig");
+const confirm = @import("settings/confirm.zig");
 
 const Rect = gdi.Rect;
 const Theme = gdi.Theme;
@@ -20,7 +22,7 @@ comptime {
     _ = zdos;
 }
 
-pub const zdos_file_version = [4]u8{ 0, 4, 1, 0 };
+pub const zdos_file_version = [4]u8{ 0, 5, 1, 0 };
 
 pub const zdos_program_flags = zdos.ProgramFlags{ .kind = .gui, .dpi = .aware };
 pub const zdos_api_version: u32 = 2;
@@ -37,8 +39,7 @@ var home_buf: [300]u8 = undefined;
 var home: []const u8 = "C:\\";
 
 pub fn main(args: []const u8) u8 {
-    _ = args;
-    run() catch |err| {
+    run(std.mem.trim(u8, args, " ")) catch |err| {
         zdos.print("SETTINGS: ");
         zdos.print(@errorName(err));
         zdos.print("\n");
@@ -47,11 +48,13 @@ pub fn main(args: []const u8) u8 {
     return 0;
 }
 
-fn run() !void {
+fn run(page: []const u8) !void {
     client = try zwin.Client.connect();
     defer client.disconnect();
     // one at a time: the one running shown instead:
-    if (client.postMessage("settings", "show")) |_| return else |_| {}
+    var b: [64]u8 = undefined;
+    const text = std.fmt.bufPrint(&b, "show {s}", .{page}) catch "show";
+    if (client.postMessage("settings", text)) |_| return else |_| {}
     client.listen("settings") catch {};
     fonts = gdi.Fonts.init(a);
     drive = uikit.bootDrive();
@@ -62,9 +65,10 @@ fn run() !void {
         s = .{ .dpi = lk.dpi };
     } else |_| {}
     config.load();
-    pages.open();
+    pages.open(page);
     while (!quit) {
         pages.tick();
+        confirm.tick();
         filedialog.tick();
         if (later_len > 0) {
             const e = later[0];
@@ -84,7 +88,8 @@ fn dispatch(e: zwin.Event) void {
     if (e.kind == K.message) {
         var b: [64]u8 = undefined;
         const text = client.readMessage(e.a, &b) catch return;
-        if (std.mem.eql(u8, std.mem.trim(u8, text, " \r\n"), "show")) pages.show();
+        var words = std.mem.tokenizeAny(u8, text, " \r\n");
+        if (std.mem.eql(u8, words.next() orelse "", "show")) pages.show(words.next() orelse "");
         return client.answerMessage(e.a, "ok");
     }
     if (e.kind == K.settings) {
@@ -94,10 +99,12 @@ fn dispatch(e: zwin.Event) void {
         pages.relayout();
         filedialog.relayout(host());
         colordialog.relayout(host());
+        confirm.relayout(host());
         return;
     }
     if (filedialog.owns(e.window)) return filedialog.event(e);
     if (colordialog.owns(e.window)) return colordialog.event(e);
+    if (confirm.owns(e.window)) return confirm.event(e);
     if (uikit.menuOwns(e.window)) return uikit.menuEvent(e);
     if (pages.owns(e.window)) {
         if (e.kind == K.button_down or e.kind == K.key_down) input_window = e.window;
