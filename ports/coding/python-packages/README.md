@@ -8,7 +8,7 @@ ports/coding/python-packages/build.sh x86_64    # one or more: x86, x86_64, arm6
 zig build                                       # puts them onto drive C:
 ```
 
-Needs `ports/coding/python/build.sh` for the CPU first, and for its packages `ports/databases/postgres` (libpq: psycopg-c, psycopg2) and, for Rust ones (pydantic-core, orjson), rustup nightly with `rust-src` and the musl target of the CPU ([SDK](../../../sdk/README.md#rust)).
+Needs `ports/coding/python/build.sh` for the CPU first, and, for Rust packages (pydantic-core, orjson), rustup nightly with `rust-src` and the musl target of the CPU ([SDK](../../../sdk/README.md#rust)).
 
 Sources: in `$ZDOS_PORTS_SRC/python-packages`, fetched from PyPI when missing: sdists, pure packages as wheels.
 

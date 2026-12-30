@@ -7,6 +7,7 @@
 import http.server
 import os
 import random
+import re
 import subprocess
 import sys
 import threading
@@ -30,7 +31,6 @@ EDITIONS = {
 }
 PORT = 18090
 BASE = f"http://10.0.2.2:{PORT}"
-POINTERS = os.path.join(common.BUILD, "netsurf", "src", "netsurf", "frontends", "framebuffer", "res", "pointers")
 # Emulated (arm64 on x86, riscv64, BIOS's slow paths): every wait longer
 SLOW = common.SLOW * (2 if common.EDITION == "bios" else 1)
 
@@ -178,24 +178,17 @@ class Server:
 # THE POINTER
 
 def load_pointers():
-    # NetSurf's pointer images (tools/convert_image.c): row 0 and
-    # column 0 mark the hotspot, the picture is the rest
-    from PIL import Image
-    import numpy as np
+    # ZDOS's, which NetSurf shows: '#' black, '.' white, and the hotspot
+    with open(os.path.join(common.ROOT, "sdk", "src", "zdos_display.c")) as f:
+        source = f.read()
     out = []
-    for name in ("default", "point", "caret", "menu"):
-        path = os.path.join(POINTERS, name + ".png")
-        if not os.path.exists(path):
-            continue
-        im = np.array(Image.open(path).convert("RGBA"))
-        hx = next((x for x in range(1, im.shape[1]) if im[0, x, 3] > 128), 1) - 1
-        hy = next((y for y in range(1, im.shape[0]) if im[y, 0, 3] > 128), 1) - 1
-        body = im[1:, 1:]
-        opaque = body[:, :, 3] > 128
-        grey = body[:, :, :3].mean(axis=2)
-        dark = list(zip(*np.nonzero(opaque & (grey < 90))))
-        light = list(zip(*np.nonzero(opaque & (grey > 170))))
-        out.append((name, body.shape[1], body.shape[0], hx, hy, dark, light))
+    for name, hx, hy in (("arrow", 0, 0), ("hand", 5, 1), ("ibeam", 3, 9)):
+        rows = re.findall(r'"([ #+.]+)"', source.split(f"*const {name}[] = {{")[1].split("};")[0])
+        cells = [(y, x, c) for y, row in enumerate(rows) for x, c in enumerate(row)]
+        dark = [(y, x) for y, x, c in cells if c == "#"]
+        light = [(y, x) for y, x, c in cells if c == "."]
+        width = max(len(row.rstrip()) for row in rows)
+        out.append((name, width, len(rows), hx, hy, dark, light))
     return out
 
 
@@ -232,7 +225,7 @@ class Screen:
         grey = img.mean(axis=2)
         dark, light = grey < 200, grey >= 200
         h, w = grey.shape
-        # 80% of its pixels: the BIOS edition's 16 colours dither it
+        # Nearly all of its pixels: a small one looks like a border:
         for name, tw, th, hx, hy, dk, lt in self.pointers:
             score = np.zeros((h - th, w - tw), np.int16)
             for y, x in dk:
@@ -240,7 +233,7 @@ class Screen:
             for y, x in lt:
                 score += light[y:y + h - th, x:x + w - tw]
             best = np.unravel_index(int(score.argmax()), score.shape)
-            if score[best] >= 0.8 * (len(dk) + len(lt)):
+            if score[best] >= 0.95 * (len(dk) + len(lt)):
                 y, x = best
                 return int(x + hx), int(y + hy)
         return None
@@ -487,7 +480,7 @@ def run_edition(name):
         scr.keys("ret")
         server.wait("/setcookie", 0, 60)
         time.sleep(3 * SLOW)
-        scr.click(w - 14, 14)  # NetSurf's close button
+        scr.click(w - 18, 14)  # NetSurf's close button
         time.sleep(8 * SLOW)
         scr.text(f"NETSURF {BASE}/showcookie")
         scr.keys("ret")
@@ -495,7 +488,7 @@ def run_edition(name):
         cookie = r[2].get("Cookie", "") if r else ""
         check("the cookie kept across a restart", "zdos=works" in cookie, repr(cookie))
         time.sleep(4 * SLOW)
-        scr.click(w - 14, 14)
+        scr.click(w - 18, 14)
         time.sleep(8 * SLOW)
         scr.shot("end")
         shots.append(("end", "NetSurf closed: the prompt back"))

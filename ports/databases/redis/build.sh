@@ -14,6 +14,9 @@ BUILD=$ZIGDOS/build/redis
 PATCHED=$(sed -n 's|^+++ b/||p' "$PORT/redis-zdos.patch")
 # mkreleasehdr.sh asks git: not the zigdos tree's
 export GIT_DIR=$BUILD/no-git
+# The build ID:
+SOURCE_DATE_EPOCH=$(date +%s)
+export SOURCE_DATE_EPOCH
 
 for arch in $(arches "$@"); do
     select_arch "$arch"

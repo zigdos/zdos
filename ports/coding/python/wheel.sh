@@ -154,8 +154,8 @@ pkg-config = 'pkg-config'
 cython = '$1/bin/cython'
 
 [built-in options]
-c_args = ['-O2', '-DNDEBUG', '-I$inc', '--zdl']
-cpp_args = ['-O2', '-DNDEBUG', '-I$inc', '--zdl']
+c_args = ['-O2', '-g0', '-DNDEBUG', '-I$inc', '--zdl']
+cpp_args = ['-O2', '-g0', '-DNDEBUG', '-I$inc', '--zdl']
 c_link_args = ['--export-pyinit', '-L$ZIGDOS/build/sdk-ports/lib/$arch', '-lpython$SHORT']
 cpp_link_args = ['--export-pyinit', '-L$ZIGDOS/build/sdk-ports/lib/$arch', '-lpython$SHORT']
 
@@ -195,6 +195,10 @@ rust_wheel() {
     for c in "$tree/.cargo/config.toml" "$tree/.cargo/config"; do
         if [ -f "$c" ] && grep -q 'replace-with' "$c"; then mv "$c" "$c.vendored"; fi
     done
+    # Short file names:
+    local T=${triple//-/_} remap
+    remap="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo --remap-path-prefix=${RUSTUP_HOME:-$HOME/.rustup}=rustup"
+    export "CARGO_TARGET_${T^^}_RUSTFLAGS=$remap --remap-path-prefix=$ZIGDOS=zdos"
     local features=()
     grep -q '^pyo3 *=' "$tree/Cargo.toml" && features=(--features pyo3/extension-module)
     (cd "$tree" && PATH="$HOME/.cargo/bin:$PATH" PYO3_CONFIG_FILE="$work.pyo3" \

@@ -72,7 +72,8 @@ for arch in $(arches "$@"); do
         echo "$flags" >"$obj/tcl/.flags"
     fi
     echo "=== $TCL_LIB and TCLSH.APP for $arch ==="
-    make -C "$obj/tcl" -j"$(cpus)" TCL_LIBRARY="/C:/LIBS/$TCL_DIR" TCL_PACKAGE_PATH= "$TCL_LIB" tclAppInit.o \
+    make -C "$obj/tcl" -j"$(cpus)" TCL_LIBRARY="/C:/LIBS/$TCL_DIR" TCL_PACKAGE_PATH= \
+        TCL_BUILDTIME_LIBRARY="/C:/LIBS/$TCL_DIR" ABS_BUILD_DIR=/C:/APPS "$TCL_LIB" tclAppInit.o \
         >"$obj/tcl/make.log" 2>&1 || die "make failed: $obj/tcl/make.log"
     $CC -O2 -I"$TCL_SRC/generic" -c "$PORT/unix/version.c" -o "$obj/tcl/version.o"
     $CC -O2 "$obj/tcl/tclAppInit.o" "$obj/tcl/version.o" "$obj/tcl/$TCL_LIB" -lz -o "$obj/TCLSH.APP"

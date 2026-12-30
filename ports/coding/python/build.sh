@@ -149,6 +149,9 @@ for arch in $(arches "$@"); do
             LDSHARED="\$(CC) -shared --export-pyinit -lpython$SHORT" BLDSHARED="\$(CC) -shared --export-pyinit -lpython$SHORT" \
             LIBFFI_LIBS=-lffi BZIP2_LIBS=-lbz2 LIBLZMA_LIBS=-llzma LIBZSTD_LIBS=-lzstd TCLTK_LIBS="$tcltk" \
             >configure.log 2>&1) || die "configure failed: build/python/$arch/configure.log"
+        # No VPATH:
+        sed -i "s|-DVPATH='\"\$(VPATH)\"'|-DVPATH='\"\"'|" "$obj/Makefile.pre" "$obj/Makefile"
+        grep -q "DVPATH='\"\"'" "$obj/Makefile.pre" || die "Makefile.pre: -DVPATH not found"
     fi
 
     # _ssl on Mbed TLS (zdos/_ssl_mbedtls.c), _zdos (zdos/_zdosmodule.c:
@@ -208,6 +211,7 @@ for arch in $(arches "$@"); do
     rm -rf "$obj/lib"
     mkdir -p "$data/lib-dynload"
     cp "$obj/$(cat "$obj/pybuilddir.txt")"/_sysconfig* "$data/"
+    sed -i "s|$ZIGDOS/||g; s|$HOME/||g" "$data"/_sysconfig*
     compile_lib "$obj/lib" "$data" || die "compiling the build's data failed"
     for e in $EDITIONS; do
         mkdir -p "$ZIGDOS/build/$e/LIBS_3RD/PYTHON"

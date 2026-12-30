@@ -20,50 +20,56 @@ STAGED_SRC=$BUILD/src
 command -v rsync >/dev/null || die "rsync is required"
 command -v gperf >/dev/null || die "gperf is required"
 
-mkdir -p "$STAGED_SRC"
-rsync -a --delete "$NETSURF_SRC/" "$STAGED_SRC/"
-# libsvgtiny: the newer one beside NetSurf's
-rsync -a --delete --exclude=.git "$SVGTINY_SRC/" "$STAGED_SRC/libsvgtiny/"
-cp "$PORT/zdos_surface.c" "$STAGED_SRC/libnsfb/src/surface/zdos.c"
-cp "$PORT/Makefile.config" "$STAGED_SRC/netsurf/Makefile.config"
-cp "$PORT/libdom.config.override" "$STAGED_SRC/libdom/Makefile.config.override"
-cp "$PORT/libparserutils.config.override" "$STAGED_SRC/libparserutils/Makefile.config.override"
-cp "$SDK/src/zdos_display.c" "$STAGED_SRC/netsurf/frontends/framebuffer/zdos_display.c"
-cp "$SDK/src/zdos_input.c" "$STAGED_SRC/netsurf/frontends/framebuffer/zdos_input.c"
-patch -s -d "$STAGED_SRC" -p1 <"$PORT/libnsfb-zdos-surface.patch" ||
-    die "libnsfb-zdos-surface.patch does not apply to $NETSURF_SRC"
-patch -s -d "$STAGED_SRC" -p1 <"$PORT/fb-default-surface.patch" ||
-    die "fb-default-surface.patch does not apply to $NETSURF_SRC"
-patch -s -d "$STAGED_SRC" -p1 <"$PORT/libparserutils-fallback.patch" ||
-    die "libparserutils-fallback.patch does not apply to $NETSURF_SRC"
-patch -s -d "$STAGED_SRC" -p1 <"$PORT/fetch-nocurl.patch" ||
-    die "fetch-nocurl.patch does not apply to $NETSURF_SRC"
-patch -s -d "$STAGED_SRC" -p1 <"$PORT/config-zdos.patch" ||
-    die "config-zdos.patch does not apply to $NETSURF_SRC"
-patch -s -d "$STAGED_SRC" -p1 <"$PORT/filepath-zdos.patch" ||
-    die "filepath-zdos.patch does not apply to $NETSURF_SRC"
-patch -s -d "$STAGED_SRC" -p1 <"$PORT/makefile-zdos.patch" ||
-    die "makefile-zdos.patch does not apply to $NETSURF_SRC"
-patch -s -d "$STAGED_SRC" -p1 <"$PORT/utf8-local-zdos.patch" ||
-    die "utf8-local-zdos.patch does not apply to $NETSURF_SRC"
-patch -s -d "$STAGED_SRC" -p1 <"$PORT/duktape-zdos.patch" ||
-    die "duktape-zdos.patch does not apply to $NETSURF_SRC"
-if ! grep -q 'S_FRONTEND += zdos_display.c zdos_input.c' \
-    "$STAGED_SRC/netsurf/frontends/framebuffer/Makefile"; then
-    patch -s -d "$STAGED_SRC" -p1 <"$PORT/framebuffer-zdos.patch" ||
-        die "framebuffer-zdos.patch does not apply to $NETSURF_SRC"
+# The tree with the patches, made again when anything changed:
+if [ ! -f "$BUILD/src.done" ] || [ -n "$(find "$NETSURF_SRC" "$SVGTINY_SRC" "$PORT" \
+    "$SDK/src/zdos_display.c" "$SDK/src/zdos_input.c" -name .git -prune -o -type f -newer "$BUILD/src.done" -print | head -1)" ]; then
+    rm -f "$BUILD/src.done"
+    mkdir -p "$STAGED_SRC"
+    rsync -a --delete "$NETSURF_SRC/" "$STAGED_SRC/"
+    # libsvgtiny: the newer one beside NetSurf's
+    rsync -a --delete --exclude=.git "$SVGTINY_SRC/" "$STAGED_SRC/libsvgtiny/"
+    cp "$PORT/zdos_surface.c" "$STAGED_SRC/libnsfb/src/surface/zdos.c"
+    cp "$PORT/Makefile.config" "$STAGED_SRC/netsurf/Makefile.config"
+    cp "$PORT/libdom.config.override" "$STAGED_SRC/libdom/Makefile.config.override"
+    cp "$PORT/libparserutils.config.override" "$STAGED_SRC/libparserutils/Makefile.config.override"
+    cp "$SDK/src/zdos_display.c" "$STAGED_SRC/netsurf/frontends/framebuffer/zdos_display.c"
+    cp "$SDK/src/zdos_input.c" "$STAGED_SRC/netsurf/frontends/framebuffer/zdos_input.c"
+    patch -s -d "$STAGED_SRC" -p1 <"$PORT/libnsfb-zdos-surface.patch" ||
+        die "libnsfb-zdos-surface.patch does not apply to $NETSURF_SRC"
+    patch -s -d "$STAGED_SRC" -p1 <"$PORT/fb-default-surface.patch" ||
+        die "fb-default-surface.patch does not apply to $NETSURF_SRC"
+    patch -s -d "$STAGED_SRC" -p1 <"$PORT/libparserutils-fallback.patch" ||
+        die "libparserutils-fallback.patch does not apply to $NETSURF_SRC"
+    patch -s -d "$STAGED_SRC" -p1 <"$PORT/fetch-nocurl.patch" ||
+        die "fetch-nocurl.patch does not apply to $NETSURF_SRC"
+    patch -s -d "$STAGED_SRC" -p1 <"$PORT/config-zdos.patch" ||
+        die "config-zdos.patch does not apply to $NETSURF_SRC"
+    patch -s -d "$STAGED_SRC" -p1 <"$PORT/filepath-zdos.patch" ||
+        die "filepath-zdos.patch does not apply to $NETSURF_SRC"
+    patch -s -d "$STAGED_SRC" -p1 <"$PORT/makefile-zdos.patch" ||
+        die "makefile-zdos.patch does not apply to $NETSURF_SRC"
+    patch -s -d "$STAGED_SRC" -p1 <"$PORT/utf8-local-zdos.patch" ||
+        die "utf8-local-zdos.patch does not apply to $NETSURF_SRC"
+    patch -s -d "$STAGED_SRC" -p1 <"$PORT/duktape-zdos.patch" ||
+        die "duktape-zdos.patch does not apply to $NETSURF_SRC"
+    if ! grep -q 'S_FRONTEND += zdos_display.c zdos_input.c' \
+        "$STAGED_SRC/netsurf/frontends/framebuffer/Makefile"; then
+        patch -s -d "$STAGED_SRC" -p1 <"$PORT/framebuffer-zdos.patch" ||
+            die "framebuffer-zdos.patch does not apply to $NETSURF_SRC"
+    fi
+    cp "$PORT/zdos_dialogs.c" "$STAGED_SRC/netsurf/frontends/framebuffer/zdos_dialogs.c"
+    patch -s -d "$STAGED_SRC" -p1 <"$PORT/dialogs-zdos.patch" ||
+        die "dialogs-zdos.patch does not apply to $NETSURF_SRC"
+    cp "$PORT/zdos_scale.c" "$STAGED_SRC/netsurf/frontends/framebuffer/zdos_scale.c"
+    cp "$PORT/zdos_scale.h" "$STAGED_SRC/netsurf/frontends/framebuffer/zdos_scale.h"
+    cp "$PORT/zdos_path.c" "$STAGED_SRC/netsurf/frontends/framebuffer/zdos_path.c"
+    cp "$PORT/zdos_path.h" "$STAGED_SRC/netsurf/frontends/framebuffer/zdos_path.h"
+    for p in scale-zdos path-zdos css-ch-zdos urlbar-zdos svgtiny-zdos cookies-zdos choices-zdos wordsel-zdos fontfaces-zdos pointer-zdos redraw-zdos; do
+        patch -s -d "$STAGED_SRC" -p1 <"$PORT/$p.patch" ||
+            die "$p.patch does not apply to $NETSURF_SRC"
+    done
+    touch "$BUILD/src.done"
 fi
-cp "$PORT/zdos_dialogs.c" "$STAGED_SRC/netsurf/frontends/framebuffer/zdos_dialogs.c"
-patch -s -d "$STAGED_SRC" -p1 <"$PORT/dialogs-zdos.patch" ||
-    die "dialogs-zdos.patch does not apply to $NETSURF_SRC"
-cp "$PORT/zdos_scale.c" "$STAGED_SRC/netsurf/frontends/framebuffer/zdos_scale.c"
-cp "$PORT/zdos_scale.h" "$STAGED_SRC/netsurf/frontends/framebuffer/zdos_scale.h"
-cp "$PORT/zdos_path.c" "$STAGED_SRC/netsurf/frontends/framebuffer/zdos_path.c"
-cp "$PORT/zdos_path.h" "$STAGED_SRC/netsurf/frontends/framebuffer/zdos_path.h"
-for p in scale-zdos path-zdos css-ch-zdos urlbar-zdos svgtiny-zdos cookies-zdos choices-zdos wordsel-zdos fontfaces-zdos pointer-zdos redraw-zdos; do
-    patch -s -d "$STAGED_SRC" -p1 <"$PORT/$p.patch" ||
-        die "$p.patch does not apply to $NETSURF_SRC"
-done
 
 # Makefile.config's wheel setting, for libnsfb's zdos surface:
 natural_scroll=$(sed -n 's/^override NETSURF_ZDOS_NATURAL_SCROLL := *//p' "$PORT/Makefile.config")
@@ -97,6 +103,10 @@ for arch in $(arches "$@"); do
     mkdir -p "$obj"
     mkdir -p "$SRC"
     rsync -a --delete "$STAGED_SRC/" "$SRC/"
+    # For about:testament:
+    sed -i -e 's|^my \$qroot = .*|my $qroot = "netsurf/";|' -e 's|^my \$hostname = .*|my $hostname = "zdos";|' \
+        -e 's/\$userinfo{\(USERNAME\|GECOS\)}\\"/zdos\\"/' \
+        "$SRC/netsurf/tools/git-testament.pl"
     echo "=== NetSurf framebuffer for $arch ==="
     mkdir -p "$curl_obj"
     # zlib, for gzip pages: without it curl fails them:

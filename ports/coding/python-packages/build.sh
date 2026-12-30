@@ -190,13 +190,15 @@ BASE_PATH=$PATH
 for arch in $(arches "$@"); do
     select_arch "$arch"
     [ -f "$PY_BUILD/$arch/pybuilddir.txt" ] || die "no Python for $arch: ports/coding/python/build.sh $arch"
+    need_port databases/postgres libpq.a
+    need_port graphics/libjpeg libjpeg.a
     out=$PY_BUILD/wheels/$arch
     mkdir -p "$out" "$BUILD/bin/$arch"
     # pg_config for libpq users: build/sdk-ports of this CPU (of the
     # server headers only libpq/libpq-fs.h, for psycopg2):
     mkdir -p "$BUILD/server/libpq"
-    cp "$ZIGDOS/build/postgres/src/src/include/libpq/libpq-fs.h" "$BUILD/server/libpq/" ||
-        die "no PostgreSQL sources: ports/databases/postgres/build.sh"
+    cp "${PG_SRC:-$SRC_ROOT/postgres}/src/include/libpq/libpq-fs.h" "$BUILD/server/libpq/" ||
+        die "no PostgreSQL sources (PG_SRC=...)"
     printf '#!/bin/sh\ncase $1 in\n--includedir) echo %s ;;\n--includedir-server) echo %s ;;\n--libdir) echo %s ;;\n--version) echo "PostgreSQL 16" ;;\nesac\n' \
         "$ZIGDOS/build/sdk-ports/include" "$BUILD/server" "$ZIGDOS/build/sdk-ports/lib/$arch" >"$BUILD/bin/$arch/pg_config"
     chmod +x "$BUILD/bin/$arch/pg_config"
@@ -244,6 +246,7 @@ for arch in $(arches "$@"); do
         norm=$(echo "${m%%==*}" | tr '.-' '__' | tr '[:upper:]' '[:lower:]')
         (cd "$site" && unzip -qo "$(ls "$out/$norm-${m##*==}-"*.whl | sed -n 1p)")
     done
+    sed -i "s|$ZIGDOS/||g" "$site/numpy/__config__.py" "$site/contourpy/util/_build_config.py"
     "$PY_BUILD/host/bin/python3.14" -I - "$BUILD/$arch" "$site" <<'PY' || die "compiling the packages failed"
 import os, py_compile, sys
 root, top = sys.argv[1:3]

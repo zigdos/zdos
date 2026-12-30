@@ -34,6 +34,8 @@ fi
 # (zdos_modules.c), libpq, the programs, the time zones
 MODULES="src/pl/plpgsql/src src/backend/snowball src/backend/replication/pgoutput
     src/backend/replication/libpqwalreceiver src/backend/utils/mb/conversion_procs"
+# zdos-cc by name:
+export PATH=$SDK/bin:$PATH
 PARTS="src/port src/common src/backend $MODULES src/interfaces/libpq src/fe_utils src/bin src/timezone"
 
 for arch in $(arches "$@"); do
@@ -53,11 +55,11 @@ for arch in $(arches "$@"); do
     if [ ! -f "$obj/config.status" ] || [ "$STAGED/.zdos" -nt "$obj/config.status" ]; then
         # No readline, OpenSSL, ICU or compression libraries: none
         # for ZDOS's C library yet
-        (cd "$obj" && "$STAGED/configure" --host="$host" --build="$(gcc -dumpmachine)" \
+        (cd "$obj" && "$STAGED/configure" --host="$host" --build="$(sh "$STAGED/config/config.guess")" \
             --prefix=/PROGRAMS/PostgreSQL --bindir=/APPS --enable-depend --disable-nls \
             --without-readline --without-zlib --without-icu --without-openssl --without-lz4 \
             --without-zstd --without-ldap --without-gssapi --without-perl --without-python --without-tcl \
-            CC="$CC" AR="$SDK/bin/zdos-ar" RANLIB="$SDK/bin/zdos-ranlib" CFLAGS="$cflags") \
+            CC="${CC#"$SDK/bin/"}" AR=zdos-ar RANLIB=zdos-ranlib CFLAGS="$cflags") \
             >"$obj/configure.log" 2>&1 || die "configure failed for $arch: build/postgres/$arch/configure.log"
     fi
     # The catalog's headers, made first (as the top Makefile does):
