@@ -62,7 +62,7 @@ Blocks still allocated when the program ends are freed by zdos.
 - `file.setSize(n)` (C: `files->set_size(h, n)`): set the length like `ftruncate`: shorter cuts, longer adds zeros (written, FAT has no holes). The position stays. Needs a file open for writing (`AccessDenied`); at most 4 GB (`DiskFull`).
 - `file.commit()` (C: `files->commit(h)`): write the size and date to the disk now, as closing does, and empty the drive's write cache, so the data survives a reset while the file stays open (`fsync`); an ext2 or Minix volume is marked clean too. Files only (`InvalidHandle` for pipes and folders).
 - `file.close()` (C: `files->close(h)`): close; also for directories. Closing a written file writes its size and date; `file.closeChecked()` / `last_error` say whether that worked.
-- `delete(path)` (C: `files->delete_file(path, len)`): delete a file (a folder: `IsADirectory`, see `deleteTree`).
+- `delete(path)` (C: `files->delete_file(path, len)`): delete a file (a folder: `IsADirectory`, see `deleteTree`). A file still open loses its name; programs that have it open can use it until they close it. Win32 programs follow Windows: `DeleteFile` and `MoveFile` fail with `ERROR_SHARING_VIOLATION` while a Win32 program has the file open without `FILE_SHARE_DELETE` (`files->guard`, `files->guarded`).
 - `files->changes()` -> pointer to a counter (C and the API table; null from an older ZDOS): grows with every change to a file or folder on any drive (made, written, resized, deleted, renamed, attributes, times, mode, owner). Wait on it with `futex_wait` while it holds the value read, then look again. `KERNEL.ZDL`'s folder watches and change notifications use it.
 
 Paths work as in the shell, with `/` or `\`, also as `/E:/DOCS/X.TXT`: up to 1024 bytes of UTF-8, names up to 255 characters. Up to 256 files, directories, and sockets can be open at once.
@@ -188,6 +188,7 @@ For command interpreters and system tools. Zig programs import `apps/zdos/system
 - `driveAt(index)` -> `?DriveInfo` (C: `drives->at(index, &info)`): every drive, also those without a letter (letter 0), as `DRIVES` shows them.
 - `assignLetters()` (C: `drives->assign_letters()`): give the drives without a letter one, until restart (`DISKLET`); returns how many. Root only (0 and `AccessDenied`).
 - `eject(letter)` (C: `drives->eject`): writes the drive's disk out and lets it go (metal USB disks); `AccessDenied` for the boot disk or with a file open for writing.
+- `updateNetworkDrives()` (C: `drives->update_network()`): the network drives as `\CONF` has them now; new ones appear, removed ones go, and files open on those fail. Admins only.
 - `setLabel(letter, label)` (C: `drives->set_label(letter, label, len)`): set a drive's label like `LABEL`; `""` removes it. DOS's rules apply (11 characters, none of `* ? . , ; : / \ | + = < > [ ] "`, stored in capitals; `InvalidName`). UEFI firmware drops spaces. Root only.
 - `setTime(time)` (C: `time->set(&time)`): set the local date and time; admins only (`AccessDenied`), `InvalidArgument` for an invalid one, `NotSupported` if the clock refuses (the BIOS clock: 1980–2079 without ACPI's century register).
 - `shutdown()`, `restart()` (C: `system->shutdown()`, `system->restart()`): turn the computer off; restart it (CHKDSK does after a repair). Admins only: they don't return, so for anyone else the program ends with exit code 1 and a message on the error output.
@@ -260,7 +261,7 @@ Jobs on the other cores (group `cores`), sharing the program's memory. A job mus
 
 ## Drivers (.SYS)
 
-`\SYSTEM\DRIVERS\*.SYS`, loaded at startup on metal and BIOS for the devices their `zdos_driver_ids` name. `zdos_driver_init(api, device)` gets the driver interface (`src/kernel/drv.zig`): logging, time, DMA pages, register mapping, PCI configuration, device tree properties, firmware files, registering a network card, a sound card (to play, record, or both), or a file system, and interrupts: `attach_interrupt` (MSI-X or MSI on metal, the wired line on BIOS, shared) and, for network cards, `net_interrupts`, which lets ZDOS connect the card's interrupts where the network runs. Writing one: [SYS.md](SYS.md).
+`\SYSTEM\DRIVERS\*.SYS`, loaded at startup for the devices their `zdos_driver_ids` name (on UEFI only for those the firmware leaves alone). `zdos_driver_init(api, device)` gets the driver interface (`src/kernel/drv.zig`): logging, time, DMA pages, register mapping, PCI configuration, device tree properties, firmware files, registering a network card, a sound card (to play, record, or both), a file system, or a drive without a disk, TCP for such drives, settings in `\CONF`, and interrupts: `attach_interrupt` (MSI-X or MSI on metal, the wired line on BIOS, shared) and, for network cards, `net_interrupts`, which lets ZDOS connect the card's interrupts where the network runs. Writing one: [SYS.md](SYS.md).
 
 ## Graphics, game keys and mouse (gfx.zig)
 
@@ -281,7 +282,8 @@ Each program in graphics has a tab: its own screen, mode, palette and last pictu
 - `beginRgb(width, height)`, `drawRgb(pixels)` (C: `begin_rgb`, `draw_rgb`): a true-color picture of `0x00RRGGBB` pixels; on BIOS in the smallest true-color VESA mode it fits (`NotSupported` without VESA).
 - `drawRgbRect(pixels, x, y, w, h)` (C: `gfx->draw_rgb_rect`): as `drawRgb`, but only that rectangle of the picture goes to the screen (cut to the picture): double buffering with dirty rectangles.
 - `waitInput(ms)` -> `Error!bool` (C: `gfx->wait_input(ms)`): waits until key events, typed characters or the mouse may wait for this program, at most `ms` (`wait_forever`, C `ZDOS_WAIT_FOREVER`: no limit); false when the time ran out. Unread input wakes it again at once. Where the platform can't tell (UEFI, BIOS), it returns after about 10 ms.
-- `modes(buf)` (C: `gfx->modes(sizes, max)`): the screen modes the firmware offers (`ScreenSize`: width, height), smallest first, as many as fit; C returns how many there are. BIOS: 320 x 200, 640 x 480 and the VESA modes. `SCREEN` lists them.
+- `modes(buf)` (C: `gfx->modes(sizes, max)`): the screen modes the GPU driver or the firmware offers (`ScreenSize`: width, height), smallest first, as many as fit; C returns how many there are. BIOS: 320 x 200, 640 x 480, and the VESA modes. `SCREEN` lists them.
+- `setMode(width, height)` (C: `gfx->set_mode`): switches to one of them at once with a GPU driver that can, else `NotSupported`. `canSetMode()` (C: 0 x 0) only asks. The server gets `screen_changed`.
 - `keyEvent()` -> `Error!?KeyEvent` (C: `gfx->key_event`): the next key going down or up: its set 1 scan code (E0 keys as `0xE000 | code`, the same on every layout), `pressed`, `repeat`, `mods`. Keys read this way no longer reach `readKey`.
 - `mouse()` -> `Error!Mouse` (C: `gfx->mouse`): the movement since the last call (`dx`, `dy`), `wheel` and `buttons`; `NotSupported` without a mouse.
 - `arrow`, `drawArrow(...)`, `small_arrow`, `drawSmallArrow(...)` (Zig): the arrow cursors from `icons/`, drawn into a picture; `handOf(size)`, `ibeamOf(size)` the hand (links) and the I-beam (text) as rows with their point; ZDOS draws no pointer itself.
@@ -313,8 +315,14 @@ Group `display`, for the window server (ZWIN): one root program claims it until 
 - `tabCount()`, `tabInfo(index)` -> `TabInfo` (`id`, `task`, `width`, `height`, `kind`, `front`, `server`, `title()`): the tabs, in the order they came.
 - `showTab(id)`: a tab to the front; 0 the text console.
 - `tabPicture(id, pixels, width, height)`: a tab's last picture, scaled to `width` x `height` (nearest pixel), for previews.
-- `nextEvent()` -> `?Event` (`kind`, `id`, `arg`): `tab_added`, `tab_removed`, `tab_changed` (title or size), `front_changed` (0: the console), `switch_key` (`arg`: modifiers), `task_ended`, `program_ended` (`id`: its `programId`, `arg`: its task), `lost` (more than 64 waited). They wake `gfx.waitInput`.
+- `nextEvent()` -> `?Event` (`kind`, `id`, `arg`): `tab_added`, `tab_removed`, `tab_changed` (title or size), `front_changed` (0: the console), `switch_key` (`arg`: modifiers), `start_key` (Win pressed alone in another tab), `screen_changed`, `task_ended`, `program_ended` (`id`: its `programId`, `arg`: its task), `lost` (more than 64 waited). They wake `gfx.waitInput`.
 - `programId()`: the calling program's id, never 0 nor reused; any program may ask.
+
+### GPUs (system.zig)
+
+Group `gpu`: `count()`, and `get(index)`, the function table of a GPU driver (`src/kernel/gpu.zig`), called directly. `open(index)` gives a client, whose textures, buffers, and programs go when the program ends. `show(...)` copies a texture to the program tab. `openGpu()` takes the first GPU. Direct3D and OpenGL are easier to use ([GUI.md](GUI.md)); for drivers see [GPUS.md](GPUS.md#writing-a-driver).
+
+`Refresh.wait(n)` waits for n refreshes of the display, `waitUnseen(top, bottom)` until rows of the screen can change without tearing; `refreshRate()` is in Hz; `refreshRates(buf)` lists those the GPU driver can switch to, `setRefreshRate(hz)` picks one. Without a GPU driver that tells where the display is (`Feature.beam`), a refresh is 1/60 s and `waitUnseen` returns at once.
 
 ## Network (net.zig)
 

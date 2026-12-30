@@ -27,7 +27,6 @@ The sources are `../lua/src` next to the ZDOS folder (the folder with `onelua.c`
 - `os.getenv` reads ZDOS variables.
 - `os.tmpname`, `io.tmpfile`: in the folder of `TEMP` (`TEMP=C:\TEMP` in `conf/SYSTEM.CFG`, made when missing), named `ZDnnnnnn.TMP`. Without `TEMP` they fail.
 - Math from the SDK: the compiler's runtime and NetBSD's libm (fdlibm, `sdk/src/libm`), the same code BSDs and many C libraries use (within 1 ulp for most functions).
-- Every program has a 1 MB stack; Lua's C-stack limit (`LUAI_MAXCCALLS`, 200) is the default.
 
 ## Floating point
 

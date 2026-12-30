@@ -9,7 +9,7 @@ zig build riscv64        # build/metal-riscv64/
 ./run-metal-riscv64.sh
 ```
 
-QEMU needs the RISC-V UEFI firmware: `edk2-riscv64` on Fedora, `qemu-efi-riscv64` on Debian / Ubuntu. `system.img` is laid out as on x86-64 (see [Building](../README.md#building)); `zig build test-disks` adds `data.img` with one empty ext2 partition (D:).
+QEMU needs the RISC-V UEFI firmware: `edk2-riscv64` on Fedora, `qemu-efi-riscv64` on Debian / Ubuntu. `system.img` is laid out as on x86-64 (see [Building](../README.md#building)).
 
 ## Contents
 
@@ -25,17 +25,11 @@ QEMU needs the RISC-V UEFI firmware: `edk2-riscv64` on Fedora, `qemu-efi-riscv64
 
 ## Status
 
-- [x] UEFI and Metal editions, run scripts, release images.
-- [x] C, C++, and Rust SDK.
-- [x] Text console, disks (NVMe, SATA, virtio), and network on QEMU.
-- [ ] GUI and sound on QEMU.
-- [x] Board support in the Metal edition ([Boards](#boards)).
-- [ ] Tested on real hardware.
-- [x] U-Boot as the firmware (both editions, on QEMU).
-- [x] Interrupts by IMSIC or PLIC.
-- [x] Vector registers (V 1.0) for programs, where the CPU has them.
+- [x] QEMU `virt` machine: UEFI and Metal editions, with GUI and sound; U-Boot as the firmware too.
+- [x] Interrupts by IMSIC or PLIC; vector registers (V 1.0) for programs.
 - [ ] Interrupts by PLIC with ACPI instead of a device tree: polled.
-- [x] Ports.
+- [x] Boards, Metal edition: SD cards, PCIe, USB, and Ethernet of the SpacemiT K1 and K3 and the JH7110; SD cards of the others ([Boards](#boards)).
+- [ ] Real RISC-V hardware: not tested. Should work on boards with UEFI firmware (EDK II or U-Boot): Banana Pi F3, Milk-V Jupiter and Mars, VisionFive 2, and others.
 
 ## Requirements
 
@@ -89,7 +83,7 @@ The console is also on the serial port: a 16550, else the SBI's debug console.
 ## USB stick or card
 
 ```sh
-zig build usb-metal-riscv64                              # or usb-uefi-riscv64
+zig build riscv64                                        # or uefi-riscv64
 ./install.sh metal-riscv64 /run/media/$USER/ZDOS         # the mounted stick
 ```
 

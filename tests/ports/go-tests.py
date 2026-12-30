@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # Go on ZDOS (ports/coding/golang, its build.sh first, then the image):
 # osnet (the standard library: files, programs, signals, TCP, UDP, DNS,
-# HTTP, TLS), modrun (popular modules, in two programs: one would pass
-# the 64 MB a program may have), and hello built by the Go in ZDOS.
+# HTTP, TLS), modrun (popular modules, in two programs), and hello
+# built by the Go in ZDOS.
 # The programs are built here and given on a FAT disk D:; one VM with
 # the network.
 #   go-tests.py [EDITION]   default from ZDOS_EDITION / ZDOS_ARCH

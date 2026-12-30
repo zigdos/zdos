@@ -70,7 +70,7 @@
 - [x] Event-driven `poll`, file locks, shared libraries for C programs (ZCRYPT, WebP and the ports below).
 - [x] BIOS: VESA graphics modes; the clock on the CPU counter.
 - [x] SDK: wide characters, fd watches, `exec`, `mprotect`, x87 double precision.
-- [x] Apps: ZC (two-panel file manager), SFTP client, DOCZ (documents), NUMZ (tables), PaintZ.
+- [x] Apps: ZC (two-panel file manager), SFTP client, DOCZ (documents), NUMZ (tables), Paintz.
 - [x] SSH: RSA keys, keys with modifiers.
 - [x] MIDI music; sound in Doom, MIDI in DOSBox,
 - [x] FFmpeg subtitles
@@ -90,6 +90,7 @@
 - [x] Real-time performance gains; idle modes in `/dev/latmode`.
 - [x] ZFS simple driver, read and write.
 - [x] File systems as `.SYS` drivers: ext2, ZFS.
+- [x] File sharing between machines (9P): server, client, and drives, also with the QEMU host.
 - [x] BIOS booting from Minix V3 filesystem.
 - [x] Sound: mixing, selection of output and headphone jacks, recording.
 - [x] USB audio.
@@ -108,3 +109,8 @@
 - [x] FFplay: playback controls.
 - [x] Notepad++ as the default text editor.
 - [x] Build scripts replaced by `zig build`.
+- [x] GUI: icons by file type, Open with, display settings.
+- [x] GPU drivers: virtio-gpu; NVIDIA, Radeon, and Intel in zdos-gpus.
+- [x] OpenGL 1.x.
+- [x] Games: Glest, Flare, and FTEQW with LibreQuake and Counter-Strike.
+- [x] FFmpeg: AV1 playback, WebM encoding.

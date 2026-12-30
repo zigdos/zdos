@@ -34,7 +34,7 @@ Sources: PostgreSQL 16.16 in `$ZDOS_PORTS_SRC/postgres` (`../postgres` when that
   - `src/include/storage/pmsignal.h`: no parent death signal; the pipe tells.
   - `src/backend/main/main.c`, `initdb.c`, `pg_ctl.c`, `pg_resetwal.c`, `pg_rewind.c`: they run as root (the console, services).
   - `src/backend/utils/init/miscinit.c`: no check of the data folder's modes (FAT has none).
-  - `src/backend/utils/misc/guc_tables.c`, `src/backend/storage/file/fd.c`: `max_files_per_process` 128 (256 handles a program).
+  - `src/backend/utils/misc/guc_tables.c`, `src/backend/storage/file/fd.c`: `max_files_per_process` 128, within the handles ZDOS gives a program.
 
 ## No fork
 

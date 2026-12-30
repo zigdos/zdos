@@ -78,6 +78,7 @@
 - [ ] Quake II (yquake2) - under question.
 - [ ] From Minix / BSD: curses, terminfo, nvi, less, more; tr, tee, seq, paste, join, split, fold, fmt, column, comm, cmp, rev, nl ... as ash built-ins or programs; bzip2, xz, libarchive, libedit.
 - [ ] C: file creation and access times.
+- [ ] C library as a shared ZDL.
 - [x] C++: `std::filesystem` with ZDOS paths.
 - [ ] Console in event queues and `socketpair` (Rust terminal programs) - under question.
 - [x] QuickJS-ng with web server and SQLite.

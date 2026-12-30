@@ -16,7 +16,7 @@ Sources: `$ZDOS_PORTS_SRC/dgen` (`../dgen` when that variable is unset; `DGEN_SR
 - CPU cores in C: Musashi (68000) and CZ80 (Z80). No assembler (StarScream, MZ80, Cyclone, DrZ80, the x86 tiles, MMX and Crap TV routines).
 - Sound (YM2612 FM and the PSG), 44100 Hz stereo 16-bit; the card's driver converts to its rate.
 - Save states, battery RAM, `dgenrc`, the prompt (`:`), Game Genie codes (F9), screenshots (F12), the "Crap TV" and scale2x filters, the screen thread (`bool_screen_thread`, off by default).
-- Not there: OpenGL, joysticks, compressed ROMs (libarchive), the debugger (needs `termios` line editing), hqx (its 64 MB lookup table is static data, more than a program may have).
+- Not there: OpenGL, joysticks, compressed ROMs (libarchive), the debugger (needs `termios` line editing), hqx (its lookup table is 64 MB of static data).
 - DGen always emulates a 6-button pad; games that don't know it read it as a 3-button one.
 
 `dgen-zdos.patch`:

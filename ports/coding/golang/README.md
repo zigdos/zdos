@@ -60,6 +60,6 @@ Not possible: modules that need cgo (`mattn/go-sqlite3`, GTK, OpenCV, OpenGL); `
 - Mapped files are copies in memory: each takes the file size in RAM, and writes by other programs don't show.
 - On arm64 tracebacks don't follow frame pointers: UEFI firmware interrupts write right below the stack pointer, where Go keeps one.
 
-Limits of ZDOS that programs meet: 128 environment variables of up to 4096 bytes, 256 handles a program, 128 sockets in all (`SOCKETS=` in `SYSTEM.CFG` allows up to 4096), 4096 bytes of arguments (`go` passes its tools response files), and 64 MB for a program file.
+`go` passes its tools response files, since ZDOS limits the length of arguments.
 
 Tests: `tests/ports/go-tests.py`.
