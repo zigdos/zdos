@@ -468,7 +468,14 @@ static const char *info_dc(void) {
     return NULL;
 }
 
+/* Without ZWIN, before anything else of USER */
+static const char *dpi_aware_first(void) {
+    CHECK(SetProcessDPIAware(), "SetProcessDPIAware");
+    return NULL;
+}
+
 static const struct wt_case cases[] = {
+    CASE(dpi_aware_first),
     CASE(shapes), CASE(text), CASE(dc_state), CASE(stretch_bits), CASE(palettes), CASE(paths_fills), CASE(dib_sections),
     CASE(info_dc), CASE(uniscribe),
 };

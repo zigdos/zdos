@@ -1025,6 +1025,7 @@ fn connect(comptime T: type, start: *const abi.Start, comptime name: []const u8)
 }
 
 comptime {
+    if (@import("builtin").cpu.arch == .x86) _ = @import("x87.zig");
     // zig build test's host tests: no start of their own
     if (@import("builtin").is_test) {} else if (@hasDecl(@import("root"), "main")) {
         @export(&entry, .{ .name = "zdos_entry" });

@@ -54,6 +54,18 @@ static void zdos_wsp_put(zdos_wsp_out *o, uint32_t c)
     }
 }
 
+/* Bytes of a narrow function as they are: any code page, or data */
+static void zdos_wsp_byte(zdos_wsp_out *o, char c)
+{
+    o->need++;
+    if (o->n + 1 >= o->cap) {
+        o->cut = 1;
+        o->cap = o->n + 1;
+        return;
+    }
+    ((char *)o->buf)[o->n++] = c;
+}
+
 /* A 16-bit string's characters (pairs joined), a UTF-8 one's decoded */
 static void zdos_wsp_put16(zdos_wsp_out *o, const uint16_t *s, size_t len)
 {
@@ -67,6 +79,10 @@ static void zdos_wsp_put16(zdos_wsp_out *o, const uint16_t *s, size_t len)
 
 static void zdos_wsp_put8(zdos_wsp_out *o, const char *s, size_t len)
 {
+    if (!o->wide) {
+        for (size_t k = 0; k < len; k++) zdos_wsp_byte(o, s[k]);
+        return;
+    }
     for (size_t k = 0; k < len;) {
         unsigned char b = (unsigned char)s[k++];
         uint32_t c = b;
@@ -107,7 +123,8 @@ static int zdos_wsp_format(void *out, int wide, const void *fmt, va_list ap, siz
     while ((c = zdos_wsp_at(fmt, wide, i)) != 0) {
         i++;
         if (c != '%') {
-            zdos_wsp_put(&o, c);
+            if (wide) zdos_wsp_put(&o, c);
+            else zdos_wsp_byte(&o, (char)c);
             continue;
         }
         int left = 0, zero = 0, alt = 0, plus = 0, space = 0;
@@ -180,7 +197,8 @@ static int zdos_wsp_format(void *out, int wide, const void *fmt, va_list ap, siz
             uint32_t v = (uint32_t)va_arg(ap, int) & 0xFFFF;
             size_t k = 1;
             for (; !left && k < width; k++) zdos_wsp_put(&o, ' ');
-            zdos_wsp_put(&o, v);
+            if (wide || lng || kind == 'C') zdos_wsp_put(&o, v);
+            else zdos_wsp_byte(&o, (char)v);
             for (; left && k < width; k++) zdos_wsp_put(&o, ' ');
             continue;
         }

@@ -6,7 +6,7 @@ const Error = core.Error;
 // Each handle keeps its own dnode copy, and copy-on-write frees the
 // blocks a writer replaces, so a second handle with the old dnode would
 // touch reused blocks: many readers or one writer, as with DOS sharing.
-// Deleting or renaming an open object is refused (isOpen).
+// A deleted open object is freed when its last handle closes.
 
 const max_handles = 128; // as many as filesystems.zig has open files
 
@@ -14,6 +14,7 @@ const Slot = struct {
     volume: ?*const core.Volume = null, // null: the slot is free
     object: u64 = 0,
     writer: bool = false,
+    deleted: bool = false,
     file: ?*core.File = null, // writer handle: the commit stores its dnode
 };
 
@@ -62,12 +63,20 @@ pub fn isWriting(v: *const core.Volume, object: u64) bool {
     return false;
 }
 
-pub fn release(v: *const core.Volume, object: u64, writer: bool) void {
+/// True when it was the last handle of a deleted object (ops.freeDeleted)
+pub fn release(v: *const core.Volume, object: u64, writer: bool) bool {
     for (&slots) |*s| {
         if (s.volume == v and s.object == object and s.writer == writer) {
             s.volume = null;
-            return;
+            return s.deleted and !isOpen(v, object);
         }
+    }
+    return false;
+}
+
+pub fn markDeleted(v: *const core.Volume, object: u64) void {
+    for (&slots) |*s| {
+        if (s.volume == v and s.object == object) s.deleted = true;
     }
 }
 

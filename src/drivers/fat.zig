@@ -1547,6 +1547,7 @@ pub fn stat(v: *Volume, path: []const u8, out: *platform.EntryInfo) Error!void {
         return;
     }
     toEntryInfo(t.found.name(), &t.found.raw, out);
+    if (openSize(v, t.parent, t.found.index)) |n| out.size = n;
 }
 
 // FILES
@@ -1571,7 +1572,15 @@ pub const File = struct {
     writable: bool = false,
     dirty: bool = false, // size, cluster or date changed: update the entry on close
     gen: u32 = 0, // the volume's generation when opened
+
+    // Its name is gone: slot numbers it (orphan)
+    fn deleted(f: *const File) bool {
+        return f.dir == no_dir;
+    }
 };
+
+const no_dir = std.math.maxInt(u32);
+var orphans: u32 = 0;
 
 const mark_count = 128;
 
@@ -1628,6 +1637,38 @@ fn adopt(f: *File) void {
         f.size = x.size;
         return;
     }
+}
+
+// The size of an open file: its entry gets it at the close
+fn openSize(v: *const Volume, dir: u32, slot: u32) ?u32 {
+    for (&opens) |*o| {
+        const x = o.* orelse continue;
+        if (x.v == v and x.gen == v.generation and x.dir == dir and x.slot == slot) return x.size;
+    }
+    return null;
+}
+
+fn openElsewhere(f: *const File) bool {
+    for (&opens) |*o| {
+        const x = o.* orelse continue;
+        if (sameEntry(x, f)) return true;
+    }
+    return false;
+}
+
+// Its opens follow an entry that moved, or
+// was deleted (no_dir); false: there are none
+fn moveOpens(v: *Volume, dir: u32, slot: u32, to_dir: u32, to: Added) bool {
+    var any = false;
+    for (&opens) |*o| {
+        const x = o.* orelse continue;
+        if (x.v != v or x.gen != v.generation or x.dir != dir or x.slot != slot) continue;
+        x.dir = to_dir;
+        x.slot = to.index;
+        x.slot_cluster = to.cluster;
+        any = true;
+    }
+    return any;
 }
 
 // f's size and chain to the others; keep: the chain was cut to
@@ -1920,6 +1961,10 @@ pub fn seek(f: *File, pos: u64) Error!void {
 
 // Size, first cluster and date into its directory entry.
 fn updateEntry(f: *File) Error!void {
+    if (f.deleted()) {
+        f.dirty = false;
+        return;
+    }
     const loc = try fileLoc(f);
     var raw = try readSlot(f.v, loc);
     setCluster(&raw, f.first);
@@ -1934,7 +1979,7 @@ fn updateEntry(f: *File) Error!void {
 // (the entry gets it on close or commit).
 pub fn fstat(f: *File, out: *platform.EntryInfo) Error!void {
     if (stale(f)) return error.InvalidHandle;
-    const raw = try readSlot(f.v, try fileLoc(f));
+    const raw = if (f.deleted()) newRaw(attr_archive, 0) else try readSlot(f.v, try fileLoc(f));
     toEntryInfo("", &raw, out);
     out.size = f.size;
 }
@@ -1943,6 +1988,7 @@ pub fn fstat(f: *File, out: *platform.EntryInfo) Error!void {
 // unless the file is written to after this.
 pub fn setModifiedOpen(f: *File, when: platform.DateTime) Error!void {
     if (stale(f)) return error.InvalidHandle;
+    if (f.deleted()) return;
     defer finish(f.v);
     if (f.dirty) try updateEntry(f);
     const loc = try fileLoc(f);
@@ -1973,6 +2019,7 @@ pub fn close(f: *File) Error!void {
     defer unregister(f);
     if (stale(f)) return;
     if (f.dirty) try updateEntry(f);
+    if (f.deleted() and f.first != 0 and !openElsewhere(f)) try freeChain(f.v, f.first);
     flushFsInfo(f.v);
     try putOnDisk(f.v);
 }
@@ -1999,6 +2046,7 @@ pub fn readDir(d: *Dir, out: *platform.EntryInfo) Error!bool {
     var f: Found = .{};
     if (!try nextEntry(&d.it, &f)) return false;
     toEntryInfo(f.name(), &f.raw, out);
+    if (openSize(d.it.v, d.it.dir, f.index)) |n| out.size = n;
     return true;
 }
 
@@ -2044,7 +2092,8 @@ fn isEmptyDir(v: *Volume, dir: u32) Error!bool {
 }
 
 // A file or an empty directory. Read-only entries are refused,
-// as in DOS (ZIGDOS.SYS is read-only).
+// as in DOS (ZIGDOS.SYS is read-only). An open file loses its
+// name now, its clusters when the last program closes it.
 pub fn delete(v: *Volume, path: []const u8) Error!void {
     defer finish(v); // the directory may grow, clusters be freed
     var t: Target = undefined;
@@ -2055,6 +2104,8 @@ pub fn delete(v: *Volume, path: []const u8) Error!void {
     if (t.found.isDir() and !try isEmptyDir(v, v.dirRef(c))) return error.DirNotEmpty;
     try removeEntry(v, t.parent, &t.found);
     if (t.found.isDir()) forgetDir(v, v.dirRef(c)); // its cluster may be reused
+    orphans +%= 1;
+    if (moveOpens(v, t.parent, t.found.index, no_dir, .{ .index = orphans, .cluster = 0 })) return;
     if (c != 0) try freeChain(v, c);
 }
 
@@ -2079,8 +2130,9 @@ pub fn rename(v: *Volume, from: []const u8, to: []const u8) Error!void {
 
     // The new entry first: if that fails, nothing is lost. It takes
     // only free slots, so the old slot numbers stay valid:
-    _ = try addEntry(v, new_parent, name, &src.found.raw);
+    const added = try addEntry(v, new_parent, name, &src.found.raw);
     try removeEntry(v, src.parent, &src.found);
+    _ = moveOpens(v, src.parent, src.found.index, new_parent, added);
 
     if (is_dir and new_parent != src.parent) {
         // Point the directory's ".." at its new parent:

@@ -802,6 +802,10 @@ static const char *dpi_awareness(void) {
               AreDpiAwarenessContextsEqual(c, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2),
           "the context asked for");
     CHECK(IsProcessDPIAware(), "IsProcessDPIAware");
+    HDC screen = GetDC(NULL);
+    int caps = GetDeviceCaps(screen, LOGPIXELSY);
+    ReleaseDC(NULL, screen);
+    CHECK(caps == (int)GetDpiForSystem(), "LOGPIXELSY %d, GetDpiForSystem %u", caps, GetDpiForSystem());
     SetLastError(0);
     CHECK(!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE) && GetLastError() == ERROR_ACCESS_DENIED,
           "unaware again: error %lu", GetLastError());

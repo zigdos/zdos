@@ -166,8 +166,43 @@ pub const File = struct {
     igen: u32 = 0, // the inode's i_generation: it wasn't freed and reused since
     pos: u64 = 0,
     writable: bool = false,
+    deleted: bool = false,
     gen: u32 = 0, // the volume's generation when opened
 };
+
+// OPEN FILES: a deleted one is freed on its last close
+
+var opens = [_]?*File{null} ** 128; // as filesystems.zig's files
+
+fn register(f: *File) void {
+    for (&opens) |*o| {
+        if (o.* == null) {
+            o.* = f;
+            return;
+        }
+    }
+}
+
+fn unregister(f: *File) void {
+    for (&opens) |*o| {
+        if (o.* == f) o.* = null;
+    }
+}
+
+fn isOpen(v: *const Volume, ino: u32) bool {
+    for (&opens) |*o| {
+        const x = o.* orelse continue;
+        if (x.v == v and x.gen == v.generation and x.ino == ino) return true;
+    }
+    return false;
+}
+
+fn markDeleted(v: *const Volume, ino: u32) void {
+    for (&opens) |*o| {
+        const x = o.* orelse continue;
+        if (x.v == v and x.gen == v.generation and x.ino == ino) x.deleted = true;
+    }
+}
 
 pub const Dir = struct {
     in_use: bool = false,
@@ -1763,7 +1798,7 @@ fn stale(v: *const Volume, gen: u32) bool {
 fn loadFile(f: *File, inode: *Inode) Error!void {
     if (!f.in_use or stale(f.v, f.gen)) return error.InvalidHandle;
     try readInode(f.v, f.ino, inode);
-    if (inode.links == 0 or inode.dtime != 0 or inode.generation != f.igen or !isReg(inode)) return error.InvalidHandle;
+    if ((inode.links == 0 and !f.deleted) or inode.dtime != 0 or inode.generation != f.igen or !isReg(inode)) return error.InvalidHandle;
     f.size = fileSize(inode);
 }
 
@@ -1789,6 +1824,7 @@ pub fn openFile(v: *Volume, path: []const u8, mode: platform.OpenMode, f: *File)
         try addEntry(v, dir_ino, name, ino, ft_reg);
         f.* = .{ .in_use = true, .v = v, .ino = ino, .igen = inode.generation, .writable = true, .gen = v.generation };
         v.writers += 1;
+        register(f);
         return;
     }
     if (!isReg(&t.inode)) return error.AccessDenied; // symbolic link, device ...
@@ -1818,6 +1854,7 @@ pub fn openFile(v: *Volume, path: []const u8, mode: platform.OpenMode, f: *File)
         try writeInode(v, t.ino, &t.inode);
         f.size = 0;
     }
+    register(f);
 }
 
 pub fn read(f: *File, buf: []u8) Error!usize {
@@ -2001,9 +2038,18 @@ pub fn commit(f: *File) Error!void {
 pub fn close(f: *File) Error!void {
     if (!f.in_use) return error.InvalidHandle;
     f.in_use = false;
-    if (stale(f.v, f.gen) or !f.writable) return;
-    f.v.writers -|= 1;
-    endWrite(f.v);
+    unregister(f);
+    const v = f.v;
+    if (stale(v, f.gen)) return;
+    const last = f.deleted and !isOpen(v, f.ino);
+    if (!f.writable and !last) return;
+    if (f.writable) v.writers -|= 1;
+    defer endWrite(v);
+    if (!last) return;
+    v.writers -|= 1; // added by delete
+    var inode: Inode = undefined;
+    try readInode(v, f.ino, &inode);
+    try releaseInode(v, f.ino, &inode);
 }
 
 // DIRECTORIES
@@ -2165,7 +2211,13 @@ pub fn delete(v: *Volume, path: []const u8) Error!void {
         try addLinks(v, t.parent, -1);
         t.inode.links = 0;
     } else t.inode.links -|= 1;
-    if (t.inode.links == 0) return releaseInode(v, t.ino, &t.inode);
+    if (t.inode.links == 0) {
+        if (dir or !isOpen(v, t.ino)) return releaseInode(v, t.ino, &t.inode);
+        // Freed on its last close, the volume
+        // not clean until then:
+        markDeleted(v, t.ino);
+        v.writers += 1;
+    }
     t.inode.ctime = now();
     try writeInode(v, t.ino, &t.inode);
 }

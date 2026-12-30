@@ -13,7 +13,7 @@ comptime {
     w.checkExports(Api, @embedFile("gdi/exports.def"));
 }
 
-pub const zdos_file_version = [4]u8{ 0, 2, 3, 0 };
+pub const zdos_file_version = [4]u8{ 0, 2, 4, 0 };
 pub const zdos_optimize = .fast;
 
 pub const cc = w.cc;
@@ -381,12 +381,14 @@ fn zdos_gdi_dark(on: BOOL) callconv(cc) void {
     theme = if (on != 0) &gdi.dark else &gdi.light;
 }
 
-// The screen's size, from USER: every DC's HORZRES and VERTRES, as
-// on Windows (0 until USER says: the DC's own)
+// The screen, from USER: every DC's HORZRES and VERTRES, as on
+// Windows (0 until USER says: the DC's own), and the program's DPI
 var screen_size: [2]i32 = .{ 0, 0 };
+var screen_dpi: u32 = 96;
 
-fn zdos_gdi_screen(width: i32, height: i32) callconv(cc) void {
+fn zdos_gdi_screen(width: i32, height: i32, dpi: u32) callconv(cc) void {
     screen_size = .{ width, height };
+    screen_dpi = dpi;
 }
 
 // OBJECTS' FUNCTIONS
@@ -1001,7 +1003,7 @@ pub fn selectBitmap(dc: *Dc, h: HGDIOBJ) HGDIOBJ {
 }
 
 fn CreateCompatibleDC(hdc: HDC) callconv(cc) HDC {
-    const dpi: u32 = if (dcOf(hdc)) |d| d.dpi else 96;
+    const dpi: u32 = if (dcOf(hdc)) |d| d.dpi else screen_dpi;
     const bmp = defaultBitmap();
     const b = bitmapOf(bmp) orelse return 0;
     const dc = a.create(Dc) catch return 0;

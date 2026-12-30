@@ -30,4 +30,11 @@ cat $z/keepdir/big2.txt
 echo "== delete"
 rm $z/hello.txt
 ls $z/
+echo "== open"
+echo kept > $z/open.txt
+{ mv $z/open.txt $z/moved.txt; rm $z/moved.txt; cat; } < $z/open.txt
+{ echo one; mv $z/out.txt $z/out2.txt; echo two; } > $z/out.txt
+cat $z/out2.txt
+{ echo one; rm $z/out2.txt; cat $2/big.txt; } > $z/out2.txt
+ls $z
 echo "gen done"

@@ -419,7 +419,7 @@ pub const Api = extern struct {
     zdos_gdi_set_sys_colors: *const fn (i32, [*]const i32, [*]const COLORREF) callconv(cc) BOOL,
     // GDIPLUS.ZDL's: a DC's picture, origin, DPI and clip
     zdos_gdi_dc_target: *const fn (HDC, *w.DcSetup) callconv(cc) BOOL,
-    zdos_gdi_screen: *const fn (i32, i32) callconv(cc) void,
+    zdos_gdi_screen: *const fn (i32, i32, u32) callconv(cc) void,
     zdos_gdi_drawn: *const fn (HDC) callconv(cc) BOOL,
 };
 

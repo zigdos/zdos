@@ -250,30 +250,83 @@ fn emptyObject(v: *core.Volume, obj: u64, dn: *Dnode) Error!void {
     }
 }
 
+// The dnode of object obj; of a file open for writing, its handle's
+fn currentDnode(v: *core.Volume, obj: u64, out: *Dnode) Error!void {
+    if (share.writerOf(v, obj)) |f| out.* = f.dnode else try pend.get(v, obj, out);
+}
+
+fn freeSpill(v: *core.Volume, dn: *const Dnode) Error!void {
+    if (dn.dn_flags & dnode_flag_spill == 0) return;
+    const spill = vdev.parseBlockPointer(std.mem.asBytes(dn)[spill_offset..][0..vdev.BLOCK_POINTER_SIZE]);
+    try alloc.freeBlock(v, spill);
+}
+
+// The pool's list of deleted objects not freed yet: ZFS frees what a
+// crash left there
+fn loadDeleteQueue(v: *core.Volume, out: *Dnode) Error!u64 {
+    var master: Dnode = undefined;
+    try pend.get(v, 1, &master);
+    const id = try zap.lookup(v, &master, "DELETE_QUEUE", false);
+    try pend.get(v, id, out);
+    try zapw.check(v, out);
+    return id;
+}
+
+fn queueName(buf: *[16]u8, obj: u64) []const u8 {
+    return std.fmt.bufPrint(buf, "{x}", .{obj}) catch unreachable;
+}
+
+/// Frees a deleted object whose last handle closed. Not committed,
+/// except while emptying a big file.
+pub fn freeDeleted(v: *core.Volume, obj: u64) Error!void {
+    if (!v.writable) return error.WriteProtected;
+    try makeRoom(v, 2, dir_change_entries);
+    var dn: Dnode = undefined;
+    try pend.get(v, obj, &dn);
+    try emptyObject(v, obj, &dn);
+    try pend.put(v, obj, &dn);
+    try makeRoom(v, 2, dir_change_entries);
+
+    const m = alloc.mark(v);
+    errdefer alloc.rollbackTo(v, m);
+    try freeSpill(v, &dn);
+    var queue: Dnode = undefined;
+    const queue_obj = try loadDeleteQueue(v, &queue);
+    var buf: [16]u8 = undefined;
+    _ = try zapw.remove(v, &queue, queueName(&buf, obj));
+    const gone = std.mem.zeroes(Dnode);
+    try pend.putMany(v, &.{
+        .{ .id = obj, .dn = &gone },
+        .{ .id = queue_obj, .dn = &queue },
+    });
+    if (obj < v.free_obj_hint) v.free_obj_hint = obj;
+}
+
 /// Removes the file or empty directory called name from the directory
-/// parent_obj and frees its blocks.
-/// error.DirNotEmpty for a directory with entries; error.AccessDenied
-/// for an open object. Not committed, except while emptying a big file.
+/// parent_obj and frees its blocks (an open file's: when it closes).
+/// error.DirNotEmpty for a directory with entries.
+/// Not committed, except while emptying a big file.
 /// Uses core.block_buf and core.cow_buf.
 pub fn remove(v: *core.Volume, parent_obj: u64, name: []const u8) Error!void {
     if (!v.writable) return error.WriteProtected;
-    try makeRoom(v, 2, dir_change_entries);
+    try makeRoom(v, 3, 2 * dir_change_entries);
 
     var parent: Dnode = undefined;
     try loadDir(v, parent_obj, &parent);
     try zapw.check(v, &parent); // before freeing: a fat ZAP can't lose a name
     const obj = (try zap.lookup(v, &parent, name, true)) & object_mask;
-    if (obj == v.root_obj or share.isOpen(v, obj)) return error.AccessDenied;
+    if (obj == v.root_obj) return error.AccessDenied;
 
     var dn: Dnode = undefined;
-    try pend.get(v, obj, &dn);
+    try currentDnode(v, obj, &dn);
     const is_dir = dn.dn_type == tree.DMU_OT_DIRECTORY_CONTENTS;
     if (!is_dir and dn.dn_type != tree.DMU_OT_PLAIN_FILE_CONTENTS) return error.AccessDenied;
     if (is_dir and !(try zapw.isEmpty(v, &dn))) return error.DirNotEmpty;
 
     // A file with another name stays; only this name goes, links drop by one:
     const linked = !is_dir and (try attr.get(&dn, .links)) > 1;
-    if (!linked) {
+    const open = !is_dir and share.isOpen(v, obj);
+    if (!linked and !open) {
         try emptyObject(v, obj, &dn);
         // The blocks are freed, so a commit must find the dnode saying so:
         try pend.put(v, obj, &dn);
@@ -281,30 +334,41 @@ pub fn remove(v: *core.Volume, parent_obj: u64, name: []const u8) Error!void {
         try loadDir(v, parent_obj, &parent);
     }
 
-    // The rest in one step: the name goes, and the dnode becomes free or
-    // keeps its other name:
+    // The rest in one step: the name goes, and the dnode becomes free,
+    // keeps its other name, or waits for the last handle:
     const m = alloc.mark(v);
     errdefer alloc.rollbackTo(v, m);
     const now = core.unixTime();
     var gone = std.mem.zeroes(Dnode);
-    if (linked) {
+    if (linked or open) {
         try attr.add(&dn, .links, -1);
         try attr.setTime(&dn, .ctime, now);
         gone = dn;
-    } else if (dn.dn_flags & dnode_flag_spill != 0) {
-        const spill = vdev.parseBlockPointer(std.mem.asBytes(&dn)[spill_offset..][0..vdev.BLOCK_POINTER_SIZE]);
-        try alloc.freeBlock(v, spill);
-    }
+    } else try freeSpill(v, &dn);
     _ = try zapw.remove(v, &parent, name);
     try attr.add(&parent, .size, -1);
     if (is_dir) try attr.add(&parent, .links, -1);
     try attr.setTime(&parent, .mtime, now);
     try attr.setTime(&parent, .ctime, now);
 
-    try pend.putMany(v, &.{
+    var queue: Dnode = undefined;
+    var objects = [3]core.FsRef{
         .{ .id = obj, .dn = &gone },
         .{ .id = parent_obj, .dn = &parent },
-    });
+        undefined,
+    };
+    const waits = open and !linked;
+    if (waits) {
+        const queue_obj = try loadDeleteQueue(v, &queue);
+        var buf: [16]u8 = undefined;
+        try zapw.add(v, &queue, queueName(&buf, obj), obj);
+        objects[2] = .{ .id = queue_obj, .dn = &queue };
+    }
+    try pend.putMany(v, objects[0..if (waits) 3 else 2]);
+    if (open) if (share.writerOf(v, obj)) |f| {
+        f.dnode = dn;
+    };
+    if (waits) return share.markDeleted(v, obj);
     if (!linked and obj < v.free_obj_hint) v.free_obj_hint = obj;
 }
 
@@ -327,8 +391,8 @@ fn isAncestor(v: *core.Volume, ancestor: u64, start: u64) Error!bool {
 /// Moves the entry from_name of directory from_parent to to_name in
 /// to_parent, the same directory or another one.
 /// error.AlreadyExists when to_name is taken by another object;
-/// error.AccessDenied for an open object; error.InvalidArgument for a
-/// directory moved into itself. Not committed.
+/// error.InvalidArgument for a directory moved into itself.
+/// Not committed.
 /// Uses core.block_buf and core.cow_buf.
 pub fn rename(v: *core.Volume, from_parent: u64, from_name: []const u8, to_parent: u64, to_name: []const u8) Error!void {
     if (!v.writable) return error.WriteProtected;
@@ -344,7 +408,6 @@ pub fn rename(v: *core.Volume, from_parent: u64, from_name: []const u8, to_paren
 
     const value = try zap.lookup(v, &src, from_name, true);
     const obj = value & object_mask;
-    if (share.isOpen(v, obj)) return error.AccessDenied;
     if (same and std.mem.eql(u8, from_name, to_name)) return;
 
     if (zap.lookup(v, dst, to_name, true)) |existing| {
@@ -355,7 +418,7 @@ pub fn rename(v: *core.Volume, from_parent: u64, from_name: []const u8, to_paren
     }
 
     var moved: Dnode = undefined;
-    try pend.get(v, obj, &moved);
+    try currentDnode(v, obj, &moved);
     const is_dir = moved.dn_type == tree.DMU_OT_DIRECTORY_CONTENTS;
     if (!is_dir and moved.dn_type != tree.DMU_OT_PLAIN_FILE_CONTENTS) return error.AccessDenied;
     if (is_dir and try isAncestor(v, obj, to_parent)) return error.InvalidArgument;
@@ -393,4 +456,5 @@ pub fn rename(v: *core.Volume, from_parent: u64, from_name: []const u8, to_paren
         count = 3;
     }
     try pend.putMany(v, objects[0..count]);
+    if (share.writerOf(v, obj)) |f| f.dnode = moved;
 }

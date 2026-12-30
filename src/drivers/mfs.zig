@@ -493,7 +493,42 @@ pub const File = struct {
     pos: u64 = 0,
     gen: u32 = 0,
     writable: bool = false,
+    deleted: bool = false,
 };
+
+// OPEN FILES: a deleted one is freed on its last close
+
+var opens = [_]?*File{null} ** 128; // as filesystems.zig's files
+
+fn register(f: *File) void {
+    for (&opens) |*o| {
+        if (o.* == null) {
+            o.* = f;
+            return;
+        }
+    }
+}
+
+fn unregister(f: *File) void {
+    for (&opens) |*o| {
+        if (o.* == f) o.* = null;
+    }
+}
+
+fn isOpen(v: *const Volume, ino: u32) bool {
+    for (&opens) |*o| {
+        const x = o.* orelse continue;
+        if (x.v == v and x.gen == v.generation and x.ino == ino) return true;
+    }
+    return false;
+}
+
+fn markDeleted(v: *const Volume, ino: u32) void {
+    for (&opens) |*o| {
+        const x = o.* orelse continue;
+        if (x.v == v and x.gen == v.generation and x.ino == ino) x.deleted = true;
+    }
+}
 
 pub const Dir = struct {
     in_use: bool = false,
@@ -1458,6 +1493,7 @@ pub fn openFile(v: *Volume, path: []const u8, mode: platform.OpenMode, f: *File)
     }
     f.* = .{ .in_use = true, .v = v, .ino = n, .gen = v.generation, .writable = mode != .read };
     keep_writer = mode != .read;
+    register(f);
 }
 pub fn read(f: *File, b: []u8) Error!usize {
     if (!f.in_use or f.gen != f.v.generation) return error.InvalidHandle;
@@ -1525,10 +1561,16 @@ pub fn commit(f: *File) Error!void {
 }
 pub fn close(f: *File) Error!void {
     if (!f.in_use) return error.InvalidHandle;
+    f.in_use = false;
+    unregister(f);
     if (f.writable) {
         if (f.gen == f.v.generation) endWrite(f.v) else if (f.v.writers != 0) f.v.writers -= 1;
     }
-    f.in_use = false;
+    if (!f.deleted or f.gen != f.v.generation or isOpen(f.v, f.ino)) return;
+    defer endWrite(f.v); // begun by delete
+    var x = try inode(f.v, f.ino);
+    try emptyInode(f.v, f.ino, &x);
+    try bitmapUpdate(f.v, 2, f.ino, false);
 }
 pub fn fstat(f: *File, out: *platform.EntryInfo) Error!void {
     if (!f.in_use or f.gen != f.v.generation) return error.InvalidHandle;
@@ -1611,6 +1653,15 @@ pub fn delete(v: *Volume, path: []const u8) Error!void {
     if (!is_dir and x.links > 1) {
         x.links -= 1;
         try writeInode(v, ino, &x);
+        return;
+    }
+    // Open: freed on its last close, the
+    // volume not clean until then:
+    if (!is_dir and isOpen(v, ino)) {
+        x.links = 0;
+        try writeInode(v, ino, &x);
+        markDeleted(v, ino);
+        v.writers += 1;
         return;
     }
     try emptyInode(v, ino, &x);

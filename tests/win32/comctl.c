@@ -315,6 +315,47 @@ static const char *toolbar_pictures(void) {
     return NULL;
 }
 
+/* A picture without text in the middle of its button (TBSTYLE_LIST) */
+static const char *toolbar_middle(void) {
+    HWND p = parent();
+    HWND tb = CreateWindowExW(0, TOOLBARCLASSNAMEW, L"", WS_CHILD | WS_VISIBLE | TBSTYLE_FLAT | TBSTYLE_LIST, 0, 0, 0, 0, p,
+                              (HMENU)4, inst, NULL);
+    SendMessageW(tb, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
+    HDC dc = GetDC(tb);
+    HDC mem = CreateCompatibleDC(dc);
+    HBITMAP red = CreateCompatibleBitmap(dc, 16, 16);
+    HGDIOBJ old = SelectObject(mem, red);
+    HBRUSH brush = CreateSolidBrush(RGB(255, 0, 0));
+    RECT all = {0, 0, 16, 16};
+    FillRect(mem, &all, brush);
+    DeleteObject(brush);
+    SelectObject(mem, old);
+    DeleteDC(mem);
+    HIMAGELIST il = ImageList_Create(16, 16, ILC_COLOR24, 1, 1);
+    CHECK(ImageList_Add(il, red, NULL) == 0, "ImageList_Add");
+    SendMessageW(tb, TB_SETIMAGELIST, 0, (LPARAM)il);
+    TBBUTTON b = {0, 101, TBSTATE_ENABLED, BTNS_BUTTON | BTNS_AUTOSIZE, {0}, 0, 0};
+    CHECK(SendMessageW(tb, TB_ADDBUTTONSW, 1, (LPARAM)&b), "TB_ADDBUTTONSW");
+    SendMessageW(tb, TB_AUTOSIZE, 0, 0);
+    UpdateWindow(tb);
+    RECT r;
+    SendMessageW(tb, TB_GETITEMRECT, 0, (LPARAM)&r);
+    int first = -1, last = -1;
+    for (int x = r.left; x < r.right; x++)
+        if (GetPixel(dc, x, (r.top + r.bottom) / 2) == RGB(255, 0, 0)) {
+            if (first < 0)
+                first = x;
+            last = x;
+        }
+    ReleaseDC(tb, dc);
+    int left = first - r.left, right = r.right - 1 - last;
+    CHECK(first >= 0 && last - first == 15 && abs(left - right) <= 1, "%d pixels left, %d right", left, right);
+    DestroyWindow(p);
+    ImageList_Destroy(il);
+    DeleteObject(red);
+    return NULL;
+}
+
 /* A TREE VIEW: folders inserted, expanded, selected; their notices */
 static const char *tree_view(void) {
     HWND p = parent();
@@ -546,7 +587,7 @@ static const char *image_list_com(void) {
 static const struct wt_case cases[] = {
     CASE(list_view),        CASE(list_header),   CASE(list_parts), CASE(owner_data), CASE(custom_draw),
     CASE(toolbar_pictures), CASE(tree_view),     CASE(bars),       CASE(image_lists), CASE(subclass_task),
-    CASE(image_list_com),
+    CASE(image_list_com),   CASE(toolbar_middle),
 };
 
 int WINAPI WinMain(HINSTANCE a, HINSTANCE b, LPSTR c, int d) {

@@ -240,6 +240,53 @@ static const char *extras(void) {
     return NULL;
 }
 
+/* An open file, deleted or renamed: new files must not touch it */
+static const char *deleted_in(const char *folder) {
+    enum { SIZE = 300000 };
+    static char buf[SIZE];
+    char gone[64], moved[64], to[64], next[64];
+    struct stat st;
+    snprintf(gone, sizeof gone, "%s/gone.tmp", folder);
+    snprintf(moved, sizeof moved, "%s/moved.tmp", folder);
+    snprintf(to, sizeof to, "%s/renamed file.tmp", folder);
+    int fd = open(gone, O_CREAT | O_TRUNC | O_RDWR, 0644), fd2 = open(gone, O_RDONLY);
+    int mv = open(moved, O_CREAT | O_TRUNC | O_RDWR, 0644);
+    CHECK(fd >= 0 && fd2 >= 0 && mv >= 0, "opened");
+    memset(buf, 'a', SIZE);
+    CHECK(write(fd, buf, SIZE) == SIZE && write(mv, "one", 3) == 3, "written");
+    CHECK(unlink(gone) == 0 && stat(gone, &st) != 0, "the name is gone at once");
+    CHECK(rename(moved, to) == 0 && write(mv, " two", 4) == 4, "renamed while open");
+    memset(buf, 'b', SIZE);
+    for (int i = 0; i < 4; i++) {
+        snprintf(next, sizeof next, "%s/next%d.tmp", folder, i);
+        int n = open(next, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+        CHECK(n >= 0 && write(n, buf, SIZE) == SIZE && close(n) == 0, "a file after it");
+    }
+    CHECK(write(fd, "end", 3) == 3, "written after the delete");
+    close(fd);
+    memset(buf, 0, SIZE);
+    long got = read(fd2, buf, SIZE), same = 0;
+    while (same < got && buf[same] == 'a') same++;
+    CHECK(got == SIZE && same == SIZE, "read back: %ld bytes, %ld of them its own", got, same);
+    CHECK(read(fd2, buf, SIZE) == 3 && memcmp(buf, "end", 3) == 0, "and what came later");
+    CHECK(fstat(fd2, &st) == 0 && st.st_size == SIZE + 3, "fstat: %ld", (long)st.st_size);
+    close(fd2);
+    close(mv);
+    CHECK(stat(to, &st) == 0 && st.st_size == 7, "the renamed one: %ld bytes", (long)st.st_size);
+    unlink(to);
+    for (int i = 0; i < 4; i++) {
+        snprintf(next, sizeof next, "%s/next%d.tmp", folder, i);
+        CHECK(stat(next, &st) == 0 && st.st_size == SIZE, "next%d: %ld bytes", i, (long)st.st_size);
+        unlink(next);
+    }
+    return NULL;
+}
+
+static const char *open_deleted(void) {
+    const char *r = deleted_in("C:/TEMP");
+    return r ? r : deleted_in(base);
+}
+
 /* The wall clock less the monotonic one, in microseconds */
 static long long clock_offset(void) {
     struct timeval tv;
@@ -278,7 +325,7 @@ static const char *wall_clock(void) {
 }
 
 static const struct st_case cases[] = {CASE(timers),      CASE(watch_minix), CASE(watch_fat),
-                                       CASE(long_names),  CASE(signal_wait), CASE(extras),
+                                       CASE(long_names),  CASE(open_deleted),  CASE(signal_wait), CASE(extras),
                                        CASE(wall_clock)};
 
 int main(int argc, char **argv) {

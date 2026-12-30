@@ -611,7 +611,7 @@ fn paint(h: HWND, b: *Bar) void {
         var ix = br.left + @divTrunc(br.width() - arrow - img[0], 2);
         var iy = br.top + pad;
         if (list_style) {
-            ix = br.left + pad;
+            if (shows) ix = br.left + pad; // else in the middle
             iy = br.top + @divTrunc(br.height() - img[1], 2);
         } else if (!shows) {
             iy = br.top + @divTrunc(br.height() - img[1], 2);

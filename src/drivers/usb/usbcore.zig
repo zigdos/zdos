@@ -37,6 +37,9 @@ pub const InterfaceDriverInstance = union(AttachedDeviceType) {
     composite: void,
 };
 
+/// Input reports failing in a row until a device counts as lost
+const max_errors = 8;
+
 pub const DeviceSlotTracker = struct {
     device_type: AttachedDeviceType = .none,
     interfaces: [MaxInterfacesPerSlot]InterfaceDriverInstance = [_]InterfaceDriverInstance{.{ .none = {} }} ** MaxInterfacesPerSlot,
@@ -72,6 +75,10 @@ pub const DeviceSlotTracker = struct {
     /// (topology_elsewhere), and whether it came
     hub_pending: bool = false,
     hub_ok: bool = false,
+    /// Input reports failed in a row; lost: the device no longer
+    /// answers, to be attached again (processTopology)
+    errors: u8 = 0,
+    lost: bool = false,
     /// Tells this device from one enumerated
     /// in the same slot before or later
     attach_id: u32 = 0,
@@ -250,7 +257,10 @@ pub const UsbCoreManager = struct {
         const connected = (status & xhci.PORTSC_CCS) != 0;
         const attached = self.port_slot[port] != 0;
 
-        if (attached and (!connected or (changes & xhci.PORTSC_CSC) != 0)) self.detachPort(driver, port);
+        // The port turned itself off (cable noise): attached
+        // again, as if new:
+        const disabled = (changes & xhci.PORTSC_PEC) != 0 and (status & xhci.PORTSC_PED) == 0;
+        if (attached and (!connected or disabled or (changes & xhci.PORTSC_CSC) != 0)) self.detachPort(driver, port);
         if (connected and self.port_slot[port] == 0) self.attachPort(driver, port) catch {};
     }
 
@@ -277,6 +287,9 @@ pub const UsbCoreManager = struct {
                 }
             }
             for (1..xhci.MaxSlots + 1) |s| {
+                if (self.slots[s].lost) self.attachAgain(driver, @intCast(s));
+            }
+            for (1..xhci.MaxSlots + 1) |s| {
                 const t = &self.slots[s];
                 if (!t.hub_pending) continue;
                 t.hub_pending = false;
@@ -292,8 +305,28 @@ pub const UsbCoreManager = struct {
         }
     }
 
+    fn isInput(i: *const InterfaceDriverInstance) bool {
+        return i.* == .keyboard or i.* == .mouse or i.* == .gamepad;
+    }
+
+    /// A device that stopped answering (it reset itself, say):
+    /// its port reset, and enumerated anew
+    fn attachAgain(self: *UsbCoreManager, driver: *xhci.XhciDriver, slot: u8) void {
+        const t = &self.slots[slot];
+        const port = t.port;
+        const hub = t.parent_slot;
+        const hub_port = t.parent_port;
+        if (hub != 0) {
+            self.detachSlot(driver, slot);
+            self.attachHubPort(driver, hub, hub_port) catch {};
+        } else {
+            self.detachPort(driver, port);
+            self.attachPort(driver, port) catch {};
+        }
+    }
+
     /// Whether processTopology has work: a root port or a hub
-    /// reported a change. Doesn't wait.
+    /// reported a change, a device failed. Doesn't wait.
     pub fn topologyPending(self: *const UsbCoreManager, driver: *const xhci.XhciDriver) bool {
         var port: u8 = 1;
         while (port <= driver.max_ports) : (port += 1) {
@@ -301,6 +334,11 @@ pub const UsbCoreManager = struct {
         }
         for (1..xhci.MaxSlots + 1) |s| {
             const t = &self.slots[s];
+            if (t.lost) return true;
+            for (0..t.interface_count) |i| {
+                const dci = t.endpoint_dci[i];
+                if (dci != 0 and isInput(&t.interfaces[i]) and driver.inputFailed(@intCast(s), dci)) return true;
+            }
             if (t.hub_ports == 0) continue;
             if (t.hub_pending) return true;
             for (0..t.interface_count) |i| {
@@ -747,16 +785,19 @@ pub const UsbCoreManager = struct {
                 if (dci == 0) continue;
                 switch (t.interfaces[i]) {
                     .keyboard => |*k| while (driver.takeInputEvent(slot, dci)) {
+                        t.errors = 0;
                         k.on_key_event = on_key_event;
                         k.processInterruptPacket();
                         k.queueInterruptTransfer(driver) catch {};
                     },
                     .mouse => |*m| while (driver.takeInputEvent(slot, dci)) {
+                        t.errors = 0;
                         m.on_zdos_mouse = on_mouse;
                         m.processInterruptPacket();
                         m.queueInterruptTransfer(driver) catch {};
                     },
                     .gamepad => |*g| while (driver.takeInputEvent(slot, dci)) {
+                        t.errors = 0;
                         g.processInterruptPacket();
                         g.queueInterruptTransfer(driver) catch {};
                     },
@@ -795,8 +836,21 @@ pub const UsbCoreManager = struct {
         var i: usize = 0;
         while (i < tracker.interface_count) : (i += 1) {
             if (tracker.endpoint_dci[i] != dci) continue;
-            if (!ok) {
-                driver.recoverEndpoint(slot_id, dci) catch continue;
+            const input = isInput(&tracker.interfaces[i]);
+            if (ok) {
+                tracker.errors = 0;
+            } else {
+                if (input) {
+                    tracker.errors +|= 1;
+                    if (tracker.errors >= max_errors) tracker.lost = true;
+                    if (tracker.lost) continue;
+                }
+                driver.recoverEndpoint(slot_id, dci) catch {
+                    if (input) tracker.lost = true;
+                    continue;
+                };
+                // a stall is the device's too:
+                if (input and code == 6) driver.executeControlTransfer(slot_id, 0x02, 0x01, 0, tracker.endpoint_addresses[i], null, 0) catch {};
             }
             switch (tracker.interfaces[i]) {
                 .keyboard => |*k_drv| {
@@ -936,8 +990,9 @@ pub const UsbCoreManager = struct {
         if (change & 0x10 != 0) self.hubClearPortFeature(driver, hub_slot, port, hub_c_port_reset) catch {};
 
         const connected = status & 0x01 != 0;
+        const disabled = change & 0x02 != 0 and status & 0x02 == 0;
         const child = self.childAt(hub_slot, port);
-        if (child != 0 and (!connected or change & 0x01 != 0)) self.detachSlot(driver, child);
+        if (child != 0 and (!connected or disabled or change & 0x01 != 0)) self.detachSlot(driver, child);
         if (connected and self.childAt(hub_slot, port) == 0) self.attachHubPort(driver, hub_slot, port) catch {};
     }
 

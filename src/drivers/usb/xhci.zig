@@ -809,8 +809,8 @@ pub const XhciDriver = struct {
     }
 
     /// A completed transfer of this endpoint, taken if it succeeded
-    /// (the interrupt's input handling: an error is left for the
-    /// poll loop to recover from)
+    /// (the interrupt's input handling: an error is left for
+    /// poll and the hot-plug task to recover from)
     pub fn takeInputEvent(self: *XhciDriver, slot: u8, dci: u8) bool {
         const count = &self.irq_count[slot][dci];
         if (count.* == 0) return false;
@@ -819,6 +819,12 @@ pub const XhciDriver = struct {
         count.* -= 1;
         if (count.* == 0) self.irq_mask[slot] &= ~(@as(u32, 1) << @as(u5, @intCast(dci)));
         return true;
+    }
+
+    /// Whether takeInputEvent left an error of this endpoint
+    pub fn inputFailed(self: *const XhciDriver, slot: u8, dci: u8) bool {
+        const code = self.irq_code[slot][dci];
+        return self.irq_count[slot][dci] > 0 and code != 1 and code != 13;
     }
 
     /// Compatibility wrapper: drain events, then let the core

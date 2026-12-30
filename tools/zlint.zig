@@ -1,5 +1,5 @@
 // zlint: source checks Zig doesn't make (tests/lint/zlint-tests.py)
-//   zig run tools/zlint.zig -- [FOLDER|FILE...]  (src libs apps games)
+//   zig run tools/zlint.zig -- [FOLDER|FILE...]  (src sys libs apps games)
 // Errors (exit code 1): a file's array copied whole on each use,
 // as Zig evaluates the array before the index or loops over its
 // value: array[f(x)] and for (array), also for (x.field) of a field
@@ -19,7 +19,7 @@ const Ast = std.zig.Ast;
 const min_copy = 64;
 const min_turns = 64;
 const min_param = 256;
-const default_roots = [_][]const u8{ "src", "libs", "apps", "games" };
+const default_roots = [_][]const u8{ "src", "sys", "libs", "apps", "games" };
 
 // Calls that don't belong where interrupts are off or a lock is held
 const slow_calls = [_][]const u8{

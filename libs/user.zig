@@ -34,7 +34,7 @@ comptime {
     w.checkExports(Api, @embedFile("user/exports.def"));
 }
 
-pub const zdos_file_version = [4]u8{ 0, 3, 2, 0 };
+pub const zdos_file_version = [4]u8{ 0, 3, 3, 0 };
 
 pub const cc = w.cc;
 const HWND = w.HWND;
@@ -118,7 +118,7 @@ fn SetProcessDPIAware() callconv(cc) BOOL {
     made_aware = true;
     if (unaware and ready) info = client.info() catch info;
     unaware = false;
-    tellScreen();
+    if (ready) tellScreen();
     return 1;
 }
 
@@ -218,9 +218,9 @@ pub fn ensure() bool {
     return true;
 }
 
-// GDI's HORZRES and VERTRES: the screen as this program sees it
+// For GDI: the screen as this program sees it
 fn tellScreen() void {
-    gdi_t.zdos_gdi_screen(info.width, info.height);
+    gdi_t.zdos_gdi_screen(info.width, info.height, info.dpi);
 }
 
 // WM_SETTINGCHANGE's text for a theme change (as Windows' colours')
@@ -2558,7 +2558,6 @@ fn settingsChanged(light: bool, dpi: u32) void {
     const old = info;
     applyTheme(light);
     info = client.info() catch info;
-    tellScreen();
     const resized = info.width != old.width or info.height != old.height;
     const size = @as(usize, @intCast(info.height)) << 16 | @as(usize, @intCast(info.width));
     // the program's own cursor at the new scale:
@@ -2567,6 +2566,7 @@ fn settingsChanged(light: bool, dpi: u32) void {
         picture_now = 0;
     }
     if (unaware) info.dpi = 96;
+    tellScreen();
     pointerChanged();
     for (slots.items) |s_| {
         const x = s_ orelse continue;

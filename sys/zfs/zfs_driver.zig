@@ -673,8 +673,15 @@ pub fn close(f: *File) Error!void {
             result = flushed;
         } else |_| {}
     }
-    share.release(v, f.object_id, f.writable);
     f.in_use = false;
+    if (share.release(v, f.object_id, f.writable) and v.writable) {
+        if (result) |_| {
+            result = ops.freeDeleted(v, f.object_id);
+            if (result) |_| {
+                result = changeDone(v);
+            } else |_| {}
+        } else |_| {}
+    }
     f.writable = false;
     return result;
 }

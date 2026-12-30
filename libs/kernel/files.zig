@@ -34,6 +34,7 @@ const CREATE_ALWAYS = 2;
 const OPEN_EXISTING = 3;
 const OPEN_ALWAYS = 4;
 const TRUNCATE_EXISTING = 5;
+const FILE_SHARE_DELETE: DWORD = 0x4;
 const FILE_FLAG_BACKUP_SEMANTICS: DWORD = 0x02000000;
 const FILE_FLAG_DELETE_ON_CLOSE: DWORD = 0x04000000;
 pub const ATTR_DIRECTORY: DWORD = 0x10;
@@ -217,6 +218,17 @@ fn open(path: []const u8, access: DWORD, disposition: DWORD, flags: DWORD) HANDL
     return done(f, disposition, there);
 }
 
+// Not opened for sharing its deletion: DeleteFile and MoveFile refuse it
+fn shared(h: HANDLE, share: DWORD) HANDLE {
+    if (h == kern.invalid or isStd(h) or share & FILE_SHARE_DELETE != 0) return h;
+    const e = kern.GetLastError();
+    if (kern.get(File, h, .file)) |f| {
+        if (f.fd >= 0 and !f.com) _ = F().guard(f.fd);
+    }
+    kern.setError(e);
+    return h;
+}
+
 fn done(f: *File, disposition: DWORD, there: bool) HANDLE {
     const h = kern.newHandle(.file, f, closeFile);
     if (h == 0) return kern.invalid;
@@ -231,22 +243,22 @@ fn parentExists(path: []const u8) bool {
     return exists(path[0..cut], null);
 }
 
-pub fn CreateFileW(name: CW, access: DWORD, _: DWORD, _: SA, disposition: DWORD, flags: DWORD, _: HANDLE) callconv(cc) HANDLE {
+pub fn CreateFileW(name: CW, access: DWORD, share: DWORD, _: SA, disposition: DWORD, flags: DWORD, _: HANDLE) callconv(cc) HANDLE {
     var buf: [kern.max_path]u8 = undefined;
     const path = kern.pathW(name, &buf) orelse {
         kern.setError(E.INVALID_PARAMETER);
         return kern.invalid;
     };
-    return open(path, access, disposition, flags);
+    return shared(open(path, access, disposition, flags), share);
 }
 
-pub fn CreateFileA(name: CA, access: DWORD, _: DWORD, _: SA, disposition: DWORD, flags: DWORD, _: HANDLE) callconv(cc) HANDLE {
+pub fn CreateFileA(name: CA, access: DWORD, share: DWORD, _: SA, disposition: DWORD, flags: DWORD, _: HANDLE) callconv(cc) HANDLE {
     var buf: [kern.max_path]u8 = undefined;
     const path = kern.pathA(name, &buf) orelse {
         kern.setError(E.INVALID_PARAMETER);
         return kern.invalid;
     };
-    return open(path, access, disposition, flags);
+    return shared(open(path, access, disposition, flags), share);
 }
 
 // READING, WRITING, WHERE
@@ -549,6 +561,7 @@ pub fn SetFileAttributesA(name: CA, attrs: DWORD) callconv(cc) BOOL {
 }
 
 fn delete(path: []const u8) BOOL {
+    if (F().guarded(path.ptr, path.len)) return kern.failWith(E.SHARING_VIOLATION);
     return if (F().delete_file(path.ptr, path.len)) 1 else kern.fail();
 }
 
@@ -568,7 +581,7 @@ fn copy(from: []const u8, to: []const u8, fail_if_exists: bool) BOOL {
         if (fail_if_exists) return kern.failWith(E.FILE_EXISTS);
         if (is_dir) return kern.failWith(E.ACCESS_DENIED);
         // ZDOS's copy refuses an existing target:
-        if (!F().delete_file(to.ptr, to.len)) return kern.fail();
+        if (delete(to) == 0) return 0;
     }
     return if (F().copy(from.ptr, from.len, to.ptr, to.len)) 1 else kern.fail();
 }
@@ -608,8 +621,9 @@ fn move(from: []const u8, to_in: ?[]const u8, flags: DWORD) BOOL {
     var is_dir = false;
     if (exists(to, &is_dir) and !std.ascii.eqlIgnoreCase(from, to)) {
         if (flags & MOVEFILE_REPLACE_EXISTING == 0 or is_dir) return kern.failWith(E.ALREADY_EXISTS);
-        if (!F().delete_file(to.ptr, to.len)) return kern.fail();
+        if (delete(to) == 0) return 0;
     }
+    if (F().guarded(from.ptr, from.len)) return kern.failWith(E.SHARING_VIOLATION);
     if (F().move(from.ptr, from.len, to.ptr, to.len)) return 1;
     if (flags & MOVEFILE_COPY_ALLOWED == 0) return kern.fail();
     // another drive: copied, then deleted:

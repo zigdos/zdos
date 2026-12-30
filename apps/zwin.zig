@@ -58,7 +58,7 @@ const Win = struct {
     // Op.shape's: the parts of the frame shown (screen pixels), from
     // its top left; null: all of it
     shape: ?[]Rect = null,
-    // Op.layered's: zwin.Layer flags (0: opaque), alpha, colour key
+    // Op.layered's: zwin.Layer flags (0: opaque), alpha, color key
     layer_flags: u32 = 0,
     alpha: u8 = 255,
     key: u32 = 0,
@@ -228,6 +228,7 @@ fn run(args: []const u8) !void {
     try display.claim();
     zdos.setCtrlC(true);
     s.dpi = scaleSetting();
+    if (std.mem.trim(u8, args, " ").len > 0) userLook();
     const info = try gfx.screen();
     screen = try gdi.Surface.alloc(a, @intCast(info.width), @intCast(info.height));
     dirty = gdi.Region.init(a);
@@ -338,12 +339,41 @@ fn lockScreen() void {
 fn scaleSetting() u32 {
     var buf: [16]u8 = undefined;
     const v = zdos.getVar("GUISCALE", &buf) orelse return 96;
-    const f = std.fmt.parseFloat(f32, v) catch return 96;
-    const want: u32 = @intFromFloat(@round(f * 96));
+    return dpiOf(v) orelse 96;
+}
+
+fn dpiOf(v: []const u8) ?u32 {
+    const f = std.fmt.parseFloat(f32, v) catch return null;
     for (gdi.dpis) |d| {
-        if (d == want) return d;
+        if (@round(f * 96) == @as(f32, @floatFromInt(d))) return d;
     }
-    return 96;
+    return null;
+}
+
+// Programs without EXPLORER: the user's theme and scale, from the
+// [options] of EXPLORER.CFG
+fn userLook() void {
+    var home_buf: [300]u8 = undefined;
+    var path_buf: [320]u8 = undefined;
+    const home = std.mem.trimRight(u8, zdos.getVar("HOME", &home_buf) orelse return, "\\");
+    const path = std.fmt.bufPrint(&path_buf, "{s}\\EXPLORER.CFG", .{home}) catch return;
+    const f = zdos.open(path, .read) catch return;
+    defer f.close();
+    var text: [8192]u8 = undefined;
+    const n = f.read(&text) catch return;
+    var in_options = false;
+    var lines = std.mem.tokenizeAny(u8, text[0..n], "\r\n");
+    while (lines.next()) |raw| {
+        const line = std.mem.trim(u8, raw, " \t");
+        if (line.len > 0 and line[0] == '[') in_options = std.ascii.eqlIgnoreCase(line, "[options]");
+        const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        if (!in_options) continue;
+        const key = std.mem.trim(u8, line[0..eq], " ");
+        const val = std.mem.trim(u8, line[eq + 1 ..], " ");
+        if (std.ascii.eqlIgnoreCase(key, "scale")) s.dpi = dpiOf(val) orelse s.dpi;
+        if (std.ascii.eqlIgnoreCase(key, "theme")) light = std.ascii.eqlIgnoreCase(val, "light");
+    }
+    if (light) t = &gdi.light;
 }
 
 fn startPrograms(args: []const u8) void {
@@ -710,7 +740,7 @@ fn composeDirty() void {
 }
 
 // A see-through window's client area over what is below it: its
-// pixels' alpha (premultiplied), the window's alpha, the colour key
+// pixels' alpha (premultiplied), the window's alpha, the color key
 fn blendClient(w: *Win, region: *const gdi.Region) void {
     const cr = clientOf(w);
     const pixel = w.layer_flags & zwin.Layer.pixel_alpha != 0;
@@ -1870,7 +1900,7 @@ fn keys() bool {
         const was = mods;
         mods = after(e);
         // a drag's: Esc ends it, Ctrl, Shift, Alt change it; the
-        // releases still go out (no key held for ever):
+        // releases still go out (no key held forever):
         if (dnd != null) {
             if (e.pressed and e.code == 0x01) dndEnd(false) else if (mods != was) dndMoved();
             if (e.pressed) continue;
@@ -1895,7 +1925,7 @@ fn keys() bool {
             if (lets_go or !held_mods) closeSwitcher(true);
             if (e.pressed and e.code == 0x01) closeSwitcher(false);
             // releases still go out, to the window chosen (no key
-            // held for ever); a held Tab's repeats don't step on:
+            // held forever); a held Tab's repeats don't step on:
             if (e.pressed and (e.code != 0x0F or e.repeat or !switching)) continue;
         }
         if (e.pressed) {

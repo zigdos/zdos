@@ -81,7 +81,7 @@ fn load(in: []const u8, head: elf.Elf64_Ehdr) []const u8 {
         @memcpy(image[start..end], in[@intCast(s.sh_offset)..][0..@intCast(s.sh_size)]);
     }
     var last: usize = page;
-    for (parts) |p| {
+    for (&parts) |p| {
         if (p.end == 0) fail("elf2efi: no {s}", .{p.name});
         if (p.start % page != 0 or p.start < last) fail("elf2efi: {s} at 0x{x}: not on pages of its own", .{ p.name, p.start });
         last = p.end;
@@ -132,14 +132,14 @@ fn peFile(entry: u32, reloc: []const u8) []const u8 {
     const count = parts.len + 1;
 
     var offsets: [count]usize = undefined;
-    for (parts, 0..) |p, i| offsets[i] = add(&out, image[p.start..p.filled]);
+    for (&parts, 0..) |p, i| offsets[i] = add(&out, image[p.start..p.filled]);
     offsets[count - 1] = add(&out, reloc);
 
     var stream = std.io.fixedBufferStream(out.items[0..header_size]);
     const w = stream.writer();
     header(w, entry, reloc_at, reloc.len, image_end) catch fail("elf2efi: no room for the headers", .{});
     std.debug.assert(stream.pos == sections_at);
-    for (parts, 0..) |p, i| {
+    for (&parts, 0..) |p, i| {
         section(w, p.name, p.flags, p.start, p.end - p.start, offsets[i], p.filled - p.start) catch fail("elf2efi: no room for the headers", .{});
     }
     // Read only, and not needed once loaded (discardable):

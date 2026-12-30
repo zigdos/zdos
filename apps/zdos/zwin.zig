@@ -74,7 +74,7 @@ pub const Op = struct {
     // Drawing and the pointer's clicks keep inside them
     pub const shape: u32 = 27;
     // A see-through window (Win32's layered ones): flags Layer's (0:
-    // opaque), x its alpha (0-255), y the colour key (0x00RRGGBB);
+    // opaque), x its alpha (0-255), y the color key (0x00RRGGBB);
     // see-through pixels take no clicks
     pub const layered: u32 = 28;
     // The whole picture as a texture of the first GPU: x the handle
@@ -133,7 +133,7 @@ pub const Layer = struct {
     // UpdateLayeredWindow with AC_SRC_ALPHA)
     pub const pixel_alpha: u32 = 1;
     pub const alpha: u32 = 2; // the whole window's alpha: x
-    pub const color_key: u32 = 4; // the pixels of colour y left out
+    pub const color_key: u32 = 4; // the pixels of color y left out
 };
 
 pub const Drop = struct {
@@ -238,7 +238,7 @@ pub const EventKind = struct {
     pub const drag_over: u32 = 49;
     pub const drag_leave: u32 = 50;
     pub const drag_drop: u32 = 51;
-    // To the source: a the effect taken (0: none, cancelled)
+    // To the source: a the effect taken (0: none, canceled)
     pub const drag_end: u32 = 52;
     // To the source: a the target's answer now, b mods
     pub const drag_effect: u32 = 53;

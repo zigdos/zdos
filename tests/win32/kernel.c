@@ -38,7 +38,19 @@ static const char *files(void) {
     memset(s, 0, sizeof s);
     CHECK(ReadFile(f, s, sizeof s, &n, NULL) && n == 11 && strcmp(s, "hello WORLD") == 0, "read back: %s", s);
     CHECK(ReadFile(f, s, sizeof s, &n, NULL) && n == 0, "ReadFile at the end");
-    /* (sharing modes not checked: ZDOS's files have none) */
+    snprintf(b, sizeof b, "%s\\moved.txt", dir);
+    CHECK(!DeleteFileA(a) && GetLastError() == ERROR_SHARING_VIOLATION, "an open file deleted: %lu", GetLastError());
+    CHECK(!MoveFileA(a, b) && GetLastError() == ERROR_SHARING_VIOLATION, "an open file moved: %lu", GetLastError());
+    CloseHandle(f);
+    /* opened to share its deletion: renamed and deleted, still read */
+    CHECK(CopyFileA(a, b, FALSE), "CopyFileA");
+    f = CreateFileA(b, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    char c[MAX_PATH];
+    snprintf(c, sizeof c, "%s\\again.txt", dir);
+    CHECK(MoveFileA(b, c), "MoveFileA of a shared file: %lu", GetLastError());
+    CHECK(DeleteFileA(c), "DeleteFileA of a shared file: %lu", GetLastError());
+    memset(s, 0, sizeof s);
+    CHECK(ReadFile(f, s, sizeof s, &n, NULL) && n == 11 && strcmp(s, "hello WORLD") == 0, "read after deleting: %s", s);
     CloseHandle(f);
     CHECK(CreateFileA(a, GENERIC_READ, 0, NULL, CREATE_NEW, 0, NULL) == INVALID_HANDLE_VALUE &&
               GetLastError() == ERROR_FILE_EXISTS,

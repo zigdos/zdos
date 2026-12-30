@@ -24,7 +24,7 @@ comptime {
     w.checkExports(Api, @embedFile("comctl/exports.def"));
 }
 
-pub const zdos_file_version = [4]u8{ 0, 2, 0, 0 };
+pub const zdos_file_version = [4]u8{ 0, 2, 1, 0 };
 
 pub const cc = w.cc;
 const HWND = w.HWND;

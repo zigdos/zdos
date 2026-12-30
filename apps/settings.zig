@@ -22,7 +22,7 @@ comptime {
     _ = zdos;
 }
 
-pub const zdos_file_version = [4]u8{ 0, 5, 1, 0 };
+pub const zdos_file_version = [4]u8{ 0, 5, 2, 0 };
 
 pub const zdos_program_flags = zdos.ProgramFlags{ .kind = .gui, .dpi = .aware };
 pub const zdos_api_version: u32 = 2;
@@ -163,7 +163,11 @@ pub fn readFile(path: []const u8, buf: []u8) ?[]u8 {
 pub fn setLook(light: bool, dpi: u32) ?[]const u8 {
     config.light = light;
     config.scale = @as(f32, @floatFromInt(dpi)) / 96;
-    return config.save();
+    const saved = config.isSaved(0) and config.isSaved(1);
+    if (config.save()) |err| return err;
+    // saved before, but not what the screen shows:
+    if (saved and (light != (t == &gdi.light) or dpi != s.dpi)) client.setLook(light, dpi) catch {};
+    return null;
 }
 
 // EXPLORER's answer to text, into out; null: no EXPLORER listening.
@@ -265,6 +269,12 @@ pub const config = struct {
 
     fn remember() void {
         for (0..keys.len) |k| sent_len[k] = line(k, &sent[k]).len;
+    }
+
+    // Whether key k is as last loaded or saved
+    fn isSaved(k: usize) bool {
+        var b: [320]u8 = undefined;
+        return std.mem.eql(u8, line(k, &b), sent[k][0..sent_len[k]]);
     }
 
     fn parse(text: []const u8, options_only: bool) void {

@@ -128,7 +128,8 @@ def main():
         return finish(results)
     gen = out["gen"]
     result("gen", in_order(gen, ["== create", "hello", "== append", "hello", "world", "== overwrite", "over",
-                                 "== dirs", "== big", "BIGSAME", "short", "== delete", "gen done"]),
+                                 "== dirs", "== big", "BIGSAME", "short", "== delete", "== open", "kept", "one", "two",
+                                 "gen done"]),
            "made, appended, overwritten, renamed, moved, copied, deleted", gen.strip()[-300:])
     tail = gen[gen.find("== delete"):]
     result("deleted", "hello.txt still listed" if "hello.txt" in tail else None, "hello.txt gone", tail.strip())
