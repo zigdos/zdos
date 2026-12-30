@@ -2,7 +2,7 @@
 # Tests ZDOS's ext2 driver (BIOS edition) against e2fsprogs;
 # ext2-tests.py runs it all unattended.
 #   ext2-tests.sh make | run | check | fsck
-# In ZDOS: cd /E:/ ; fstest.sh F:   (E: ext2 ZTEST, F: the FAT ZFAT)
+# In ZDOS: cd /D:/ ; fstest.sh E:   (D: ext2 ZTEST, E: the FAT ZFAT)
 # BLOCK=1024 ... 65536 picks the block size (default 1024: deeper maps).
 # BIG=1: sparse files past 2, 4, 16 and 18 GiB on ext2big.img; run
 # bigfiles.sh in the root of each ZBIG volume.
@@ -47,7 +47,7 @@ need() {
 # Runs in ZDOS's ash, from the root of the ext2 volume:
 write_fstest() {
     cat >"$1" <<'EOF'
-# ZDOS ext2 driver test: cd /E:/ ; fstest.sh F:
+# ZDOS ext2 driver test: cd /D:/ ; fstest.sh E:
 log=fstest.log
 # The steps change the disk: a second run would fail:
 if [ -e $log ]; then
@@ -160,7 +160,7 @@ step "chown of a missing file refused" fail $?
 fat=${1:-}
 if [ -z "$fat" ]; then fat=$(DRIVES | grep ZFAT | awk '{ print $1 }'); fi
 if [ -z "$fat" ]; then
-    step "FAT drive ZFAT found (give it: fstest.sh F:)" ok 1
+    step "FAT drive ZFAT found (give it: fstest.sh E:)" ok 1
 else
     chmod 444 /$fat/ro.txt
     step "FAT: chmod 444 sets read-only" ok $?

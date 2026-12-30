@@ -36,11 +36,10 @@ fi
 [ -f "$dir/OVMF_VARS.fd" ] || cp "$vars" "$dir/OVMF_VARS.fd"
 
 test_disks=()
-if [ -f "$dir/sata.img" ]; then
-    test_disks+=(-drive "file=$dir/sata.img,if=none,id=sata0,format=raw" -device ide-hd,drive=sata0,bus=ide.0)
-fi
-if [ -f "$dir/usb.img" ]; then
-    test_disks+=(-drive "file=$dir/usb.img,if=none,id=usb0,format=raw" -device usb-storage,drive=usb0)
+if [ -n "${ZDOS_TEST_DISKS:-}" ]; then
+    [ -d "$here/build/test-disks" ] || { echo "build/test-disks missing: run zig build test-disks first"; exit 1; }
+    test_disks+=(-drive "file=$here/build/test-disks/gpt.img,if=none,id=sata0,format=raw" -device ide-hd,drive=sata0,bus=ide.0)
+    test_disks+=(-drive "file=$here/build/test-disks/usb.img,if=none,id=usb0,format=raw" -device usb-storage,drive=usb0)
 fi
 
 # KVM (Linux) or HVF (macOS), else emulation. ZDOS_ACCEL=tcg|kvm|hvf picks one.

@@ -46,8 +46,9 @@ else
 fi
 
 test_disks=()
-if [ -f "$dir/data.img" ]; then
-    test_disks+=(-drive "file=$dir/data.img,if=none,id=data,format=raw" -device virtio-blk-pci,drive=data)
+if [ -n "${ZDOS_TEST_DISKS:-}" ]; then
+    [ -d "$here/build/test-disks" ] || { echo "build/test-disks missing: run zig build test-disks first"; exit 1; }
+    test_disks+=(-drive "file=$here/build/test-disks/gpt.img,if=none,id=data,format=raw" -device virtio-blk-pci,drive=data)
 fi
 
 # KVM (Linux) or HVF (macOS), else emulation. ZDOS_ACCEL=tcg|kvm|hvf picks one.

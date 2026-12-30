@@ -3,14 +3,15 @@
 # file systems aren't checked: ZDOS boots from FAT; C: may be FAT or
 # Minix.
 #   ./install.sh BOOT_PARTITION [C_PARTITION]            (a release folder)
-#   ./install.sh STICK BOOT_PARTITION [C_PARTITION]      (the sources,
-#       after zig build usb-STICK)
+#   ./install.sh STICK BOOT_PARTITION [C_PARTITION]      (the ZDOS
+#       folder, after zig build)
 # Sticks: metal-x86_64, metal-rpi4u, metal-riscv64, uefi-x86_64,
 # uefi-rpi4u, uefi-riscv64.
 # C: on a second partition, not FAT: its files are made root's, so
 # run it as root.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
+files=
 sticks="metal-x86_64 metal-rpi4u metal-riscv64 uefi-x86_64 uefi-rpi4u uefi-riscv64"
 
 # FILES TO COPY
@@ -31,18 +32,12 @@ if [ -d "$here/files" ]; then
 else
     edition=$1
     case " $sticks " in *" $edition "*) shift ;; *) echo "Usage: $0 metal-x86_64|metal-rpi4u|metal-riscv64|uefi-x86_64|uefi-rpi4u|uefi-riscv64 <folder where the stick or card is mounted> [<folder of drive C:>]"; exit 1 ;; esac
-    files=$here/build/usb-$edition/files
     case $edition in
-        metal-x86_64) built=metal-x86_64/BOOTX64.EFI ;;
-        metal-rpi4u) built=metal-arm64/BOOTAA64.EFI ;;
-        metal-riscv64) built=metal-riscv64/BOOTRISCV64.EFI ;;
-        uefi-x86_64) built=uefi-x86_64/BOOTX64.EFI ;;
-        uefi-rpi4u) built=uefi-arm64/BOOTAA64.EFI ;;
-        uefi-riscv64) built=uefi-riscv64/BOOTRISCV64.EFI ;;
+        metal-rpi4u) built=metal-arm64 ;;
+        uefi-rpi4u) built=uefi-arm64 ;;
+        *) built=$edition ;;
     esac
-    boot=$files/EFI/BOOT/${built##*/}
-    [ -f "$boot" ] || { echo "build/usb-$edition missing: run zig build usb-$edition first"; exit 1; }
-    [ ! "$here/build/$built" -nt "$boot" ] || { echo "build/usb-$edition is older than the build: run zig build usb-$edition"; exit 1; }
+    [ -f "$here/build/$built/files.txt" ] || { echo "build/$built/files.txt missing: run zig build first"; exit 1; }
 fi
 
 # TARGETS
@@ -73,58 +68,76 @@ if [ "$SYSTEM" != "$DEST" ] && [ "$(uname)" != Darwin ]; then
     [ -z "$unix_c" ] || [ "$(id -u)" = 0 ] || { echo "Drive C: not on FAT: run it as root (sudo), its files must be root's"; exit 1; }
 fi
 
+# What goes where, a line each: /its/place<TAB>file (none: a folder)
+places() {
+    if [ -n "$files" ]; then
+        (cd "$files" && find . -type d | sed '1d; s/^\.//; s/$/	/' && find -L . -type f) | awk -v root="$files" '
+            /^\.\// { print substr($0, 2) "\t" root substr($0, 2); next } { print }'
+    else
+        awk -F'\t' -v here="$here/" '$2 != "" && $2 !~ /^\// { $2 = here $2 } { print $1 "\t" $2 }' "$here/build/$built/files.txt"
+    fi
+}
+if [ -z "$files" ]; then
+    case $edition in *rpi4u) places | grep -q '^/RPI_EFI\.fd' || { echo "No Raspberry Pi 4 firmware: see docs/ARM64.md, then run zig build"; exit 1; } ;; esac
+fi
+
 # Drive C: folders; the rest is for the firmware (\EFI, the Pi's files)
 system_dirs="APPS GAMES PROGRAMS LIBS SYSTEM DATA SCRIPTS TEMP DOCS CONF"
 
 # COPYING
-# The files of files/ not there yet (or changed, by size and time),
-# one at a time, else files written together interleave their
-# clusters. The last close of a file (on FAT mounted with "flush", as
-# desktops do, a 0.1 s wait) is left to a sleep that holds it too.
-# copy <target> <top folder or file of files/...>
+# size<TAB>time<TAB>name of the files named on standard input
+if stat -c %s / >/dev/null 2>&1; then
+    stats() { tr '\n' '\0' | xargs -0 stat -L -c '%s	%Y	%n' 2>/dev/null || true; }
+else
+    stats() { tr '\n' '\0' | xargs -0 stat -L -f '%z	%m	%N' 2>/dev/null || true; }
+fi
+
+# Straight from where they are, those not there yet or changed (by size
+# and time, to 2 s on FAT). One at a time, else files written together
+# interleave their clusters. The last close of a file (on FAT mounted
+# with "flush", as desktops do, a 0.1 s wait) is left to a sleep that
+# holds it too.
+# copy <target> <boot, system, or all>
 copy() {
-    local to=$1 list total n=0 f top
-    shift
-    list=$(mktemp)
-    for top in "$@"; do
-        if command -v rsync >/dev/null; then
-            # times to 2 s on FAT:
-            (cd "$files" && rsync -rt --modify-window=1 --dry-run --out-format='%n' "$top" "$to/") | grep -v '/$' >> "$list" || true
-        else
-            (cd "$files" && find "$top" -type f) >> "$list"
-        fi
-        (cd "$files" && find "$top" -type d) | while IFS= read -r f; do mkdir -p "$to/$f"; done
+    local dest=$1 list todo=() line to from n=0
+    list=$(places | awk -F'\t' -v part="$2" -v dirs=" $system_dirs " -v dest="$dest" '
+        { split($1, p, "/"); c = index(dirs, " " p[2] " ") > 0 }
+        part == "all" || c == (part == "system") { print dest $0 }')
+    awk -F'\t' '{ d = $1; if ($2 != "") sub("/[^/]*$", "", d) } !seen[d]++ { print d }' <<< "$list" | tr '\n' '\0' | xargs -0 mkdir -p
+    while IFS= read -r line; do
+        todo+=("$line")
+    done < <(awk -F'\t' '
+        FILENAME == ARGV[1] { size[$3] = $1; time[$3] = $2; next }
+        $2 == "" { next }
+        !($2 in size) { print "missing\t" $2; next }
+        { d = time[$1] - time[$2] }
+        !($1 in size) || size[$1] != size[$2] || d > 2 || d < -2 { print }' \
+        <(awk -F'\t' '$2 != "" { print $1; print $2 }' <<< "$list" | stats) <(cat <<< "$list"))
+    for line in "${todo[@]}"; do
+        [ "${line%%$'\t'*}" != missing ] || { echo "${line#*$'\t'} missing: run zig build"; exit 1; }
     done
-    total=$(wc -l < "$list" | tr -d ' ')
-    echo "Copying to $to ..."
-    while IFS= read -r f; do
-        exec 3> "$to/$f"
-        cat "$files/$f" >&3
+    echo "Copying to $dest ..."
+    for line in "${todo[@]}"; do
+        to=${line%%$'\t'*} from=${line#*$'\t'}
+        exec 3> "$to"
+        cat "$from" >&3
         sleep 1 &
         exec 3>&-
-        touch -c -r "$files/$f" "$to/$f" # -c: not opened, no wait
+        touch -c -r "$from" "$to" # -c: not opened, no wait
         n=$((n + 1))
-        printf '\r  %d of %d files' $n $total
-    done < "$list"
+        printf '\r  %d of %d files' $n ${#todo[@]}
+    done
     wait
-    printf '\r  %d of %d files copied\n' $total $total
-    rm -f "$list"
+    printf '\r  %d of %d files copied\n' $n ${#todo[@]}
 }
 
-if [ "$SYSTEM" = "$DEST" ]; then echo "Installing to $DEST ..."; else echo "Installing to $DEST, drive C: to $SYSTEM ..."; fi
-boot_tops=() system_tops=()
-for f in "$files"/*; do
-    f=${f##*/}
-    case " $system_dirs " in
-        *" $f "*) system_tops+=("$f") ;;
-        *) boot_tops+=("$f") ;;
-    esac
-done
 if [ "$SYSTEM" = "$DEST" ]; then
-    copy "$DEST" "${boot_tops[@]}" "${system_tops[@]}"
+    echo "Installing to $DEST ..."
+    copy "$DEST" all
 else
-    copy "$DEST" "${boot_tops[@]}"
-    copy "$SYSTEM" "${system_tops[@]}"
+    echo "Installing to $DEST, drive C: to $SYSTEM ..."
+    copy "$DEST" boot
+    copy "$SYSTEM" system
 fi
 mkdir -p "$SYSTEM/TEMP" # TEMP= in SYSTEM.CFG; older release folders lack it
 if [ -n "$unix_c" ]; then

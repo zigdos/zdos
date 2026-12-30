@@ -66,7 +66,7 @@ pub fn qemu(arch: []const u8, dest: []const u8) void {
 
 // pftf/RPi4: beside the source folder, in $ZDOS_PORTS_SRC, or where
 // earlier builds kept a copy.
-pub fn rpi4() []const u8 {
+pub fn findRpi4() ?[]const u8 {
     var candidates = std.ArrayList([]const u8).init(files.gpa);
     candidates.append("../RPi4_UEFI_Firmware") catch unreachable;
     if (std.process.getEnvVarOwned(files.gpa, "ZDOS_PORTS_SRC")) |ports| {
@@ -74,5 +74,9 @@ pub fn rpi4() []const u8 {
     } else |_| {}
     candidates.append("build/rpi4u-arm64") catch unreachable;
     for (candidates.items) |dir| if (files.exists(fmt("{s}/RPI_EFI.fd", .{dir}))) return dir;
-    files.fail("the Raspberry Pi 4 UEFI firmware (RPI_EFI.fd) not found in ../RPi4_UEFI_Firmware, $ZDOS_PORTS_SRC/RPi4_UEFI_Firmware or build/rpi4u-arm64 (zig build dist -Drpi4-firmware=<folder>)", .{});
+    return null;
+}
+
+pub fn rpi4() []const u8 {
+    return findRpi4() orelse files.fail("the Raspberry Pi 4 UEFI firmware (RPI_EFI.fd) not found in ../RPi4_UEFI_Firmware, $ZDOS_PORTS_SRC/RPi4_UEFI_Firmware or build/rpi4u-arm64 (zig build dist -Drpi4-firmware=<folder>)", .{});
 }

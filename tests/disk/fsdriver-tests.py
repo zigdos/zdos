@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # File system drivers in .SYS files, on the BIOS edition
 # (its system drive is FAT, so a copy can lose a driver): the ext2
-# volume of data.img gets a letter once EXT2.SYS loads for it,
+# volume of mbr.img gets a letter once EXT2.SYS loads for it,
 # and is listed but unreadable on a system without the file.
 #   fsdriver-tests.py
 # Needs the BIOS edition and its data disk: zig build x86 test-disks.

@@ -25,8 +25,9 @@ other_disks=()
 if [ -f "$dir/floppy.img" ]; then
     other_disks+=(-drive "file=$dir/floppy.img,format=raw,if=floppy,index=0")
 fi
-if [ -f "$dir/data.img" ]; then
-    other_disks+=(-drive "file=$dir/data.img,format=raw,if=ide,index=1")
+if [ -n "${ZDOS_TEST_DISKS:-}" ]; then
+    [ -d "$here/build/test-disks" ] || { echo "build/test-disks missing: run zig build test-disks first"; exit 1; }
+    other_disks+=(-device ich9-ahci,id=ahci -drive "file=$here/build/test-disks/mbr.img,if=none,id=sata0,format=raw" -device ide-hd,drive=sata0,bus=ahci.0)
 fi
 
 # KVM (Linux) or HVF (macOS), else emulation. ZDOS_ACCEL=tcg|kvm|hvf picks one.

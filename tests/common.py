@@ -24,7 +24,7 @@ ROOT = os.path.normpath(os.path.join(HERE, ".."))
 BUILD = os.path.join(ROOT, "build")
 BIOS = os.path.join(BUILD, "bios-x86")
 SYSTEM_IMG = os.path.join(BIOS, "system.img")
-DATA_IMG = os.path.join(BIOS, "data.img")
+DATA_IMG = os.path.join(BUILD, "test-disks", "mbr.img")
 FLOPPY_IMG = os.path.join(BIOS, "floppy.img")
 MBR_BIN = os.path.join(BIOS, "mbr.bin")
 SECTOR = 512
@@ -361,9 +361,10 @@ def run(*args):
 # QEMU
 
 def qemu_args(sock, test=None, test_snapshot=False, system=SYSTEM_IMG, system_snapshot=True,
-              floppy=FLOPPY_IMG, floppy_snapshot=True, audio=SILENT):
-    # The data disk is always a snapshot. The system disk, floppy and test
-    # disk are written only when the case reads them back afterwards.
+              floppy=FLOPPY_IMG, floppy_snapshot=True, data=DATA_IMG, audio=SILENT):
+    # The data disk (None: without) is always a snapshot. The system
+    # disk, floppy, and test disk are written only when the case reads
+    # them back.
     # UEFI and metal: their own machine (BIOS's system disk and floppy
     # don't apply).
     if EDITION != "bios":
@@ -372,12 +373,13 @@ def qemu_args(sock, test=None, test_snapshot=False, system=SYSTEM_IMG, system_sn
         return ",snapshot=on" if on else ""
     args = [
         "qemu-system-i386", "-machine", "pc", "-accel", ACCEL, "-cpu", "pentium3", "-m", "256M",
-        "-drive", f"file={DATA_IMG},format=raw,if=ide,index=1,snapshot=on",
         "-drive", f"file={floppy},format=raw,if=floppy,index=0{snap(floppy_snapshot)}",
         "-vga", "std", "-display", "none", "-rtc", "base=localtime", "-net", "none",
         "-monitor", f"unix:{sock},server,nowait",
         "-drive", f"file={system},format=raw,if=ide,index=0{snap(system_snapshot)}",
     ]
+    if data is not None:
+        args += ["-drive", f"file={data},format=raw,if=ide,index=1,snapshot=on"]
     if test is not None:
         args += ["-drive", f"file={test},format=raw,if=ide,index=2{snap(test_snapshot)}"]
     return args + audio + ["-boot", "c"]

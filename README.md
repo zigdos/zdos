@@ -6,8 +6,7 @@ A real-time operating system in the spirit of DOS with GUI. For 64-bit PCs, and 
 ZDOS version 0.4 METAL
 
 Drives:
-  C:              minix      2048 MB
-  D:  DATA        ext2        128 MB
+  C:              minix     1,841 MB
 
 Type HELP for a list of commands
 
@@ -95,10 +94,8 @@ The RISC-V editions need `qemu-system-riscv edk2-riscv64` (Fedora) or `qemu-syst
 ```sh
 zig build               # all editions
 zig build uefi-x86_64   # one edition: uefi-x86_64, uefi-arm64, uefi-riscv64, x86 (BIOS); x86_64, arm64, riscv64: metal
-zig build test-disks    # only the extra disks for testing in QEMU, all editions
+zig build test-disks    # extra disks for testing in QEMU
 zig build test          # the Win32 libraries' tests on the host (no QEMU)
-zig build x86 -Dtest-disks    # an edition with its test disks
-zig build usb-metal-x86_64    # build/usb-metal-x86_64, for install.sh (also metal-rpi4u, metal-riscv64, uefi-x86_64, uefi-rpi4u, uefi-riscv64)
 ```
 The OS building does not include ports.
 To build all ports, download their code and set up [the environment](ports/README.md).
@@ -112,12 +109,16 @@ for b in ports/*/*/build.sh; do $b || { echo "FAILED: $b"; break; }; done # all 
 Each edition has its folder in `build/`: `uefi-x86_64`, `bios-x86`, `uefi-arm64`, `uefi-riscv64`, `metal-x86_64`, `metal-arm64`, `metal-riscv64` (the Raspberry Pi 4 uses the ARM64 one: [ARM64.md](docs/ARM64.md#raspberry-pi-4-also-pi-400-cm4)). In `build/uefi-x86_64/`:
 
 - `BOOTX64.EFI`: ZDOS itself, a UEFI application.
-- `system.img`: the system disk: the EFI System Partition (FAT32) with ZDOS (no letter) and the ZDOS partition, C:, a Minix V3 file system (UEFI and metal editions) or FAT32 (the BIOS edition). `disks.zig` formats it with `tools/disk/mkmfs3-host.zig` and fills it through ZDOS's own Minix driver (`tools/build/minix.zig`), so it needs no `mkfs.minix` or root; everything on it is root's, folders and programs mode 0755, other files 0644, `\TEMP` 1777 (see [Users](docs/USERS.md)).
-- `sata.img`, `usb.img`, made by `zig build test-disks`: a SATA disk with an empty ext2 partition (D:) and a hidden FAT one (no letter, like a Windows recovery partition), and a USB stick with one FAT16 partition. The run scripts attach them.
+- `system.img`: the system disk, 2,000,000,000 bytes (it fits on a Minix drive as a file): the EFI System Partition (FAT32) with ZDOS (no letter) and the ZDOS partition, C:, a Minix V3 file system (UEFI and metal editions) or FAT32 (the BIOS edition). `disks.zig` formats it with `tools/disk/mkmfs3-host.zig` and fills it through ZDOS's own Minix driver (`tools/build/minix.zig`), so it needs no `mkfs.minix` or root; everything on it is root's, folders and programs mode 0755, other files 0644, `\TEMP` 1777 (see [Users](docs/USERS.md)).
+
+`zig build test-disks` makes disks for testing file systems in `build/test-disks/`, the same for all editions:
+
+- `gpt.img` (UEFI and metal), `mbr.img` (BIOS): an empty ext2 partition (D:) and a hidden FAT one (no letter, like a Windows recovery partition).
+- `usb.img` (x86-64): a USB stick with one FAT16 partition.
 
 The disks are filled as follows. `\EFI\BOOT\BOOTX64.EFI`: ZDOS (on the EFI System Partition). Then drive C: is filled from build folders and the sources, wherever it is written: the system image, a stick (`install.sh`), a release's `files/`. It gets:
 - `\APPS`: ZDOS's programs from `build/<edition>/APPS/` (rebuilt every time) and the [ports](ports/README.md)' from `build/<edition>/APPS_3RD/` (kept).
-- `\GAMES`: from `build/<edition>/GAMES/` (kept).
+- `\GAMES`: from `build/<edition>/GAMES/` (kept), and the files of big games from `build/GAMES/`, the same for all editions (kept).
 - `\PROGRAMS`: from `build/<edition>/PROGRAMS/` (kept): programs with many their own files, each in a folder (Win32 and others).
 - `\LIBS`: libraries from `build/<edition>/LIBS/` and `LIBS_3RD/`.
 - `\DATA`: from `build/DATA/` and `data/`, the programs' data, the same for all editions (kept).
@@ -125,6 +126,21 @@ The disks are filled as follows. `\EFI\BOOT\BOOTX64.EFI`: ZDOS (on the EFI Syste
 - `\SCRIPTS`, `\CONF`: from `scripts/` (batch files, Python scripts) and `conf/` (`SYSTEM.CFG`).
 - `\TEMP`: empty, for temporary files (`TEMP=` in `SYSTEM.CFG`).
 - `\DOCS`: this `README.md` and `docs/` that contains system manuals and `COPYING` that holds related copyright notices and licenses.
+
+`./clean.sh` shows what takes space in `build/` and removes it by level:
+
+```sh
+./clean.sh                # the sizes; nothing is removed
+./clean.sh tests          # what the tests left
+./clean.sh ports          # sources and objects of ports; the installed ports stay
+./clean.sh ports git      # those of one port
+./clean.sh images         # the disk images
+./clean.sh cache          # the Zig cache
+./clean.sh all            # all of these, and dist/
+./clean.sh everything     # build/ with the installed ports too; asks first
+```
+
+A cleaned port is compiled from the start next time.
 
 ### Running in QEMU
 
@@ -136,7 +152,7 @@ Each edition has its own run script, one plain QEMU command:
 - `./run-metal-riscv64.sh`, `./run-uefi-riscv64.sh`: QEMU's "virt" RISC-V machine (see [docs/RISCV64.md](docs/RISCV64.md)), always emulated, with the system disk as an NVMe SSD.
 - `./run-bios-x86.sh`: an old PC (see [docs/BIOS.md](docs/BIOS.md)); `./run-bios-x86.sh floppy` starts from the boot floppy.
 
-They attach the test disks, if made. Extra arguments go to QEMU: `./run-uefi-x86_64.sh -m 512M`. Where this machine's CPU runs the edition's natively (x86-64 for the x86 and x86-64 editions, ARM64 for the ARM64 ones), they use KVM on Linux and HVF on macOS, else QEMU emulates the CPU; `ZDOS_ACCEL=tcg` (or `kvm`, `hvf`) chooses, as does an `-accel` of your own.
+ZDOS starts with C: only (and A:, the floppy, in the BIOS edition); `ZDOS_TEST_DISKS=1 ./run-metal-x86_64.sh` attaches the test disks too. Extra arguments go to QEMU: `./run-uefi-x86_64.sh -m 512M`. Where this machine's CPU runs the edition's natively (x86-64 for the x86 and x86-64 editions, ARM64 for the ARM64 ones), they use KVM on Linux and HVF on macOS, else QEMU emulates the CPU; `ZDOS_ACCEL=tcg` (or `kvm`, `hvf`) chooses, as does an `-accel` of your own.
 
 - The firmware's settings are kept in `build/uefi-x86_64/OVMF_VARS.fd`, so changes made in the firmware setup survive between runs. Delete that file to reset them.
 - **Screen resolution / text size**: press **Esc** while QEMU boots, then go to *Device Manager -> OVMF Platform Configuration* and pick a resolution.
@@ -160,11 +176,13 @@ The Raspberry Pi 4 firmware (https://github.com/pftf/RPi4) is taken from `../RPi
 
 In a release folder the run script runs the image beside it, and `install.sh` installs the files beside it without the edition named. The Metal and UEFI run scripts use the firmware installed with QEMU when there is one, else the copy in `firmware/`, which is copied from the machine that builds the release (`edk2-ovmf`, `edk2-aarch64`, `edk2-riscv64`). The folders the zips are made from are removed once zipped.
 
+The files of big games are in neither the images nor the releases ([ports/README.md](ports/README.md#big-games)).
+
 ### Running on bare metal
 
 ZDOS boots from a FAT32 USB stick or partition; drive C: may be FAT or Minix (V3). Drive C: can be on that USB or disk. To create the boot media:
 1. Format a USB stick as FAT32 and mount it. Or, to have C: on its own partition, make two: a FAT32 one (a few MB are enough for the boot files) and one with FAT or Minix (`mkfs.minix -3`, or `build/host/mkmfs3` from `zig build mkmfs3`), and mount both.
-2. Build the stick folder (`zig build usb-metal-x86_64`: the edition and `build/usb-metal-x86_64`, the folder of its release zip), then run `./install.sh metal-x86_64 /run/media/$USER/ZDOS` (example of a folder where the stick is mounted - use your correct path), or with C: apart `sudo ./install.sh metal-x86_64 /run/media/$USER/EFI /run/media/$USER/ZDOS`. It copies system files and drive C:, skipping files already there with the same size and time, and shows its progress. It refuses a boot folder that is not on FAT or is this PC's own EFI System Partition. On Minix it makes everything root's, with the modes of the images (it must run as root then); macOS can write FAT only.
+2. Build the edition (`zig build x86_64`), then run `./install.sh metal-x86_64 /run/media/$USER/ZDOS` (example of a folder where the stick is mounted - use your correct path), or with C: apart `sudo ./install.sh metal-x86_64 /run/media/$USER/EFI /run/media/$USER/ZDOS`. It copies the system files and drive C: as the last build left them, from `build/` and the sources, skipping files already there with the same size and time, and shows its progress. It refuses a boot folder that is not on FAT or is this PC's own EFI System Partition. On Minix it makes everything root's, with the modes of the images (it must run as root then); macOS can write FAT only.
 3. In the PC's firmware setup, **disable Secure Boot** (ZDOS is not signed), then boot from the stick, usually via the boot menu key (F12, F11, Esc or F8 depending on the manufacturer).
 4. You can install ZDOS onto an SSD or HDD by calling `SYS` command and copying applications and all other system files of the ZDOS release to the first Minix V3 or FAT (non-ESP) partition, which will become drive C:.
 
@@ -336,6 +354,7 @@ BIOS and UEFI reach some devices through the firmware rather than their own driv
 - [docs/CONFIG.md](docs/CONFIG.md): the settings in `SYSTEM.CFG`.
 - [docs/DRIVERS.md](docs/DRIVERS.md): the hardware ZDOS drives: disks, USB, PS/2, network cards, sound.
 - [docs/GUI](docs/GUI.md): the graphical user interface (`ZWIN`).
+- [docs/GPUS.md](docs/GPUS.md): graphics cards: installing, testing, and writing drivers.
 - [docs/USERS.md](docs/USERS.md): users, groups and permissions.
 - [docs/NETWORK.md](docs/NETWORK.md), [docs/SSH.md](docs/SSH.md), [docs/HTTPZ.md](docs/HTTPZ.md): the network, routing and NAT, the DHCP and DNS servers; SSH; the web server.
 - [sdk/README.md](sdk/README.md): the C and C++ SDK, its C library, Rust.

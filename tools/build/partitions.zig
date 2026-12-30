@@ -28,8 +28,8 @@ pub const linux_data = "0FC63DAF-8483-4772-8E79-3D69D8477DE4";
 
 // boot_code: a file whose first 440 bytes go first. One logical
 // partition at most: its EBR is the extended partition's first sector.
-pub fn mbr(path: []const u8, mib: u64, boot_code: ?[]const u8, parts: []const Part) void {
-    const f = newDisk(path, mib);
+pub fn mbr(path: []const u8, sectors: u64, boot_code: ?[]const u8, parts: []const Part) void {
+    const f = newDisk(path, sectors);
     defer f.close();
     var table = std.mem.zeroes([512]u8);
     if (boot_code) |code| @memcpy(table[0..440], files.read(code)[0..440]);
@@ -57,10 +57,10 @@ pub fn mbr(path: []const u8, mib: u64, boot_code: ?[]const u8, parts: []const Pa
 }
 
 // A protective MBR, the table at the start and its backup at the end.
-pub fn gpt(path: []const u8, mib: u64, parts: []const Part) void {
-    const f = newDisk(path, mib);
+pub fn gpt(path: []const u8, sectors: u64, parts: []const Part) void {
+    const f = newDisk(path, sectors);
     defer f.close();
-    const total = (mib << 20) / sector;
+    const total = sectors;
     for (parts) |p| if (p.start < first_usable or p.start + p.size > total - 33) fail("a partition is outside {s}", .{path});
 
     var pmbr = std.mem.zeroes([512]u8);
@@ -108,9 +108,9 @@ pub fn gpt(path: []const u8, mib: u64, parts: []const Part) void {
     writeVolumes(f, parts);
 }
 
-fn newDisk(path: []const u8, mib: u64) std.fs.File {
+fn newDisk(path: []const u8, sectors: u64) std.fs.File {
     const f = std.fs.cwd().createFile(path, .{ .read = true }) catch |err| fail("{s}: {s}", .{ path, @errorName(err) });
-    f.setEndPos(mib << 20) catch |err| fail("{s}: {s}", .{ path, @errorName(err) });
+    f.setEndPos(sectors * sector) catch |err| fail("{s}: {s}", .{ path, @errorName(err) });
     return f;
 }
 
