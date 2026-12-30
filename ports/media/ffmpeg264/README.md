@@ -1,13 +1,13 @@
-# FFmpeg with x264, LAME and WebP
+# FFmpeg with x264, LAME, WebP, dav1d, and libvpx
 
-[FFmpeg](https://ffmpeg.org) 9.0.2 with x264 video, LAME MP3 and libwebp image encoding, as one library, `C:\LIBS\FFMPEG9.ZDL` (a copy per program), with its three tools: `FFPROBE.APP`, `FFMPEG.APP` and `FFPLAY.APP` (on SDL 2, `C:\LIBS\SDL2.ZDL`). This build is GPL-licensed because it enables FFmpeg's GPL-only `libx264` integration; see `docs/COPYING/FFMPEG.TXT`, x264's `COPYING`, `docs/COPYING/LAME.TXT`, and the WebP license and patent grant in `docs/COPYING/WEBP*.TXT`.
+[FFmpeg](https://ffmpeg.org) 9.0.2 with x264, LAME MP3, libwebp, and libvpx (VP8, VP9) encoding and dav1d (AV1) decoding, as one library, `C:\LIBS\FFMPEG9.ZDL` (a copy per program), with its three tools: `FFPROBE.APP`, `FFMPEG.APP`, and `FFPLAY.APP` (on SDL 2, `C:\LIBS\SDL2.ZDL`). This build is GPL-licensed because it enables FFmpeg's GPL-only `libx264` integration; see `docs/COPYING/GPL2.TXT`, the `COPYING` of x264, and `LAME.TXT`, `WEBP*.TXT`, `DAV1D.TXT`, and `LIBVPX.TXT` in `docs/COPYING`.
 
 ```sh
 ports/media/ffmpeg264/build.sh         # all CPUs (or: x86_64 arm64 ...)
 zig build                              # puts them onto drive C:
 ```
 
-Sources: FFmpeg's git clone in `$ZDOS_PORTS_SRC/FFmpeg` (`../FFmpeg` when that variable is unset; `FFMPEG_SRC=...`); `build.sh` exports its tag `n9.0.2` into `build/ffmpeg/src` (the clone's checkout is not touched). A release tree works too. For each CPU it first builds x264, LAME, libwebp and SDL 2 (for FFPLAY) if their stubs or `.ZDL` are missing, from `$ZDOS_PORTS_SRC/x264`, `mp3lame`, `libwebp` and SDL's (`X264_SRC=...`, `MP3LAME_SRC=...`, `WEBP_SRC=...`). Objects and configure output are in `build/ffmpeg/<arch>/`, the same output folders as the LGPL-only FFmpeg port, so this build replaces those artifacts. The version for ZDOS is taken from `RELEASE`.
+Sources: FFmpeg's git clone in `$ZDOS_PORTS_SRC/FFmpeg` (`../FFmpeg` when that variable is unset; `FFMPEG_SRC=...`); `build.sh` exports its tag `n9.0.2` into `build/ffmpeg/src` (the clone's checkout is not touched). A release tree works too. For each CPU it first builds x264, LAME, libwebp, dav1d, libvpx, and SDL 2 (for FFPLAY) if their stubs or `.ZDL` are missing, from `$ZDOS_PORTS_SRC/x264`, `mp3lame`, `libwebp`, `dav1d`, `libvpx`, and the SDL sources (`X264_SRC=...`, `MP3LAME_SRC=...`, `WEBP_SRC=...`, `DAV1D_SRC=...`, `LIBVPX_SRC=...`). Objects and configure output are in `build/ffmpeg/<arch>/`, the same output folders as the LGPL-only FFmpeg port, so this build replaces those artifacts. The version for ZDOS is taken from `RELEASE`.
 
 ## How it is made
 
@@ -27,12 +27,12 @@ Sources: FFmpeg's git clone in `$ZDOS_PORTS_SRC/FFmpeg` (`../FFmpeg` when that v
 
 ## Configure options and why
 
-- x86-64: FFmpeg's SIMD assembly (`nasm` needed) with `--enable-pic`, so it addresses its tables relative to the instruction pointer: `build.sh` stops if the library gets a relocation other than a relative one. ZDOS doesn't turn on AVX (no `XSAVE`; tasks keep the SSE state), so FFmpeg's own check picks SSE2 ... SSE4.2 code, never AVX / AVX2. x86: `--disable-asm`, C only (its assembly, inline too, addresses tables absolutely or through a GOT; the BIOS edition has no SSE anyway). ARM64: its NEON assembly, with `--enable-pic`. RISC-V: its vector code, used where ZDOS offers vector registers (`cpu_features`, in `ffmpeg-zdos.patch`), else C.
+- x86-64: FFmpeg's SIMD assembly (`nasm` needed) with `--enable-pic`, so it addresses its tables relative to the instruction pointer: `build.sh` stops if the library gets a relocation other than a relative one. FFmpeg's own check picks up to AVX2 where the CPU has it (ZDOS keeps no AVX-512 state). x86: `--disable-asm`, C only (its assembly, inline too, addresses tables absolutely or through a GOT; the BIOS edition has no SSE anyway). ARM64: its NEON assembly, with `--enable-pic`. RISC-V: its vector code, used where ZDOS offers vector registers (`cpu_features`, in `ffmpeg-zdos.patch`), else C.
 - `--disable-everything` and then a subset (`COMPONENTS` in `build.sh`): decoders, demuxers, parser, encoders, muxers, filters, protocols.
-- `--enable-gpl --enable-libx264 --enable-libmp3lame --enable-libwebp`, with their encoders in the enabled encoder list, including still and animated WebP. FFmpeg links their import stubs into `FFMPEG9.ZDL`, which loads `X264.ZDL`, `MP3LAME.ZDL` and `WEBP.ZDL` from the program folder or `C:\LIBS`.
+- `--enable-gpl --enable-libx264 --enable-libmp3lame --enable-libwebp --enable-libdav1d --enable-libvpx`: `FFMPEG9.ZDL` is linked on their import stubs and loads `X264.ZDL`, `MP3LAME.ZDL`, `WEBP.ZDL`, `DAV1D.ZDL`, and `VPX.ZDL` from the program folder or `C:\LIBS`. AV1 is decoded by dav1d (the `av1` decoder of FFmpeg needs hardware), VP8 and VP9 by FFmpeg.
 - `--enable-zlib`: the zlib port, so `FFMPEG9.ZDL` loads `ZLIB.ZDL` (built first if missing); PNG and APNG, compressed MOV headers and Matroska tracks need it.
 - `--disable-network`, `--disable-autodetect` (no other external libraries), `--disable-avdevice` (no capture or output devices), `--enable-pthreads`, `--enable-sdl2` (through `sdl2-config`).
-- No `--enable-nonfree` (`docs/COPYING/FFMPEG.TXT`); this x264 variant is GPL, unlike `ports/media/ffmpeg`.
+- No `--enable-nonfree` (`docs/COPYING/GPL2.TXT`); this x264 variant is GPL, unlike `ports/media/ffmpeg`.
 - `HAVE_DOS_PATHS 1` (set in `config.h` after `configure`, which turns it on only for Windows, OS/2 and DOS): `D:\FILM.MKV` is a file; without it FFmpeg takes `d:` for a protocol ("Protocol not found").
 
 A decoder (or demuxer ...) more: add it to `COMPONENTS` in `build.sh` and run it again; `configure` runs again by itself. Should it bring a public function the table lacks (a parser's `av_*` ...), `build.sh` says so: append it to `exports.def`.
@@ -46,6 +46,7 @@ FFMPEG -i INPUT.MP4 -c:v libx264 -preset ultrafast OUTPUT.MP4
 FFMPEG -i INPUT.WAV -c:a libmp3lame -b:a 128k OUTPUT.MP3
 FFMPEG -i INPUT.PNG -c:v libwebp -quality 75 OUTPUT.WEBP
 FFMPEG -i INPUT.MP4 -vf fps=10 -c:v libwebp_anim OUTPUT.WEBP
+FFMPEG -i INPUT.MP4 -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -c:a opus -strict -2 OUTPUT.WEBM
 FFMPEG -i VIDEO.MKV -f null -          # decode only (-benchmark: the times)
 FFPLAY -autoexit VIDEO.MP4             # in a tab of its own, with sound
 ```
@@ -56,15 +57,14 @@ FFPLAY -autoexit VIDEO.MP4             # in a tab of its own, with sound
 
 ## Limits
 
-- x86, x86-64, and ARM64 builds and links verified; x264, LAME and WebP encoding tested on x86-64 ZDOS (metal under KVM, `tests/ports/ffmpeg-tests.py`).
 - No network protocols, no hardware decoding.
 - Sound with more channels (AC-3 5.1) is mixed down to stereo: ZDOS's SDL opens at most two channels, ffplay's swresample converts.
 - Text subtitles (SubRip, ASS, inside MKV or MP4) are drawn by the `subtitles` filter (libass, `ports/libs/libass`), asked for with `-vf`: `FFPLAY -vf subtitles=FILM.SRT FILM.MP4`, or `-vf subtitles=FILM.MKV FILM.MKV` for the film's own (`t` and the control bar pick those too); `FFMPEG -i FILM.MP4 -vf subtitles=FILM.SRT OUT.MP4` burns them in. Their fonts come from `C:\SYSTEM\TTF`: Arial is Arimo, Times New Roman Tinos (the same widths), with their bold and italic; fonts the subtitles carry come first. Bitmap subtitles (DVD, PGS) `FFPLAY` shows by itself. `FFMPEG` also writes text subtitles out (`-c:s srt`, WebVTT, ASS).
 - FFmpeg's `FILE` streams and descriptors are the library's own (a copy of the C library inside): `pipe:0` / `pipe:1` are the program's standard input and output all the same, as ZDOS gives both copies the same ones.
 - `FFPLAY` draws through SDL's software renderer ("Failed to initialize a hardware accelerated renderer" is SDL's first try); yuv420p frames go to it as they are (SDL converts them, SSE2 on x86-64), others through swscale first.
-- Without `-c` FFmpeg takes the format's default encoder, which this build lacks for WebM (VP9) and Ogg (Theora): name one. Vorbis and Opus encoders are FFmpeg's experimental ones: `-strict -2`.
-- No AV1: FFmpeg's own `av1` decoder needs hardware decoding (dav1d is not ported).
+- Without `-c` FFmpeg takes the default encoder of the format, which this build lacks for Ogg (Theora): name one. Vorbis and Opus encoders are FFmpeg's experimental ones: `-strict -2`.
+- No AV1 encoding.
 
 ## Tests
 
-As [ffmpeg](../ffmpeg/README.md): `tests/ports/ffmpeg-tests.py`, with x264, LAME and WebP encoding too.
+As [ffmpeg](../ffmpeg/README.md): `tests/ports/ffmpeg-tests.py`, with the encoders of x264, LAME, WebP, and libvpx.

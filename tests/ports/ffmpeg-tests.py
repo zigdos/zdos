@@ -10,9 +10,10 @@
 # every 40 ms with the recording's size, for A/V sync);
 # FFMPEG_TESTS_EXTRA=FILE:FILE... more files for D:
 # The suite: decoding frame for frame as this computer's ffmpeg,
-# encoders, filters, FFPROBE, FFPLAY's picture and sound; x264, LAME and
-# WebP when the build has them (ports/media/ffmpeg264), else refused.
-# Needs an ffmpeg with libx264, libx265, libvpx, lame, vorbis, opus.
+# encoders, filters, FFPROBE, FFPLAY's picture and sound; x264, LAME,
+# WebP, and libvpx when the build has them, else refused.
+# Needs an ffmpeg with libx264, libx265, libvpx, SVT-AV1,
+# lame, vorbis, and opus.
 import json, os, shutil, subprocess, sys, time
 from array import array
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -49,6 +50,8 @@ MEDIA = {  # name: ffmpeg arguments
        "-c:a", "ac3", "-b:a", "448k", "-c:s", "srt"],
     # Inputs for the decoders the others leave out:
     "VP8.WEB": LAVFI + ["testsrc2=size=320x240:rate=25:duration=3"] + ["-c:v", "libvpx", "-b:v", "500k", "-f", "webm"],
+    "AV1.MKV": LAVFI + ["testsrc2=size=320x240:rate=25:duration=3"] + ["-c:v", "libsvtav1", "-preset", "10", "-pix_fmt", "yuv420p"],
+    "AV1HI.MKV": LAVFI + ["testsrc2=size=320x240:rate=25:duration=2"] + ["-c:v", "libsvtav1", "-preset", "10", "-pix_fmt", "yuv420p10le"],
     "MPEG2.TS": LAVFI + ["testsrc2=size=320x240:rate=25:duration=3"] + LAVFI + ["sine=duration=3"]
     + ["-c:v", "mpeg2video", "-q:v", "4", "-c:a", "mp2", "-f", "mpegts"],
     "PRORES.MOV": LAVFI + ["testsrc2=size=320x240:rate=25:duration=2"] + ["-c:v", "prores_ks", "-pix_fmt", "yuv422p10le"],
@@ -195,6 +198,7 @@ FFM = "D:\\FFMPEG.APP -nostdin -hide_banner -v error -y"
 EXACT = "-flags +bitexact -idct simple"  # MPEG-style IDCTs the same
 # Decoding, video frame for frame: (case, file, input options)
 VIDEO = [("h264", "H264.MP4", ""), ("hevc", "HEVC.MKV", ""), ("vp9", "VP9.MKV", ""), ("vp8", "VP8.WEB", ""),
+         ("av1", "AV1.MKV", ""), ("av1-10bit", "AV1HI.MKV", ""),
          ("mpeg4", "MPEG4.AVI", EXACT), ("mpeg2", "MPEG2.TS", EXACT), ("prores", "PRORES.MOV", EXACT),
          ("ffv1", "FFV1.MKV", ""), ("h264-720p", "BIG.MP4", ""), ("h264-high", "AC3SUB.MKV", ""),
          ("png", "TEST.PNG", ""), ("gif", "TEST.GIF", "")]
@@ -221,13 +225,22 @@ ENCODE = [
      ("video", "ffv1", 160, 120)),
     ("filters-audio", "-i D:\\SINE.FLA -af volume=0.5,atempo=2.0 -c:a flac -f flac", "E_TEMPO.FLA", ("audio", "flac")),
     ("remux-annexb", "-i D:\\H264.MP4 -c copy -f mpegts", "E_COPY.TS", ("video", "h264", 320, 240)),
+    ("mux-m4a", "-i D:\\SINE.FLA -c:a aac", "E_MUX.M4A", ("audio", "aac")),
+    ("mux-3gp", "-i D:\\H264.MP4 -c copy", "E_MUX.3GP", ("video", "h264", 320, 240)),
+    ("mux-vob", "-i D:\\H264.MP4 -an -c:v mpeg2video -q:v 5", "E_MUX.VOB", ("video", "mpeg2video", 320, 240)),
+    ("mux-opus", "-i D:\\SINE.FLA -c:a opus -strict -2 -f opus", "E_MUX.OPU", ("audio", "opus")),
+    ("mux-apng", "-i D:\\H264.MP4 -t 1 -vf fps=5 -f apng", "E_MUX.APN", ("video", "apng", 320, 240)),
     ("subtitles-srt", "-i D:\\AC3SUB.MKV -map 0:s -c:s srt -f srt", "E_SUBS.SRT", None),
 ]
-# ffmpeg264's: here if the library has them, else refused
+# Encoders of other libraries: refused if the build lacks them
 GPL = [
     ("x264", "libx264", "-i D:\\H264.MP4 -an -c:v libx264 -preset veryfast", "E_X264.MP4", ("video", "h264", 320, 240)),
     ("lame", "libmp3lame", "-i D:\\SINE.FLA -c:a libmp3lame -b:a 128k -f mp3", "E_LAME.MP3", ("audio", "mp3")),
     ("webp", "libwebp", "-i D:\\H264.MP4 -frames:v 1 -c:v libwebp -f webp", "E_WEBP.WEB", ("video", "webp", 320, 240)),
+    ("webm-vp9", "libvpx-vp9", "-i D:\\H264.MP4 -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 500k -c:a opus -strict -2 -f webm",
+     "E_VP9.WEB", ("video", "vp9", 320, 240), ("audio", "opus")),
+    ("webm-vp8", "libvpx", "-i D:\\H264.MP4 -an -c:v libvpx -deadline realtime -cpu-used 8 -b:v 500k -f webm",
+     "E_VP8.WEB", ("video", "vp8", 320, 240)),
 ]
 PROBED = ["HEVC.MKV", "AC3SUB.MKV", "MPEG4.AVI"]
 PROBE = "-show_entries stream=codec_type,codec_name,width,height,channels -of csv=p=0"
@@ -249,7 +262,7 @@ def batch(gpl):
         cmd(f"V{i}", f"{FFM} {opts} -i D:\\{f} -an -sn -f framemd5 D:\\V{i}.MD5")
     for i, (case, f, exact) in enumerate(AUDIO):
         cmd(f"A{i}", f"{FFM} -i D:\\{f} -vn -sn -c:a pcm_s16le -f wav D:\\A{i}.WAV")
-    for i, (case, args, out, *_) in enumerate(ENCODE + [(c, a, o, x) for c, _, a, o, x in GPL]):
+    for i, (case, args, out, *_) in enumerate(ENCODE + [(c, a, o) for c, _, a, o, *_ in GPL]):
         cmd(f"E{i}", f"{FFM} {args} D:\\{out}")
     for i, f in enumerate(PROBED):
         cmd(f"P{i}", f"D:\\FFPROBE.APP -v error {PROBE} D:\\{f} > D:\\P{i}.TXT")
@@ -324,7 +337,7 @@ def suite():
         print("0 passed, 0 failed, 0 to review by screenshot")
         return 0
     gpl = {name: library_has(lib) for name, lib, *_ in GPL}
-    port = "ffmpeg264 (x264, LAME, WebP)" if all(gpl.values()) else "ffmpeg (LGPL)" if not any(gpl.values()) else "mixed"
+    port = "ffmpeg264 (x264, LAME, WebP)" if all(gpl.values()) else "mixed" if gpl["x264"] else "ffmpeg (LGPL)"
     print(f"port: {port}", flush=True)
     d, fdir = case_dir("suite")
     with open(os.path.join(fdir, "RUN.CMD"), "w", newline="") as f:
@@ -430,12 +443,12 @@ def suite():
             t = duration(path)
             ok, detail = 4.8 < t < 5.2, f"{t:.2f} s"
         result(case, ok, detail)
-    for k, (name, lib, args, out, expect) in enumerate(GPL):
+    for k, (name, lib, args, out, *expect) in enumerate(GPL):
         i = len(ENCODE) + k
         path = os.path.join(got, out)
         if gpl[name]:
-            ok, detail = check_output(path, expect)
-            result(f"{name}: {lib} encodes", ok, detail)
+            ok, detail = check_output(path, expect[0])
+            result(f"{name}: {lib} encodes", ok, detail if ok else detail + why(f"E{i}"))
         else:
             refused = err(f"E{i}") and not (os.path.exists(path) and os.path.getsize(path) > 0)
             result(f"{name}: {lib} refused (not in this build)", refused)

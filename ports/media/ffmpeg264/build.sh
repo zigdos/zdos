@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# FFMPEG 9 (GPL, WITH x264, LAME AND WebP): FFMPEG9.ZDL, FFPROBE.APP,
-# FFMPEG.APP, FFPLAY.APP, the headers, and libav*.a, libsw*.a stubs.
+# FFMPEG 9 (GPL) with x264, LAME, WebP, dav1d, and libvpx:
+# FFMPEG9.ZDL, FFPROBE.APP, FFMPEG.APP, FFPLAY.APP, the headers, and
+# libav*.a, libsw*.a stubs.
 #   build.sh [x86|x86_64|arm64|riscv64]...   (none: all)
 # Sources: FFMPEG_SRC=... (its tag TAG exported) or a release tree,
 # patched with ffmpeg-zdos.patch in build/ffmpeg/src.
@@ -12,6 +13,8 @@ X264_SRC=${X264_SRC:-$SRC_ROOT/x264}
 MP3LAME_SRC=${MP3LAME_SRC:-$SRC_ROOT/mp3lame}
 WEBP_SRC=${WEBP_SRC:-$SRC_ROOT/libwebp}
 LIBASS_SRC=${LIBASS_SRC:-$SRC_ROOT/libass}
+DAV1D_SRC=${DAV1D_SRC:-$SRC_ROOT/dav1d}
+LIBVPX_SRC=${LIBVPX_SRC:-$SRC_ROOT/libvpx}
 TAG=n9.0.2
 BUILD=$ZIGDOS/build/ffmpeg
 [ -f "$FFMPEG_SRC/libavcodec/avcodec.h" ] || die "no FFmpeg in $FFMPEG_SRC (FFMPEG_SRC=...)"
@@ -46,7 +49,7 @@ cmp -s "$BUILD/version-zdos.h" "$SRC/fftools/version-zdos.h" || cp "$BUILD/versi
 cmp -s "$PORT/ffplay_bar.c" "$SRC/fftools/ffplay_bar.c" || cp "$PORT/ffplay_bar.c" "$SRC/fftools/ffplay_bar.c"
 
 COMPONENTS=(
-    --enable-decoder=h264,hevc,mpeg4,mpeg1video,mpeg2video,vp8,vp9,av1,msmpeg4v1,msmpeg4v2,msmpeg4v3,h263,mjpeg,prores,dnxhd,ffv1,huffyuv,qtrle,rawvideo,v210,v210x
+    --enable-decoder=h264,hevc,mpeg4,mpeg1video,mpeg2video,vp8,vp9,libdav1d,msmpeg4v1,msmpeg4v2,msmpeg4v3,h263,mjpeg,prores,dnxhd,ffv1,huffyuv,qtrle,rawvideo,v210,v210x
     --enable-decoder=aac,mp2,mp3,flac,vorbis,opus,ac3,eac3,dca,alac,wavpack,wmav1,wmav2,adpcm_ms,adpcm_ima_wav,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_u8,pcm_s16be,pcm_alaw,pcm_mulaw,pcm_dvd
     --enable-decoder=gif,png,bmp,tiff,webp,ppm,pgm,pbm,pcx,sgi,targa
     --enable-decoder=subrip,srt,ass,ssa,webvtt,movtext,dvdsub,pgssub
@@ -54,11 +57,12 @@ COMPONENTS=(
     --enable-demuxer=mov,matroska,avi,flv,asf,mpegts,mpegps,mp3,ogg,flac,wav,aiff,caf,aac,ac3,h264,hevc,ivf,gif,dv,mxf,nut,rawvideo,yuv4mpegpipe,pcm_s16le
     --enable-demuxer=image2,image2pipe,concat,webvtt,srt,ass,ffmetadata
     --enable-bsf=aac_adtstoasc,h264_mp4toannexb,hevc_mp4toannexb,extract_extradata,dump_extradata,setts,vp9_superframe,vp9_superframe_split,av1_metadata,trace_headers,mjpeg2jpeg,mpeg4_unpack_bframes
-    --enable-encoder=mpeg4,mpeg1video,mpeg2video,mjpeg,prores,dnxhd,ffv1,huffyuv,qtrle,rawvideo,wrapped_avframe,libx264 #,libx265,libvpx_vp8,libvpx_vp9
+    --enable-encoder=mpeg4,mpeg1video,mpeg2video,mjpeg,prores,dnxhd,ffv1,huffyuv,qtrle,rawvideo,wrapped_avframe,libx264,libvpx_vp8,libvpx_vp9 #,libx265
     --enable-encoder=aac,mp2,ac3,eac3,flac,vorbis,opus,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_u8,pcm_s16be,pcm_alaw,pcm_mulaw,libmp3lame #,libopus,libvorbis
-    --enable-encoder=gif,png,bmp,tiff,libwebp,libwebp_anim
+    --enable-encoder=gif,png,apng,bmp,tiff,libwebp,libwebp_anim
     --enable-encoder=subrip,srt,movtext,ass,ssa,webvtt
     --enable-muxer=wav,aiff,caf,null,rawvideo,pcm_s16le,framemd5,mp4,mov,matroska,webm,avi,flv,asf,mxf,nut,dv,mpegts,adts,mp3,flac,ogg,ac3,gif,h264
+    --enable-muxer=ipod,opus,oga,ivf,hevc,md5,hash,apng,mpeg2vob,tgp # .m4a, .opus, .3gp, .vob ...
     --enable-muxer=srt,webvtt,ass,segment,ffmetadata,image2,image2pipe,webp,yuv4mpegpipe
     --enable-filter=crop,scale,scale2ref,pad,format,colorspace,hflip,vflip,transpose,rotate,setsar,setdar,settb,setpts,trim,fps,framerate,select,split,concat,overlay,blend,fade,xfade,drawbox,drawgrid,lut,lutrgb,lutyuv,colorbalance,hue,curves,unsharp,yadif,bwdif,thumbnail,tile,palettegen,paletteuse,tpad,loop,reverse,null,color,xstack
     --enable-filter=aformat,anull,aresample,atrim,asetpts,asettb,asplit,amix,amerge,pan,atempo,volume,loudnorm,afade,acrossfade,adelay,apad,silenceremove,highpass,lowpass,equalizer,alimiter,areverse
@@ -86,6 +90,8 @@ ln -sfn "$PORTS/include/zlib.h" "$VIEW/include/zlib.h" # PNG, APNG, compressed M
 ln -sfn "$PORTS/include/zconf.h" "$VIEW/include/zconf.h"
 ln -sfn "$PORTS/include/webp" "$VIEW/include/webp"
 ln -sfn "$PORTS/include/ass" "$VIEW/include/ass"
+ln -sfn "$PORTS/include/dav1d" "$VIEW/include/dav1d"
+ln -sfn "$PORTS/include/vpx" "$VIEW/include/vpx"
 mkdir -p "$VIEW/include/lame"
 ln -sfn "$MP3LAME_SRC/include/lame.h" "$VIEW/include/lame/lame.h"
 export ZDOS_SDK_PORTS=$VIEW
@@ -96,8 +102,11 @@ for arch in $(arches "$@"); do
     # What it links, built first if missing:
     need_port media/mp3lame libmp3lame.a MP3LAME.ZDL
     need_port media/x264 libx264.a X264.ZDL
+    [ -f "$ZIGDOS/build/x264/$arch/x264.pc" ] || "$ZIGDOS/ports/media/x264/build.sh" "$arch"
     need_port graphics/webp libwebpmux.a WEBP.ZDL
     need_port libs/libass libass.a LIBASS.ZDL
+    need_port media/dav1d libdav1d.a DAV1D.ZDL
+    need_port media/libvpx libvpx.a VPX.ZDL
     need_port graphics/SDL libSDL2.a SDL2.ZDL # for FFPLAY
     need_port libs/zlib libz.a ZLIB.ZDL
     case $arch in
@@ -199,8 +208,24 @@ Version: $LIBASS_VERSION
 Libs: -L\${libdir} -lass
 Cflags:
 EOF
+    DAV1D_VERSION=$(sed -n "s/^ *version: '\([0-9.]*\)',$/\1/p" "$DAV1D_SRC/meson.build")
+    VPX_VERSION=$(sed -n '1s/^[0-9-]* v\([0-9.]*\).*/\1/p' "$LIBVPX_SRC/CHANGELOG")
+    [ -n "$DAV1D_VERSION" ] || die "no dav1d version in $DAV1D_SRC/meson.build"
+    [ -n "$VPX_VERSION" ] || die "no libvpx version in $LIBVPX_SRC/CHANGELOG"
+    for lib in "dav1d $DAV1D_VERSION" "vpx $VPX_VERSION"; do
+        cat >"$PKGDIR/${lib% *}.pc" <<EOF
+prefix=$PORTS
+libdir=\${prefix}/lib/$arch
+
+Name: ${lib% *}
+Description: ${lib% *} for ZDOS
+Version: ${lib#* }
+Libs: -L\${libdir} -l${lib% *}
+Cflags:
+EOF
+    done
     cd "$obj"
-    flags="$ffarch x264-$X264_VERSION lame-$LAME_VERSION webp-$WEBP_VERSION libass-$LIBASS_VERSION --enable-gpl --enable-libx264 --enable-libmp3lame --enable-libwebp --enable-libass --enable-zlib ${COMPONENTS[*]}"
+    flags="$ffarch dav1d-$DAV1D_VERSION vpx-$VPX_VERSION x264-$X264_VERSION lame-$LAME_VERSION webp-$WEBP_VERSION libass-$LIBASS_VERSION --enable-gpl --enable-libx264 --enable-libmp3lame --enable-libwebp --enable-libass --enable-libdav1d --enable-libvpx --enable-zlib ${COMPONENTS[*]}"
     if [ ! -f ffbuild/config.mak ] || [ "$(cat .flags 2>/dev/null)" != "$flags" ]; then
         echo "=== configure for $arch ==="
         # sdl2-config for ffplay:
@@ -210,13 +235,15 @@ EOF
             --ar="$SDK/bin/zdos-ar" --ranlib="$SDK/bin/zdos-ranlib" --nm=nm --strip=true --pkg-config=pkg-config \
             --disable-doc --disable-debug --disable-network --disable-autodetect \
             --disable-everything --disable-avdevice --enable-static --disable-shared --enable-pthreads \
-            --enable-sdl2 --enable-gpl --enable-libx264 --enable-libmp3lame --enable-libwebp --enable-libass --enable-zlib "${COMPONENTS[@]}" >configure.log ||
+            --enable-sdl2 --enable-gpl --enable-libx264 --enable-libmp3lame --enable-libwebp --enable-libass --enable-libdav1d --enable-libvpx --enable-zlib "${COMPONENTS[@]}" >configure.log ||
             die "configure failed: $obj/ffbuild/config.log"
         echo "$flags" >.flags
     fi
     # D:\FILM.MKV is a file, not protocol "d" (configure sets it only
     # for Windows, OS/2 and DOS):
     sed -i 's/^#define HAVE_DOS_PATHS 0$/#define HAVE_DOS_PATHS 1/' config.h
+    # For -version:
+    sed -i "/^#define FFMPEG_CONFIGURATION /s|$SDK/bin/||g" config.h
     grep -q '^#define HAVE_DOS_PATHS 1$' config.h || die "config.h: HAVE_DOS_PATHS not found"
     echo "=== FFmpeg for $arch ==="
     # The libraries and the tools' objects, not FFmpeg's own ffmpeg_g
@@ -248,7 +275,8 @@ EOF
         -I"$PORT" -c "$PORT/ffmpeg_zdl.c" -o zdl/ffmpeg_zdl.o
     # --gc-sections: of the C library and runtime only what is used:
     $CC zdl/ffmpeg_zdl.o -Wl,--start-group $LIBS "$X264_STUBS" "$LAME_STUBS" \
-        "$WEBP_STUBS" "$WEBP_MUX_STUBS" "$LIBASS_STUBS" "$PORTS/lib/$arch/libz.a" \
+        "$WEBP_STUBS" "$WEBP_MUX_STUBS" "$LIBASS_STUBS" \
+        "$PORTS/lib/$arch/libdav1d.a" "$PORTS/lib/$arch/libvpx.a" "$PORTS/lib/$arch/libz.a" \
         -Wl,--end-group -Wl,--gc-sections -o FFMPEG9.ZDL
     # ZDOS relocates only relative (the assembly must not add others):
     other=$(readelf -r --wide FFMPEG9.elf | awk '/^[0-9a-f]+ / && $3 !~ /_RELATIVE$/ { print $3 }' | sort | uniq -c)

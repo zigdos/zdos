@@ -1,0 +1,77 @@
+--- a/common/x86/deblock-a.asm
++++ b/common/x86/deblock-a.asm
+@@ -1584,11 +1584,7 @@
+     %define t5 m11
+     %define mask0 m12
+     %define mask1p m13
+-%if WIN64
+     %define mask1q [rsp]
+-%else
+-    %define mask1q [rsp-24]
+-%endif
+     %define mpb_0 m14
+     %define mpb_1 m15
+ %else
+@@ -1607,7 +1603,7 @@
+ ;-----------------------------------------------------------------------------
+ ; void deblock_v_luma_intra( uint8_t *pix, intptr_t stride, int alpha, int beta )
+ ;-----------------------------------------------------------------------------
+-cglobal deblock_%1_luma_intra, 4,6,16,0-(1-ARCH_X86_64)*0x50-WIN64*0x10
++cglobal deblock_%1_luma_intra, 4,6,16,0-(1-ARCH_X86_64)*0x50-ARCH_X86_64*0x10
+     lea     r4, [r1*4]
+     lea     r5, [r1*3] ; 3*stride
+     neg     r4
+--- a/common/x86/mc-a.asm
++++ b/common/x86/mc-a.asm
+@@ -1737,7 +1737,8 @@
+ %if WIN64
+     %define multy0 r4m
+ %else
+-    %define multy0 [rsp-8]
++    ALLOC_STACK 16
++    %define multy0 [rsp]
+ %endif
+     mova    multy0, m5
+ %else
+@@ -1874,11 +1875,9 @@
+ 
+ %if ARCH_X86_64 ; too many regs for x86_32
+     RESET_MM_PERMUTATION
+-%if WIN64
+     %assign stack_offset stack_offset - stack_size_padded
+     %assign stack_size_padded 0
+     %assign xmm_regs_used 0
+-%endif
+ .mc1dy:
+     and       t2d, 7
+     movd       m5, t2d
+--- a/common/x86/pixel-a.asm
++++ b/common/x86/pixel-a.asm
+@@ -2442,17 +2442,11 @@
+ ; void intra_satd_x3_4x4( uint8_t *fenc, uint8_t *fdec, int *res )
+ ;-----------------------------------------------------------------------------
+ cglobal intra_satd_x3_4x4, 3,3
+-%if UNIX64
+-    ; stack is 16 byte aligned because abi says so
+-    %define  top_1d  rsp-8  ; size 8
+-    %define  left_1d rsp-16 ; size 8
+-%else
+     ; WIN64:  stack is 16 byte aligned because abi says so
+     ; X86_32: stack is 16 byte aligned at least in gcc, and we've pushed 3 regs + return address, so it's still aligned
+     SUB         rsp, 16
+     %define  top_1d  rsp+8
+     %define  left_1d rsp
+-%endif
+ 
+     call hadamard_load
+     SCALAR_HADAMARD left, 0, m4, m5
+@@ -2473,9 +2467,7 @@
+     movd        [r2+0], m0 ; i4x4_v satd
+     movd        [r2+4], m4 ; i4x4_h satd
+     movd        [r2+8], m5 ; i4x4_dc satd
+-%if UNIX64 == 0
+     ADD         rsp, 16
+-%endif
+     RET
+ 
+ ;-----------------------------------------------------------------------------

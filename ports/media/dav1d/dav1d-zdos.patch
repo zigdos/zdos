@@ -1,0 +1,119 @@
+--- a/src/msac.h
++++ b/src/msac.h
+@@ -31,6 +31,7 @@
+ #include <stdint.h>
+ #include <stdlib.h>
+ 
++#include "common/attributes.h"
+ #include "common/intops.h"
+ 
+ typedef size_t ec_win;
+@@ -45,6 +46,7 @@
+ 
+ #if ARCH_X86_64 && HAVE_ASM
+     unsigned (*symbol_adapt16)(struct MsacContext *s, uint16_t *cdf, size_t n_symbols);
++    ALIGN(uint8_t scratch[64], 16); /* ZDOS: instead of the red zone */
+ #endif
+ } MsacContext;
+ 
+--- a/src/x86/cdef_sse.asm
++++ b/src/x86/cdef_sse.asm
+@@ -1028,7 +1028,8 @@
+     WIN64_RESTORE_XMM
+     %define tmp rsp+stack_offset+8
+ %else
+-    %define tmp rsp-40
++    ALLOC_STACK 32
++    %define tmp rsp
+ %endif
+     mova    [tmp+0x00], m2                  ; emulate ymm in stack
+     mova    [tmp+0x10], m3
+--- a/src/x86/filmgrain16_sse.asm
++++ b/src/x86/filmgrain16_sse.asm
+@@ -425,7 +425,8 @@
+     sub             rsp, 64
+     %define         tmp  rsp
+ %elif ARCH_X86_64
+-    %define         tmp  rsp+stack_offset-72
++    ALLOC_STACK   16*4
++    %define         tmp  rsp
+ %else
+     ALLOC_STACK  -16*12
+     %define         tmp  rsp
+@@ -1150,7 +1151,8 @@
+     sub             rsp, 96
+     %define         tmp  rsp
+ %else
+-    %define         tmp  rsp+stack_offset-120
++    ALLOC_STACK   16*6
++    %define         tmp  rsp
+ %endif
+ %else
+     DEFINE_ARGS buf, bufy, pic_reg, fg_data, uv, shift
+--- a/src/x86/mc16_sse.asm
++++ b/src/x86/mc16_sse.asm
+@@ -2534,6 +2534,9 @@
+     mova                 m9, m1
+     mova                m14, m6
+ %else
++%if UNIX64
++    ALLOC_STACK        16*7
++%endif
+     mova                 m8, [base+spel_h_shufA]
+     mova                 m9, [base+spel_h_shufB]
+ %endif
+@@ -2569,11 +2572,7 @@
+     mova                m12, m5
+     mova                m13, m0
+ %else
+-%if WIN64
+     %define tmp rsp
+-%else
+-    %define tmp rsp-104 ; red zone
+-%endif
+     shl                  wd, 6
+     mov                  r7, srcq
+     mov                  r8, dstq
+@@ -3740,9 +3739,7 @@
+     mova                 m9, m1
+     mova                m14, m4
+ %else
+-%if WIN64
+     ALLOC_STACK        16*6, 16
+-%endif
+     mova                 m8, [base+spel_h_shufA]
+     mova                 m9, [base+spel_h_shufB]
+ %endif
+@@ -3775,11 +3772,7 @@
+     mova                m12, m5
+     mova                m13, m0
+ %else
+-%if WIN64
+     %define             tmp  rsp
+-%else
+-    %define             tmp  rsp-88 ; red zone
+-%endif
+     mov                  r7, tmpq
+     pshufd              m10, m0, q0000
+     pshufd              m11, m0, q1111
+--- a/src/x86/msac.asm
++++ b/src/x86/msac.asm
+@@ -69,6 +69,9 @@
+     .rng:        resd 1
+     .cnt:        resd 1
+     .update_cdf: resd 1
++    .pad:        resd 1
++    .adapt16:    resp 1
++    .scratch:    resb 64
+ endstruc
+ 
+ %define m(x, y) mangle(private_prefix %+ _ %+ x %+ y)
+@@ -80,7 +83,7 @@
+ %define buf rsp+stack_offset+8 ; shadow space
+ %elif UNIX64
+ DECLARE_REG_TMP 0, 1, 2, 3, 4, 5, 7, 0, 8
+-%define buf rsp-40 ; red zone
++%define buf t0+msac.scratch+16
+ %else
+ DECLARE_REG_TMP 2, 3, 4, 1, 5, 6, 5, 2, 3
+ %define buf esp+8

@@ -1,13 +1,13 @@
 # FFmpeg
 
-[FFmpeg](https://ffmpeg.org) 9.0.2 (LGPL) as one library, `C:\LIBS\FFMPEG9.ZDL` (a copy per program), with its three tools: `FFPROBE.APP`, `FFMPEG.APP` and `FFPLAY.APP` (on SDL 2, `C:\LIBS\SDL2.ZDL`).
+[FFmpeg](https://ffmpeg.org) 9.0.2 (LGPL) with dav1d (AV1 decoding) and libvpx (VP8 and VP9 encoding), as one library, `C:\LIBS\FFMPEG9.ZDL` (a copy per program), with its three tools: `FFPROBE.APP`, `FFMPEG.APP`, and `FFPLAY.APP` (on SDL 2, `C:\LIBS\SDL2.ZDL`).
 
 ```sh
-ports/media/ffmpeg/build.sh            # all CPUs (builds SDL 2 first if missing)
+ports/media/ffmpeg/build.sh            # all CPUs (builds SDL 2, dav1d, libvpx first if missing)
 zig build                              # puts them onto drive C:
 ```
 
-Sources: FFmpeg's git clone in `$ZDOS_PORTS_SRC/FFmpeg` (`../FFmpeg` when that variable is unset; `FFMPEG_SRC=...`); `build.sh` exports its tag `n9.0.2` into `build/ffmpeg/src` (the clone's checkout is not touched). A release tree works too. Objects: `build/ffmpeg/<arch>/`, where FFmpeg's `configure` runs. About 25 s on 16 cores; 1 min with `configure`. The version for ZDOS is taken from `RELEASE`.
+Sources: FFmpeg's git clone in `$ZDOS_PORTS_SRC/FFmpeg` (`../FFmpeg` when that variable is unset; `FFMPEG_SRC=...`); `build.sh` exports its tag `n9.0.2` into `build/ffmpeg/src` (the clone's checkout is not touched). A release tree works too. Objects: `build/ffmpeg/<arch>/`, where FFmpeg's `configure` runs. The version for ZDOS is taken from `RELEASE`.
 
 ## How it is made
 
@@ -22,11 +22,12 @@ Sources: FFmpeg's git clone in `$ZDOS_PORTS_SRC/FFmpeg` (`../FFmpeg` when that v
 
 ## Configure options and why
 
-- x86-64: FFmpeg's SIMD assembly (`nasm` needed) with `--enable-pic`, so it addresses its tables relative to the instruction pointer: `build.sh` stops if the library gets a relocation other than a relative one. ZDOS doesn't turn on AVX (no `XSAVE`; tasks keep the SSE state), so FFmpeg's own check picks SSE2 ... SSE4.2 code, never AVX / AVX2. x86: `--disable-asm`, C only (its assembly, inline too, addresses tables absolutely or through a GOT; the BIOS edition has no SSE anyway). ARM64: its NEON assembly, with `--enable-pic`.
+- x86-64: FFmpeg's SIMD assembly (`nasm` needed) with `--enable-pic`, so it addresses its tables relative to the instruction pointer: `build.sh` stops if the library gets a relocation other than a relative one. FFmpeg's own check picks up to AVX2 where the CPU has it (ZDOS keeps no AVX-512 state). x86: `--disable-asm`, C only (its assembly, inline too, addresses tables absolutely or through a GOT; the BIOS edition has no SSE anyway). ARM64: its NEON assembly, with `--enable-pic`.
 - `--disable-everything` and then a subset (`COMPONENTS` in `build.sh`): decoders, demuxers, parser, encoders, muxers, filters, protocols.
 - `--enable-zlib`: the zlib port, so `FFMPEG9.ZDL` loads `ZLIB.ZDL` (built first if missing); PNG and APNG, compressed MOV headers and Matroska tracks need it.
 - `--disable-network`, `--disable-autodetect` (no other external libraries), `--disable-avdevice` (no capture or output devices), `--enable-pthreads`, `--enable-sdl2` (through `sdl2-config`).
-- LGPL only: no `--enable-gpl`, no `--enable-nonfree` (`docs/COPYING/FFMPEG.TXT`).
+- `--enable-libdav1d --enable-libvpx`: `FFMPEG9.ZDL` loads `DAV1D.ZDL` and `VPX.ZDL`. AV1 is decoded by dav1d (the `av1` decoder of FFmpeg needs hardware), VP8 and VP9 by FFmpeg.
+- LGPL only: no `--enable-gpl`, no `--enable-nonfree` (`docs/COPYING/LGPL2.1.TXT`).
 - `HAVE_DOS_PATHS 1` (set in `config.h` after `configure`, which turns it on only for Windows, OS/2 and DOS): `D:\FILM.MKV` is a file; without it FFmpeg takes `d:` for a protocol ("Protocol not found").
 
 A decoder (or demuxer ...) more: add it to `COMPONENTS` in `build.sh` and run it again; `configure` runs again by itself. Should it bring a public function the table lacks (a parser's `av_*` ...), `build.sh` says so: append it to `exports.def`.
@@ -44,14 +45,13 @@ FFPLAY -autoexit VIDEO.MP4             # in a tab of its own, with sound
 
 ## Limits
 
-- x86-64 tested (metal under KVM). x86 and ARM64 build (`build.sh x86 arm64`: same table, only relative relocations), not run yet.
 - No network protocols, no hardware decoding.
 - Sound with more channels (AC-3 5.1) is mixed down to stereo: ZDOS's SDL opens at most two channels, ffplay's swresample converts.
 - `FFPLAY` shows only bitmap subtitles (DVD, PGS): text ones (SubRip, ASS) are decoded but drawing them needs FFmpeg's `subtitles` filter with libass and FreeType, which the GPL build has ([ffmpeg264](../ffmpeg264/README.md)). `FFMPEG` writes them out (`-c:s srt`, WebVTT, ASS).
 - FFmpeg's `FILE` streams and descriptors are the library's own (a copy of the C library inside): `pipe:0` / `pipe:1` are the program's standard input and output all the same, as ZDOS gives both copies the same ones.
 - `FFPLAY` draws through SDL's software renderer ("Failed to initialize a hardware accelerated renderer" is SDL's first try); yuv420p frames go to it as they are (SDL converts them, SSE2 on x86-64), others through swscale first.
-- Without `-c` FFmpeg takes the format's default encoder, which this build lacks for MP4, MOV, MKV and MP3 (H.264, MP3), WebM (VP9), Ogg (Theora): name one (`-c:v mpeg4`, `-c:a aac`). Vorbis and Opus encoders are FFmpeg's experimental ones: `-strict -2`.
-- No AV1: FFmpeg's own `av1` decoder needs hardware decoding (dav1d is not ported).
+- Without `-c` FFmpeg takes the default encoder of the format, which this build lacks for MP4, MOV, MKV, and MP3 (H.264, MP3) and Ogg (Theora): name one (`-c:v mpeg4`, `-c:a aac`). Vorbis and Opus encoders are FFmpeg's experimental ones: `-strict -2`.
+- No AV1 encoding.
 
 ## Tests
 
