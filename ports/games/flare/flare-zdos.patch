@@ -1,0 +1,49 @@
+--- a/src/PlatformLinux.cpp
++++ b/src/PlatformLinux.cpp
+@@ -40,7 +40,7 @@
+ 	: has_exit_button(true)
+ 	, is_mobile_device(false)
+ 	, force_hardware_cursor(false)
+-	, has_lock_file(true)
++	, has_lock_file(false)
+ 	, needs_alt_escape_key(false)
+ 	, fullscreen_bypass(false)
+ 	, config_menu_type(CONFIG_MENU_TYPE_DESKTOP)
+--- a/src/SDLSoundManager.cpp
++++ b/src/SDLSoundManager.cpp
+@@ -74,6 +74,7 @@
+ }
+ 
+ void SDLSoundManager::logic() {
++	Mix_Update();
+ 
+ 	PlaybackMapIterator it = playback.begin();
+ 	if (it == playback.end())
+--- a/src/Settings.cpp
++++ b/src/Settings.cpp
+@@ -71,13 +71,13 @@
+ 	setConfigDefault(4,  "sound_volume",        &typeid(sound_volume),        "128",           &sound_volume,        "");
+ 	setConfigDefault(5,  "combat_text",         &typeid(combat_text),         "1",             &combat_text,         "Display floating damage text | 0 = disable, 1 = enable");
+ 	setConfigDefault(6,  "mouse_move",          &typeid(mouse_move),          "0",             &mouse_move,          "Use mouse to move | 0 = disable, 1 = enable");
+-	setConfigDefault(7,  "hwsurface",           &typeid(hwsurface),           "1",             &hwsurface,           "Hardware surfaces & V-sync. Try disabling for performance. | 0 = disable, 1 = enable");
+-	setConfigDefault(8,  "vsync",               &typeid(vsync),               "1",             &vsync,               "");
++	setConfigDefault(7,  "hwsurface",           &typeid(hwsurface),           "0",             &hwsurface,           "Hardware surfaces & V-sync. Try disabling for performance. | 0 = disable, 1 = enable");
++	setConfigDefault(8,  "vsync",               &typeid(vsync),               "0",             &vsync,               "");
+ 	setConfigDefault(9,  "texture_filter",      &typeid(texture_filter),      "1",             &texture_filter,      "Texture filter quality | 0 = nearest neighbor (worst), 1 = linear (best)");
+ 	setConfigDefault(10, "dpi_scaling",         &typeid(dpi_scaling),         "0",             &dpi_scaling,         "DPI-based render scaling | 0 = disable, 1 = enable");
+ 	setConfigDefault(11, "parallax_layers",     &typeid(parallax_layers),     "1",             &parallax_layers,     "Rendering of parallax map layers | 0 = disable, 1 = enable");
+ 	setConfigDefault(12, "max_fps",             &typeid(max_frames_per_sec),  "60",            &max_frames_per_sec,  "Maximum frames per second | 60 = default");
+-	setConfigDefault(13, "renderer",            &typeid(render_device_name),  "sdl_hardware",  &render_device_name,  "Default render device. | sdl_hardware = default, Try sdl for compatibility");
++	setConfigDefault(13, "renderer",            &typeid(render_device_name),  "sdl",           &render_device_name,  "Default render device. | sdl = default, sdl_hardware");
+ 	setConfigDefault(14, "enable_joystick",     &typeid(enable_joystick),     "1",             &enable_joystick,     "Joystick settings.");
+ 	setConfigDefault(15, "joystick_device",     &typeid(joystick_device),     "0",             &joystick_device,     "");
+ 	setConfigDefault(16, "joystick_deadzone",   &typeid(joy_deadzone),        "8000",          &joy_deadzone,        "");
+--- a/src/Version.cpp
++++ b/src/Version.cpp
+@@ -148,5 +148,5 @@
+ 
+ std::string VersionInfo::createVersionStringFull() {
+ 	// example output: Flare 1.0 (Linux)
+-	return NAME + " " + ENGINE.getString() + " (" + std::string(SDL_GetPlatform()) + ")";
++	return NAME + " " + ENGINE.getString() + " (" + std::string("ZDOS") + ")";
+ }
