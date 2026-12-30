@@ -111,15 +111,14 @@ pub fn systemIcon(name: usize, size: i32) HANDLE {
     return h;
 }
 
-// ZDOS's own icons (EXPLORER's: folder, file, program, drive) as
-// icons, in the system's theme: drawn on black and on white, their
-// alpha from the difference; kept
+// Desktop icons by gdi.icons.Kind, in the system theme; kept.
+// Drawn on black and on white, alpha from the difference
 const Kinded = struct { kind: u32, size: i32, h: HANDLE, light: bool };
-var kinded: [16]Kinded = undefined;
+var kinded: [64]Kinded = undefined;
 var kinded_n: usize = 0;
 
 pub fn zdos_user_kind_icon(kind: u32, size: i32) callconv(w.cc) HANDLE {
-    if (kind > 3) return 0;
+    if (kind >= std.enums.values(zdos.gdi.icons.Kind).len) return 0;
     const n = std.math.clamp(size, 8, 256);
     const light = core.theme == &zdos.gdi.light;
     for (kinded[0..kinded_n]) |k| if (k.kind == kind and k.size == n and k.light == light) return k.h;

@@ -1,6 +1,6 @@
 /* SDL's configuration for ZDOS (installed as SDL_config.h):
    what the SDK's C library has (sdk/README.md), the zdos video,
-   audio and timer backends, pthreads; no OpenGL, joysticks,
+   audio and timer backends, OpenGL by OPENGL.ZDL, pthreads; no
    haptics, sensors or shared objects. */
 #ifndef SDL_config_h_
 #define SDL_config_h_
@@ -146,6 +146,7 @@
 
 /* Backends */
 #define SDL_VIDEO_DRIVER_ZDOS 1
+#define SDL_VIDEO_OPENGL 1
 #define SDL_VIDEO_DRIVER_DUMMY 1
 #define SDL_AUDIO_DRIVER_ZDOS 1
 #define SDL_AUDIO_DRIVER_DISK 1

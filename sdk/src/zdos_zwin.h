@@ -50,6 +50,13 @@ enum {
        (0-255), y the colour key (0x00RRGGBB); see-through pixels take
        no clicks */
     ZWIN_OP_LAYERED = 28,
+    /* the whole picture as a GPU texture: x the handle
+       (zdos_gl_picture), w, h the size of the client area; shown until
+       the next one or a present */
+    ZWIN_OP_PICTURE = 29,
+    /* the pointer to x, y in the window's client area; only while it
+       is active */
+    ZWIN_OP_POINTER_MOVE = 30,
     /* the window's frame: flags 0 the theme's, 1 light, 2 dark */
     ZWIN_OP_FRAME_LOOK = 38,
     /* drag and drop (apps/zdos/zwin.zig): start (ptr, len the data,
@@ -239,6 +246,13 @@ static inline bool zwin_set_layered(zwin_client *c, zwin_window *w, uint32_t fla
     rq.flags = flags;
     return zwin_call(c, &rq, &rp);
 }
+static inline bool zwin_move_pointer(zwin_client *c, zwin_window *w, int x, int y) {
+    zwin_request rq = {ZWIN_OP_POINTER_MOVE, w->id, x, y};
+    zwin_reply rp;
+    return zwin_call(c, &rq, &rp);
+}
+/* ZWIN_OP_RAW_INPUT: 1 movement events, 2 the pointer held, 0 neither */
+static inline void zwin_raw_mouse(zwin_client *c, uint32_t flags) { zwin_simple(c, ZWIN_OP_RAW_INPUT, 0, flags); }
 /* The client's own picture as the pointer (ZWIN_OP_POINTER_IMAGE) */
 static inline bool zwin_set_pointer_image(zwin_client *c, const uint32_t *px, int w, int h, int hot_x, int hot_y) {
     zwin_request rq = {ZWIN_OP_POINTER_IMAGE, 0, hot_x, hot_y, w, h};
@@ -259,6 +273,13 @@ static inline void zwin_present(zwin_client *c, zwin_window *w, int x, int y, in
     zwin_request rq = {ZWIN_OP_PRESENT, w->id, x, y, width, height};
     zwin_reply rp;
     zwin_call(c, &rq, &rp);
+}
+
+/* A GPU texture as the whole picture; false: only zwin_present */
+static inline bool zwin_picture(zwin_client *c, zwin_window *w, uint32_t texture, int width, int height) {
+    zwin_request rq = {ZWIN_OP_PICTURE, w->id, (int32_t)texture, 0, width, height};
+    zwin_reply rp;
+    return zwin_call(c, &rq, &rp);
 }
 
 /* After ZWIN_SIZE: the new picture */

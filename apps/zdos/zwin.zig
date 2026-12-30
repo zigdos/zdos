@@ -77,6 +77,14 @@ pub const Op = struct {
     // opaque), x its alpha (0-255), y the colour key (0x00RRGGBB);
     // see-through pixels take no clicks
     pub const layered: u32 = 28;
+    // The whole picture as a texture of the first GPU: x the handle
+    // (bgrx8 or bgra8), w, h the size of the client area. Shown until
+    // the next one or a present; bad_request: only present works
+    pub const picture: u32 = 29;
+    // The pointer to x, y in the client area, in the window's units;
+    // bad_request unless the window is active. flags 1: w, h where the
+    // client saw it on the screen, movement since then is kept
+    pub const pointer_move: u32 = 30;
 
     // SETTINGS: x the mouse's speed in percent
     // (MOUSESPEED= in ZWIN's variables), 0 none set; the reply's x
@@ -291,6 +299,7 @@ pub const Shared = extern struct {
     // ZWIN's task (0: an older one): clients' waits watch its end
     server_task: u32 = 0,
     slots: [max_clients]Slot = @splat(.{}),
+    pointer: u32 = 0, // on the screen: x | y << 16
 };
 
 // THE CLIENT SIDE
@@ -474,6 +483,11 @@ pub const Client = struct {
         _ = try self.call(.{ .op = Op.present, .window = w.id, .x = r.left, .y = r.top, .w = r.width(), .h = r.height() });
     }
 
+    // The whole picture as a GPU texture (Op.picture)
+    pub fn presentGpu(self: *Client, w: *const Window, handle: u32, width: i32, height: i32) Error!void {
+        _ = try self.call(.{ .op = Op.picture, .window = w.id, .x = @bitCast(handle), .w = width, .h = height });
+    }
+
     // After a size event: the new picture (the old one is gone)
     pub fn refresh(self: *Client, w: *Window) Error!void {
         w.* = windowOf(try self.call(.{ .op = Op.surface, .window = w.id }));
@@ -568,6 +582,23 @@ pub const Client = struct {
     // raw_mouse events from now (true) or no more
     pub fn rawMouse(self: *Client, on: bool) Error!void {
         _ = try self.call(.{ .op = Op.raw_input, .flags = @intFromBool(on) });
+    }
+
+    // Its movement (events) and the pointer held in the active window
+    pub fn setMouse(self: *Client, events: bool, held: bool) Error!void {
+        _ = try self.call(.{ .op = Op.raw_input, .flags = @as(u32, @intFromBool(events)) | @as(u32, @intFromBool(held)) << 1 });
+    }
+
+    // Where the pointer is on the screen now
+    pub fn pointer(self: *const Client) [2]i32 {
+        const p = @atomicLoad(u32, &self.shared.pointer, .acquire);
+        return .{ @intCast(p & 0xFFFF), @intCast(p >> 16) };
+    }
+
+    // The pointer to x, y in the active window w's client area
+    pub fn movePointer(self: *Client, w: *const Window, x: i32, y: i32) Error!void {
+        const seen = self.pointer();
+        _ = try self.call(.{ .op = Op.pointer_move, .window = w.id, .x = x, .y = y, .w = seen[0], .h = seen[1], .flags = 1 });
     }
 
     // Its own picture as the pointer (Op.pointer_image); empty: none

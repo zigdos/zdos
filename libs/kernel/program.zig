@@ -87,6 +87,7 @@ const known = [_]Known{
     .{ .dll = "XINPUT9_1_0", .zdl = "XINPUT" },
     .{ .dll = "DSOUND", .zdl = "DSOUND" },
     .{ .dll = "DDRAW", .zdl = "DDRAW" },
+    .{ .dll = "OPENGL32", .zdl = "OPENGL" },
 };
 
 // A library loaded: its table and its names sorted (slot numbers)

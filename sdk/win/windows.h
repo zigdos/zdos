@@ -3323,7 +3323,7 @@ WINUSERAPI BOOL WINAPI TranslateMDISysAccel(HWND, LPMSG);
 WINUSERAPI LONG WINAPI GetDisplayConfigBufferSizes(UINT, UINT *, UINT *);
 WINUSERAPI LONG WINAPI QueryDisplayConfig(UINT, UINT *, void *, UINT *, void *, void *);
 WINUSERAPI LONG WINAPI DisplayConfigGetDeviceInfo(void *);
-/* Pixel formats: GDI's generic one; no OpenGL */
+/* Pixel formats */
 typedef struct tagPIXELFORMATDESCRIPTOR {
     WORD nSize, nVersion;
     DWORD dwFlags;
@@ -3341,6 +3341,11 @@ typedef struct tagPIXELFORMATDESCRIPTOR {
 #define PFD_SUPPORT_GDI 0x00000010
 #define PFD_SUPPORT_OPENGL 0x00000020
 #define PFD_GENERIC_FORMAT 0x00000040
+#define PFD_NEED_PALETTE 0x00000080
+#define PFD_NEED_SYSTEM_PALETTE 0x00000100
+#define PFD_SWAP_EXCHANGE 0x00000200
+#define PFD_SWAP_COPY 0x00000400
+#define PFD_SWAP_LAYER_BUFFERS 0x00000800
 #define PFD_GENERIC_ACCELERATED 0x00001000
 #define PFD_DEPTH_DONTCARE 0x20000000
 #define PFD_DOUBLEBUFFER_DONTCARE 0x40000000
@@ -3349,6 +3354,23 @@ WINGDIAPI int WINAPI DescribePixelFormat(HDC, int, UINT, LPPIXELFORMATDESCRIPTOR
 WINGDIAPI BOOL WINAPI SetPixelFormat(HDC, int, const PIXELFORMATDESCRIPTOR *);
 WINGDIAPI int WINAPI GetPixelFormat(HDC);
 WINGDIAPI BOOL WINAPI SwapBuffers(HDC);
+/* WGL (-lopengl32) */
+DECLARE_HANDLE(HGLRC);
+WINGDIAPI HGLRC WINAPI wglCreateContext(HDC);
+WINGDIAPI BOOL WINAPI wglDeleteContext(HGLRC);
+WINGDIAPI BOOL WINAPI wglMakeCurrent(HDC, HGLRC);
+WINGDIAPI BOOL WINAPI wglShareLists(HGLRC, HGLRC);
+WINGDIAPI BOOL WINAPI wglCopyContext(HGLRC, HGLRC, UINT);
+WINGDIAPI HGLRC WINAPI wglGetCurrentContext(void);
+WINGDIAPI HDC WINAPI wglGetCurrentDC(void);
+WINGDIAPI FARPROC WINAPI wglGetProcAddress(LPCSTR);
+WINGDIAPI BOOL WINAPI wglUseFontBitmapsA(HDC, DWORD, DWORD, DWORD);
+WINGDIAPI BOOL WINAPI wglUseFontBitmapsW(HDC, DWORD, DWORD, DWORD);
+#ifdef UNICODE
+#define wglUseFontBitmaps wglUseFontBitmapsW
+#else
+#define wglUseFontBitmaps wglUseFontBitmapsA
+#endif
 /* wsprintf: USER.ZDL's (cdecl, C's va_list) */
 int wsprintfW(LPWSTR, LPCWSTR, ...);
 int wsprintfA(LPSTR, LPCSTR, ...);

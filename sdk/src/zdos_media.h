@@ -51,6 +51,9 @@ void zdos_display_fullscreen(bool on);
 void zdos_display_palette(int first, int count, const uint8_t *rgb);
 /* Shows a picture: rows of pitch bytes (0: width times the pixel size) */
 void zdos_display_present(const void *pixels, int pitch);
+/* Shows a GPU texture of the same size (zdos_gl_picture); false: only
+   pixels can be shown */
+bool zdos_display_texture(uint32_t texture);
 /* ZDOS's arrow pointer (as gfx.zig's) drawn into each picture at x, y
    (the picture's pixels) */
 void zdos_display_cursor(int x, int y, bool shown);

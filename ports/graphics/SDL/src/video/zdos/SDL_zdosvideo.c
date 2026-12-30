@@ -4,7 +4,8 @@
   pictures are SDL's framebuffers, events come from ZWIN; full-screen
   ones ZWIN's full screen. Without ZWIN a window is the SDK's display
   and input glue (sdk/src/zdos_media.h): one in ZDOS's tab, scaled.
-  SDL's software renderer draws into them.
+  SDL's software renderer draws into them, or OPENGL.ZDL
+  (SDL_zdosopengl.c).
 
   This software is provided 'as-is', under the zlib license (LICENSE.txt in
   SDL's sources).
@@ -19,6 +20,7 @@
 #include "../../events/SDL_events_c.h"
 #include "../../events/SDL_keyboard_c.h"
 #include "../../events/SDL_mouse_c.h"
+#include "SDL_zdosopengl.h"
 
 #include "zdos.h"
 #include "zdos_media.h"
@@ -44,6 +46,7 @@ static ZDOS_WindowData *zwinData(SDL_Window *window)
 #define ZDOS_SURFACE "_SDL_ZDOSSurface"
 
 static SDL_bool cursor_shown;
+static int tab_w, tab_h; /* the open tab's picture */
 
 static void ZDOS_InitMouse(void);
 
@@ -80,6 +83,7 @@ static int ZDOS_VideoInit(_THIS)
 static void ZDOS_VideoQuit(_THIS)
 {
     zdos_display_close();
+    tab_w = tab_h = 0;
     if (zwin_on) {
         zwin_disconnect(&zwin);
         zwin_on = SDL_FALSE;
@@ -156,6 +160,7 @@ static void ZDOS_DestroyWindow(_THIS, SDL_Window *window)
         return;
     }
     zdos_display_close();
+    tab_w = tab_h = 0;
 }
 
 static void ZDOS_ShowWindow(_THIS, SDL_Window *window)
@@ -247,6 +252,26 @@ static void ZDOS_DestroyWindowFramebuffer(_THIS, SDL_Window *window)
     SDL_FreeSurface((SDL_Surface *)SDL_SetWindowData(window, ZDOS_SURFACE, NULL));
 }
 
+/* A window without ZWIN: a full-screen tab, its mouse where SDL has it
+   (SDL's not moved yet: in the middle) */
+static int openTab(SDL_Window *window, int w, int h)
+{
+    SDL_Mouse *mouse = SDL_GetMouse();
+    if (w == tab_w && h == tab_h) {
+        return 0;
+    }
+    if (!zdos_display_open(w, h, ZDOS_PIXELS_XRGB8888)) {
+        return SDL_SetError("Can't show %dx%d: %s", w, h, zdos_error_message(zdos->programs->last_error()));
+    }
+    if (!mouse->x && !mouse->y) {
+        SDL_SendMouseMotion(window, 0, 0, w / 2, h / 2);
+    }
+    zdos_input_warp(mouse->x, mouse->y);
+    tab_w = w;
+    tab_h = h;
+    return 0;
+}
+
 static int ZDOS_CreateWindowFramebuffer(_THIS, SDL_Window *window, Uint32 *format, void **pixels, int *pitch)
 {
     SDL_Surface *surface;
@@ -283,10 +308,9 @@ static int ZDOS_CreateWindowFramebuffer(_THIS, SDL_Window *window, Uint32 *forma
 
     ZDOS_DestroyWindowFramebuffer(_this, window);
     SDL_GetWindowSizeInPixels(window, &w, &h);
-    if (!zdos_display_open(w, h, ZDOS_PIXELS_XRGB8888)) {
-        return SDL_SetError("Can't show %dx%d: %s", w, h, zdos_error_message(zdos->programs->last_error()));
+    if (openTab(window, w, h) < 0) {
+        return -1;
     }
-    zdos_input_warp(SDL_GetMouse()->x, SDL_GetMouse()->y);
     surface = SDL_CreateRGBSurfaceWithFormat(0, w, h, 0, SDL_PIXELFORMAT_RGB888);
     if (!surface) {
         return -1;
@@ -335,10 +359,52 @@ static void scaleInto(zwin_window *zw, const SDL_Surface *from)
     }
 }
 
+static void placeCursor(void)
+{
+    SDL_Mouse *mouse = SDL_GetMouse();
+    zdos_display_cursor(mouse->x, mouse->y, cursor_shown && !mouse->relative_mode);
+}
+
+SDL_bool ZDOS_ShowTexture(SDL_Window *window, Uint32 texture, int w, int h)
+{
+    if (zwinData(window)) {
+        return zwin_picture(&zwin, &zwinData(window)->w, texture, w, h) ? SDL_TRUE : SDL_FALSE;
+    }
+    if (openTab(window, w, h) < 0) {
+        return SDL_FALSE;
+    }
+    placeCursor();
+    return zdos_display_texture(texture) ? SDL_TRUE : SDL_FALSE;
+}
+
+int ZDOS_ShowPixels(SDL_Window *window, void *pixels, int w, int h)
+{
+    if (zwinData(window)) {
+        zwin_window *zw = &zwinData(window)->w;
+        if (zw->width == w && zw->height == h) {
+            SDL_memcpy(zw->pixels, pixels, (size_t)w * h * 4);
+        } else {
+            SDL_Surface *from = SDL_CreateRGBSurfaceWithFormatFrom(pixels, w, h, 0, w * 4, SDL_PIXELFORMAT_RGB888);
+            if (!from) {
+                return -1;
+            }
+            scaleInto(zw, from);
+            SDL_FreeSurface(from);
+        }
+        zwin_present(&zwin, zw, 0, 0, zw->width, zw->height);
+        return 0;
+    }
+    if (openTab(window, w, h) < 0) {
+        return -1;
+    }
+    placeCursor();
+    zdos_display_present(pixels, w * 4);
+    return 0;
+}
+
 static int ZDOS_UpdateWindowFramebuffer(_THIS, SDL_Window *window, const SDL_Rect *rects, int numrects)
 {
     SDL_Surface *surface = (SDL_Surface *)SDL_GetWindowData(window, ZDOS_SURFACE);
-    SDL_Mouse *mouse = SDL_GetMouse();
     int i;
 
     if (zwinData(window)) {
@@ -356,7 +422,7 @@ static int ZDOS_UpdateWindowFramebuffer(_THIS, SDL_Window *window, const SDL_Rec
     if (!surface) {
         return SDL_SetError("No framebuffer for the window");
     }
-    zdos_display_cursor(mouse->x, mouse->y, cursor_shown && !mouse->relative_mode);
+    placeCursor();
     zdos_display_present(surface->pixels, surface->pitch);
     return 0;
 }
@@ -417,13 +483,22 @@ static void ZDOS_FreeCursor(SDL_Cursor *cursor)
 
 static void ZDOS_WarpMouse(SDL_Window *window, int x, int y)
 {
-    zdos_input_warp(x, y);
+    if (zwinData(window)) {
+        zwin_move_pointer(&zwin, &zwinData(window)->w, x, y);
+    } else {
+        zdos_input_warp(x, y);
+    }
     SDL_SendMouseMotion(window, 0, 0, x, y);
 }
 
 static int ZDOS_SetRelativeMouseMode(SDL_bool enabled)
 {
-    return 0; /* ZDOS's mouse gives movements: relative mode as it is */
+    /* in ZWIN its raw movement, the pointer held in the window; a
+       tab gets movements anyway */
+    if (zwin_on) {
+        zwin_raw_mouse(&zwin, enabled ? 3 : 0);
+    }
+    return 0;
 }
 
 static void ZDOS_InitMouse(void)
@@ -477,7 +552,14 @@ static void ZDOS_PumpZwin(_THIS)
         switch (e.kind) {
         case ZWIN_MOUSE_MOVE:
             SDL_SetMouseFocus(window);
-            SDL_SendMouseMotion(window, 0, 0, e.x, e.y);
+            if (!SDL_GetMouse()->relative_mode) {
+                SDL_SendMouseMotion(window, 0, 0, e.x, e.y);
+            }
+            break;
+        case ZWIN_RAW_MOUSE:
+            if (SDL_GetMouse()->relative_mode && (e.x || e.y)) {
+                SDL_SendMouseMotion(window, 0, 1, e.x, e.y);
+            }
             break;
         case ZWIN_MOUSE_LEAVE:
             SDL_SetMouseFocus(NULL);
@@ -669,6 +751,15 @@ static SDL_VideoDevice *ZDOS_CreateDevice(void)
     device->CreateWindowFramebuffer = ZDOS_CreateWindowFramebuffer;
     device->UpdateWindowFramebuffer = ZDOS_UpdateWindowFramebuffer;
     device->DestroyWindowFramebuffer = ZDOS_DestroyWindowFramebuffer;
+    device->GL_LoadLibrary = ZDOS_GL_LoadLibrary;
+    device->GL_GetProcAddress = ZDOS_GL_GetProcAddress;
+    device->GL_UnloadLibrary = ZDOS_GL_UnloadLibrary;
+    device->GL_CreateContext = ZDOS_GL_CreateContext;
+    device->GL_MakeCurrent = ZDOS_GL_MakeCurrent;
+    device->GL_SetSwapInterval = ZDOS_GL_SetSwapInterval;
+    device->GL_GetSwapInterval = ZDOS_GL_GetSwapInterval;
+    device->GL_SwapWindow = ZDOS_GL_SwapWindow;
+    device->GL_DeleteContext = ZDOS_GL_DeleteContext;
     device->PumpEvents = ZDOS_PumpEvents;
     device->StartTextInput = ZDOS_StartTextInput;
     device->StopTextInput = ZDOS_StopTextInput;

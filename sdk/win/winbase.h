@@ -76,6 +76,7 @@ typedef WCHAR *LPWCH;
 typedef const WCHAR *LPCWCH;
 typedef const CHAR *LPCCH;
 typedef INT_PTR(WINAPI *FARPROC)(void);
+typedef INT_PTR(WINAPI *PROC)(void);
 #define DECLSPEC_NORETURN __attribute__((noreturn))
 
 typedef union _LARGE_INTEGER {

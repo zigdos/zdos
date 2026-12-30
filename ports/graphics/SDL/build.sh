@@ -19,7 +19,7 @@ fi
 
 # SDL's src and include (times kept), patched files fresh when the
 # patch or they changed, the port's files on top:
-PATCHED="src/dynapi/SDL_dynapi.h src/video/SDL_video.c src/video/SDL_sysvideo.h src/audio/SDL_audio.c src/audio/SDL_sysaudio.h src/joystick/SDL_joystick.c
+PATCHED="include/SDL_opengl.h src/dynapi/SDL_dynapi.h src/video/SDL_video.c src/video/SDL_sysvideo.h src/audio/SDL_audio.c src/audio/SDL_sysaudio.h src/joystick/SDL_joystick.c
     src/joystick/SDL_sysjoystick.h src/joystick/SDL_gamecontrollerdb.h"
 mkdir -p "$TREE"
 excludes=(--exclude=include/SDL_config.h)

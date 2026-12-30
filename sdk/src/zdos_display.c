@@ -362,6 +362,11 @@ void zdos_display_present(const void *pixels, int pitch) {
     else zdos->gfx->draw(d.idx);
 }
 
+bool zdos_display_texture(uint32_t texture) {
+    if (!d.on || !texture || d.kind != OUT_RGB || d.out_w != d.w || d.out_h != d.h || d.cursor) return false;
+    return zdos->gpu->show(0, texture, (const int32_t[4]){0, 0, d.w, d.h}, 0, 0);
+}
+
 /* IN A ZWIN WINDOW: the picture kept (0x00RRGGBB) and scaled into the
    window's, centred on black; ZWIN's pointer over it unless the program
    hides its own; F11 full screen and back */

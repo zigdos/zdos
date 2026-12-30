@@ -373,7 +373,7 @@ pub fn RegisterRawInputDevices(list: ?*const anyopaque, n: UINT, size: UINT) cal
 
 // ZWIN's raw_mouse while the program or DINPUT.ZDL wants it
 fn rawSwitch() void {
-    if (core.ensure()) core.client.rawMouse(mouse_reg != null or sink_mouse) catch {};
+    if (core.ensure()) core.client.setMouse(mouse_reg != null or sink_mouse, clip != null) catch {};
 }
 
 // DINPUT.ZDL's sink: every key and the mouse's own movement
@@ -615,13 +615,20 @@ pub fn DefRawInputProc(_: ?*anyopaque, _: i32, _: UINT) callconv(cc) isize {
 
 // THE CURSOR: ZWIN's pointer, never clipped
 
-pub fn ClipCursor(_: ?*const w.RECT) callconv(cc) BOOL {
+// ZWIN holds the pointer in the program's active window, whatever
+// part of it the rectangle is
+var clip: ?w.RECT = null;
+
+pub fn ClipCursor(r: ?*const w.RECT) callconv(cc) BOOL {
+    const had = clip != null;
+    clip = if (r) |x| x.* else null;
+    if (had != (clip != null)) rawSwitch();
     return 1;
 }
 
 pub fn GetClipCursor(r: ?*w.RECT) callconv(cc) BOOL {
     _ = core.ensure();
-    (r orelse return 0).* = .{ .right = core.info.width, .bottom = core.info.height };
+    (r orelse return 0).* = clip orelse .{ .right = core.info.width, .bottom = core.info.height };
     return 1;
 }
 
@@ -660,7 +667,7 @@ fn fillMode(p: [*]u8) void {
     std.mem.writeInt(u32, p[168..172], 32, .little); // dmBitsPerPel
     std.mem.writeInt(u32, p[172..176], @intCast(core.info.width), .little);
     std.mem.writeInt(u32, p[176..180], @intCast(core.info.height), .little);
-    std.mem.writeInt(u32, p[184..188], 60, .little); // dmDisplayFrequency
+    std.mem.writeInt(u32, p[184..188], zdos.system.refreshRate(), .little); // dmDisplayFrequency
 }
 
 pub fn EnumDisplaySettingsW(_: ?[*:0]const u16, mode: DWORD, out: ?*anyopaque) callconv(cc) BOOL {

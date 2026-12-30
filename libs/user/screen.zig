@@ -72,15 +72,20 @@ pub fn GetMonitorInfoA(m: HANDLE, mi: ?*MONITORINFO) callconv(cc) BOOL {
     return monitorInfo(m, mi, false);
 }
 
-// THE POINTER: where the last mouse event put it
+// THE POINTER: where it is now, not where the last message saw it
 
 pub fn GetCursorPos(p: ?*w.POINT) callconv(cc) BOOL {
-    (p orelse return 0).* = core.pointer;
+    const out = p orelse return 0;
+    if (!core.ensure()) return 0;
+    out.* = core.pointerNow();
     return 1;
 }
 
-// ZWIN moves the pointer, not programs
-pub fn SetCursorPos(_: i32, _: i32) callconv(cc) BOOL {
+// Only for the active window's program
+pub fn SetCursorPos(x: i32, y: i32) callconv(cc) BOOL {
+    const z = (core.active orelse return 0).top().zw orelse return 0;
+    core.client.movePointer(&z, x - z.x, y - z.y) catch return 0;
+    core.pointer = .{ .x = x, .y = y };
     return 1;
 }
 

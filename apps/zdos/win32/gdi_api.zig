@@ -420,6 +420,7 @@ pub const Api = extern struct {
     // GDIPLUS.ZDL's: a DC's picture, origin, DPI and clip
     zdos_gdi_dc_target: *const fn (HDC, *w.DcSetup) callconv(cc) BOOL,
     zdos_gdi_screen: *const fn (i32, i32) callconv(cc) void,
+    zdos_gdi_drawn: *const fn (HDC) callconv(cc) BOOL,
 };
 
 pub const BITMAPINFOHEADER = extern struct {

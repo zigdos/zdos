@@ -34,7 +34,7 @@ comptime {
     w.checkExports(Api, @embedFile("user/exports.def"));
 }
 
-pub const zdos_file_version = [4]u8{ 0, 2, 0, 0 };
+pub const zdos_file_version = [4]u8{ 0, 3, 2, 0 };
 
 pub const cc = w.cc;
 const HWND = w.HWND;
@@ -518,6 +518,7 @@ pub const Wnd = struct {
     rgn: HANDLE = 0, // SetWindowRgn's region (USER's now), 0 none
     // UpdateLayeredWindow gave its picture: no WM_PAINT draws over it
     layered_picture: bool = false,
+    on_gpu: bool = false, // shows a texture (zdos_user_picture)
     help_id: DWORD = 0, // SetWindowContextHelpId's
     menu_rows: i32 = 1, // the menu bar's (menus.fitBar)
 
@@ -1217,15 +1218,15 @@ fn askLimits(x: *Wnd) void {
     client.setLimits(zw, min_w, min_h, max_w, max_h) catch {};
 }
 
-// Maximized: the work area (WS_MAXIMIZE); restored:
-// its rectangle before; minimized: ZWIN's
+// Maximized: the work area, without a title bar the whole screen;
+// restored: its rectangle before; minimized: as ZWIN has it
 fn zoom(x: *Wnd, cmd: i32) void {
     switch (cmd) {
         w.SW_SHOWMAXIMIZED => if (x.normal == null and x.zoomed == null) {
             const old = currentRect(x);
             x.normal = old;
             x.style |= w.WS_MAXIMIZE;
-            const r = info.work;
+            const r = if (framed(x.style)) info.work else Rect.xywh(0, 0, info.width, info.height);
             if (!r.isEmpty()) place(x, r, true, true);
         },
         w.SW_RESTORE, w.SW_SHOWNORMAL => if (x.normal orelse x.zoomed) |r| {
@@ -1520,18 +1521,34 @@ fn dcFor(x: *Wnd, region: *const gdi.Region) HDC {
     return hdc;
 }
 
+// A GPU texture as the picture of h: only a top-level window that
+// is all client area, without visible children
+pub fn zdos_user_picture(h: HWND, texture: u32, width: i32, height: i32) callconv(cc) BOOL {
+    const x = wndOf(h) orelse return 0;
+    const z = if (x.zw) |*z| z else return 0;
+    if (!x.shown() or !std.meta.eql(x.clientRect().offset(x.origin()[0], x.origin()[1]), z.surface.bounds())) return 0;
+    for (x.children.items) |k| if (k.visible) return 0;
+    client.presentGpu(z, texture, width, height) catch return 0;
+    x.on_gpu = true;
+    return 1;
+}
+
 // A DC on x with the clip of d (a parent drawing in a control paint)
 pub fn drawDc(x: *Wnd, d: *const Draw) HDC {
     return dcFor(x, &d.region);
 }
 
-// The DC goes; what it may have drawn is shown
+// The DC goes; what it may have drawn is shown. Over a texture only
+// if it drew: the memory below has no picture
 fn endDc(hdc: HDC) bool {
     for (paints.items, 0..) |p, i| {
         if (p.hdc != hdc) continue;
         _ = paints.swapRemove(i);
+        const drawn = gdi_t.zdos_gdi_drawn(hdc) != 0;
         gdi_t.zdos_gdi_end(hdc);
-        if (wndOf(p.top.hwnd) != null) shownLater(p.top, p.bounds);
+        if (wndOf(p.top.hwnd) == null or p.top.on_gpu and !drawn) return true;
+        p.top.on_gpu = false;
+        shownLater(p.top, p.bounds);
         return true;
     }
     return false;
@@ -2248,7 +2265,15 @@ pub var buttons: u32 = 0;
 pub var last_pt: w.POINT = .{};
 pub var last_time: u32 = 0;
 var last_down: struct { hwnd: HWND = 0, msg: UINT = 0, at: u64 = 0, x: i32 = 0, y: i32 = 0 } = .{};
-pub var pointer: w.POINT = .{}; // on the screen
+pub var pointer: w.POINT = .{}; // on the screen, by the last event
+
+// On the screen now; over the active window in its units:
+pub fn pointerNow() w.POINT {
+    const p = client.pointer();
+    const z = (if (active) |x| x.top().zw else null) orelse return .{ .x = p[0], .y = p[1] };
+    const dpi: i32 = if (unaware and screen_dpi > 96) @intCast(screen_dpi) else 96;
+    return .{ .x = z.x + @divFloor((p[0] - z.x) * 96, dpi), .y = z.y + @divFloor((p[1] - z.y) * 96, dpi) };
+}
 
 // The queue among the program's threads (PostMessage from a worker
 // thread): the kernel's mutex (its holder inherits priority)
@@ -2530,9 +2555,12 @@ var dpi_rect: w.RECT = .{};
 
 fn settingsChanged(light: bool, dpi: u32) void {
     const was = info.dpi;
+    const old = info;
     applyTheme(light);
     info = client.info() catch info;
     tellScreen();
+    const resized = info.width != old.width or info.height != old.height;
+    const size = @as(usize, @intCast(info.height)) << 16 | @as(usize, @intCast(info.width));
     // the program's own cursor at the new scale:
     if (dpi != screen_dpi) {
         screen_dpi = dpi;
@@ -2550,6 +2578,7 @@ fn settingsChanged(light: bool, dpi: u32) void {
         }
         invalidateTree(x);
         if (x.parent != null) continue;
+        if (resized) post(x.hwnd, 0x007E, 32, @bitCast(size)); // WM_DISPLAYCHANGE
         // WM_SETTINGCHANGE, "ImmersiveColorSet":
         post(x.hwnd, 0x001A, 0, @bitCast(@intFromPtr(&immersive)));
         post(x.hwnd, 0x031A, 0, 0); // WM_THEMECHANGED

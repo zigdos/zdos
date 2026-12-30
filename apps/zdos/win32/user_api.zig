@@ -618,13 +618,16 @@ pub const Api = extern struct {
     // The effect taken, 0xFFFFFFFF: not started
     zdos_user_drag: *const fn (?[*]const u8, usize, DWORD, DWORD, ?*anyopaque, DragStep) callconv(cc) DWORD,
     zdos_user_look: *const fn (HWND) callconv(cc) BOOL,
-    // ZDOS's icon of a kind (0 folder, 1 file, 2 program, 3 drive) at
-    // a size, as an HICON (kept: never destroyed), for SHELL's choosers
+    // Desktop icon by gdi.icons.Kind number at a size, as an HICON
+    // (kept: never destroyed)
     zdos_user_kind_icon: *const fn (u32, i32) callconv(cc) HANDLE,
     // DINPUT.ZDL's: every key (kind 0: a the scan code, x 1 down)
     // and the mouse's own movement (kind 1: a its buttons, x, y,
     // z the wheel's clicks) to the sink; mouse 1: ZWIN's raw_mouse
     zdos_user_input_sink: *const fn (?InputSink, BOOL) callconv(cc) void,
+    // For OPENGL.ZDL: a GPU texture as the picture of a window
+    // (zwin.Op.picture); 0: it must be drawn with GDI
+    zdos_user_picture: *const fn (HWND, u32, i32, i32) callconv(cc) BOOL,
 };
 
 pub const DragStep = *const fn (?*anyopaque, DWORD, DWORD) callconv(cc) i32;
