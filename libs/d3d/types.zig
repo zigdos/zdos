@@ -103,6 +103,10 @@ pub const BLEND = struct {
     pub const src_alpha_sat = 11;
     pub const both_src_alpha = 12;
     pub const both_inv_src_alpha = 13;
+    pub const constant = 14; // from here on for OpenGL
+    pub const inv_constant = 15;
+    pub const constant_alpha = 16;
+    pub const inv_constant_alpha = 17;
 };
 
 // Texture operations
@@ -131,6 +135,9 @@ pub const TOP = struct {
     pub const bump_env_map = 22;
     pub const bump_env_map_luminance = 23;
     pub const dot_product3 = 24;
+    pub const multiply_add = 25; // arg0 + arg1 * arg2
+    pub const lerp = 26; // arg0 * arg1 + (1 - arg0) * arg2
+    pub const dot_rgb = 27; // dot_product3, but alpha has its own operation
 };
 
 // Texture operation arguments
@@ -140,6 +147,7 @@ pub const TA = struct {
     pub const texture = 2;
     pub const factor = 3;
     pub const specular = 4;
+    pub const texture_0 = 8; // and up: texture of a stage (OpenGL)
     pub const complement = 0x10;
     pub const alpha_replicate = 0x20;
 };

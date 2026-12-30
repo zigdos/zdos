@@ -133,6 +133,7 @@ const top = 1 << 5;
 const behind = 1 << 6; // w <= 0
 const user0 = 1 << 8;
 
+pub const Backend = @import("gpu.zig").Backend;
 pub const max_lights = 8;
 pub const max_planes = 6;
 
@@ -223,6 +224,11 @@ pub const Device = struct {
         d.current = null; // it was in the rasterizer arena
     }
 
+    pub fn submit(d: *Device) void {
+        d.r.submit();
+        d.current = null;
+    }
+
     pub fn setTarget(d: *Device, target: ?raster.Target, depth: ?raster.Depth) void {
         d.flush();
         d.target = target;
@@ -248,19 +254,24 @@ pub const Device = struct {
 
     // rects: empty clears the whole viewport
     pub fn clear(d: *Device, rects: []const raster.Rect, flags: u32, color: u32, z: f32, stencil: u32) void {
-        d.flush();
         const all = d.area();
-        if (d.r.gpu != null and rects.len == 0) if (d.target) |g| {
+        const with_z = d.depth != null;
+        d.current = null;
+        d.r.submit();
+        const lazy = if (d.r.gpu) |g| g.clear == null else false;
+        if (lazy and rects.len == 0) if (d.target) |g| {
             d.r.cleared = .{ .target = g, .area = all, .color = if (flags & t.CLEAR.target != 0) color else null };
             return;
         };
         const whole = [1]raster.Rect{all};
-        for (if (rects.len == 0) &whole else rects) |q| {
-            const r: raster.Rect = .{ .x0 = @max(q.x0, all.x0), .y0 = @max(q.y0, all.y0), .x1 = @min(q.x1, all.x1), .y1 = @min(q.y1, all.y1) };
-            if (flags & t.CLEAR.target != 0) if (d.target) |g| raster.clearColor(g, r, color);
-            if (flags & (t.CLEAR.zbuffer | t.CLEAR.stencil) != 0) if (d.depth) |b|
-                raster.clearDepth(b, r, if (flags & t.CLEAR.zbuffer != 0) z else null, if (flags & t.CLEAR.stencil != 0) stencil else null);
-        }
+        for (if (rects.len == 0) &whole else rects) |q| d.r.clear(&.{
+            .target = d.target,
+            .depth = d.depth,
+            .area = .{ .x0 = @max(q.x0, all.x0), .y0 = @max(q.y0, all.y0), .x1 = @min(q.x1, all.x1), .y1 = @min(q.y1, all.y1) },
+            .color = if (flags & t.CLEAR.target != 0) color else null,
+            .z = if (with_z and flags & t.CLEAR.zbuffer != 0) z else null,
+            .stencil = if (with_z and flags & t.CLEAR.stencil != 0) stencil else null,
+        });
     }
 
     // RASTER STATE
@@ -373,7 +384,7 @@ pub const Device = struct {
             },
             else => return error.Primitive,
         }
-        if (d.r.full) d.flush();
+        if (d.r.full) d.submit();
     }
 
     // One vertex transformed and lit, for ProcessVertices

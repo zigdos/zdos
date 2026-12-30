@@ -46,7 +46,7 @@ pub const Color = struct {
     }
 };
 
-pub const Level = struct { w: i32, h: i32, texels: []u32 };
+pub const Level = struct { w: i32, h: i32, d: i32 = 1, texels: []u32 };
 
 pub const max_levels = 14;
 
@@ -55,6 +55,7 @@ pub const Texture = struct {
     faces: [6][max_levels]Level = undefined,
     levels: u32 = 0,
     cube: bool = false,
+    volume: bool = false, // d slices a level
     alpha: bool = false, // the format has alpha
     keyed: bool = false, // color-keyed texels have alpha 0
     serial: u64 = 0, // changes with the texels, for GPU copies
@@ -214,6 +215,24 @@ pub fn halve(a: std.mem.Allocator, from: Level) !Level {
     return .{ .w = w, .h = h, .texels = out };
 }
 
+pub fn halveVolume(a: std.mem.Allocator, from: Level) !Level {
+    const d = @max(1, @divTrunc(from.d, 2));
+    const n: usize = @intCast(from.w * from.h);
+    var out: []u32 = &.{};
+    errdefer a.free(out);
+    var r: Level = undefined;
+    for (0..@intCast(d)) |z| {
+        for (0..if (from.d > 1) 2 else 1) |i| {
+            const l = try halve(a, .{ .w = from.w, .h = from.h, .texels = from.texels[(z * 2 + i) * n ..][0..n] });
+            defer a.free(l.texels);
+            if (out.len == 0) out = try a.alloc(u32, l.texels.len * @as(usize, @intCast(d)));
+            r = .{ .w = l.w, .h = l.h, .d = d, .texels = out };
+            for (out[z * l.texels.len ..][0..l.texels.len], l.texels) |*o, v| o.* = if (i == 0) v else mix(o.*, v, 128);
+        }
+    }
+    return r;
+}
+
 fn average(c: [4]u32) u32 {
     var r: u32 = 0;
     inline for (.{ 0, 8, 16, 24 }) |s| {
@@ -229,6 +248,7 @@ fn average(c: [4]u32) u32 {
 pub const Sampler = struct {
     tex: *const Texture,
     address: [2]u32 = .{ t.ADDRESS.wrap, t.ADDRESS.wrap },
+    address_w: u32 = t.ADDRESS.wrap, // of volumes
     border: u32 = 0,
     mag_linear: bool = false,
     min_linear: bool = false,
@@ -283,6 +303,40 @@ fn readLevel(s: *const Sampler, l: *const Level, u: f32, v: f32, linear: bool) u
         q = .{ p[0], p[1], p[@intCast(l.w)], p[@as(usize, @intCast(l.w)) + 1] };
     } else q = .{ texel(l, s, ix, iy), texel(l, s, ix + 1, iy), texel(l, s, ix, iy + 1), texel(l, s, ix + 1, iy + 1) };
     return mix(mix(q[0], q[1], ax), mix(q[2], q[3], ax), ay);
+}
+
+// One or two slices
+fn readVolume(s: *const Sampler, l: *const Level, u: f32, v: f32, w: f32, linear: bool) u32 {
+    const z = std.math.clamp(w * @as(f32, @floatFromInt(l.d)), -far, far);
+    const fz: i32 = @intFromFloat(@floor(if (linear) z * 256 - 128 else z * 256));
+    const a = readSlice(s, l, u, v, fz >> 8, linear);
+    if (!linear or fz & 255 == 0) return a;
+    return mix(a, readSlice(s, l, u, v, (fz >> 8) + 1, linear), @intCast(fz & 255));
+}
+
+// What a volume level reads as at w: a flat level
+pub fn sliceOf(a: std.mem.Allocator, s: *const Sampler, l: *const Level, w: f32) !Level {
+    const z = std.math.clamp(w * @as(f32, @floatFromInt(l.d)), -far, far);
+    const fz: i32 = @intFromFloat(@floor(if (s.mag_linear) z * 256 - 128 else z * 256));
+    const out = try a.alloc(u32, @intCast(l.w * l.h));
+    copySlice(s, l, fz >> 8, out, null);
+    if (s.mag_linear and fz & 255 != 0) copySlice(s, l, (fz >> 8) + 1, out, @intCast(fz & 255));
+    return .{ .w = l.w, .h = l.h, .texels = out };
+}
+
+// part: mixed with what is there
+fn copySlice(s: *const Sampler, l: *const Level, z: i32, out: []u32, part: ?u32) void {
+    const at = wrapped(z, l.d, s.address_w);
+    for (out, 0..) |*o, i| {
+        const v = if (at) |k| l.texels[@as(usize, @intCast(k)) * out.len + i] else s.border;
+        o.* = if (part) |f| mix(o.*, v, f) else v;
+    }
+}
+
+fn readSlice(s: *const Sampler, l: *const Level, u: f32, v: f32, z: i32, linear: bool) u32 {
+    const i: usize = @intCast(wrapped(z, l.d, s.address_w) orelse return s.border);
+    const n: usize = @intCast(l.w * l.h);
+    return readLevel(s, &.{ .w = l.w, .h = l.h, .texels = l.texels[i * n ..][0..n] }, u, v, linear);
 }
 
 // Cube face a direction points at, and u, v on it
@@ -349,6 +403,11 @@ pub fn sample(s: *const Sampler, u: F, v: F, w: F, lod: f32, mask: B) U {
             y = c.v;
         }
         const f = &tex.faces[face];
+        if (tex.volume) {
+            out[i] = readVolume(s, &f[level], x, y, ws[i], linear);
+            if (between > 0) out[i] = mix(out[i], readVolume(s, &f[level + 1], x, y, ws[i], linear), between);
+            continue;
+        }
         out[i] = readLevel(s, &f[level], x, y, linear);
         if (between > 0) out[i] = mix(out[i], readLevel(s, &f[level + 1], x, y, linear), between);
     }

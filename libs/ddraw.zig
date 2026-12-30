@@ -21,7 +21,8 @@ comptime {
     w.checkExports(Api, @embedFile("ddraw/exports.def"));
 }
 
-pub const zdos_file_version = [4]u8{ 0, 2, 0, 0 };
+pub const zdos_file_version = [4]u8{ 0, 3, 3, 0 };
+pub const zdos_optimize = .fast;
 
 pub const cc = w.cc;
 pub const a = zdos.allocator;

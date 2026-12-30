@@ -8,10 +8,12 @@ const draw = @import("draw.zig");
 const surface = @import("surface.zig");
 const pixels = @import("pixels.zig");
 const cores = @import("cores.zig");
+const sys = @import("zdos").system;
 const dev = @import("../d3d/device.zig");
 const api = core.d;
 const t = dev.t;
 const tx = dev.tx;
+const Card = dev.Backend(sys.gpu);
 const RS = t.RS;
 const TSS = t.TSS;
 const cc = core.cc;
@@ -398,6 +400,40 @@ pub fn finishAll() void {
     while (it) |x| : (it = x.link) x.finish();
 }
 
+// Starts it; the pictures may stay on the GPU
+fn submitAll() void {
+    var it = devices;
+    while (it) |x| : (it = x.link) x.d.submit();
+}
+
+// The CPU is about to use a depth buffer
+pub fn finishDepth(s: *const Surface) void {
+    var it = devices;
+    while (it) |x| : (it = x.link) if (x.depth == s and x.d.r.gpu != null) {
+        x.finish();
+        x.d.r.sync(true);
+    };
+}
+
+// A depth fill as a clear on the GPU; false: not one
+pub fn fillDepth(s: *Surface, r: RECT, value: u32) bool {
+    var it = devices;
+    while (it) |x| : (it = x.link) if (x.depth == s and x.d.r.gpu != null) {
+        x.bind();
+        const top = s.f.z_mask;
+        const v = x.d.viewport;
+        defer x.d.viewport = v;
+        x.d.viewport.x = 0;
+        x.d.viewport.y = 0;
+        x.d.viewport.w = @intCast(s.w);
+        x.d.viewport.h = @intCast(s.h);
+        const z = @as(f32, @floatFromInt(value & top)) / @as(f32, @floatFromInt(top));
+        x.d.clear(&.{.{ .x0 = r.left, .y0 = r.top, .x1 = r.right, .y1 = r.bottom }}, t.CLEAR.zbuffer | t.CLEAR.stencil, 0, z, value >> 24);
+        return x.d.r.gpu != null;
+    };
+    return false;
+}
+
 const pixel_states = [_]u16{ 7, 8, 9, 10, 14, 15, 16, 19, 20, 23, 24, 25, 26, 27, 34, 35, 36, 37, 38, 41, 47, 48, 52, 53, 54, 55, 56, 57, 58, 59, 60, 128, 129, 130, 131, 132, 133, 134, 135 };
 const vertex_states = [_]u16{ 9, 22, 28, 29, 34, 35, 36, 37, 38, 48, 136, 137, 138, 139, 140, 141, 142, 143, 145, 146, 147, 148, 151, 152 };
 const pixel_stage = [_]u8{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24 };
@@ -415,6 +451,7 @@ pub const Device = struct {
     textures: [8]?*Surface = @splat(null),
     scene: bool = false,
     clip: CLIPSTATUS = .{},
+    card: ?struct { client: sys.GpuClient, back: Card } = null,
     recording: ?Block = null,
     blocks: std.ArrayListUnmanaged(?Block) = .empty,
     link: ?*Device = null,
@@ -442,6 +479,10 @@ pub const Device = struct {
         const x = try a.create(Device);
         x.* = .{ .face = .{ .vtbl = &vt_device, .obj = x }, .dd = dd, .kind = k, .target = s, .d = .init(a) };
         x.d.r.run = cores.run;
+        if (k != .rgb) if (sys.openGpu()) |c| {
+            x.card = .{ .client = c, .back = .init(a, c.table, c.id) };
+            x.d.r.gpu = x.card.?.back.hook();
+        };
         x.d.viewport = .{ .w = @intCast(s.w), .h = @intCast(s.h) };
         _ = surface.addRef(s);
         dd.refs += 1;
@@ -466,6 +507,10 @@ pub const Device = struct {
             _ = surface.release(q);
         };
         x.d.deinit();
+        if (x.card) |*c| {
+            c.back.deinit();
+            sys.closeGpu(c.client);
+        }
         _ = surface.release(x.target);
         const dd = x.dd;
         a.destroy(x);
@@ -476,7 +521,9 @@ pub const Device = struct {
         if (!x.d.r.pending()) return;
         x.d.flush();
         surface.changed(x.target, null);
-        if (x.depth) |z| z.unique +%= 1;
+        if (x.d.r.gpu == null) if (x.depth) |z| {
+            z.unique +%= 1;
+        };
     }
 
     fn depthOf(s: *const Surface) ?*Surface {
@@ -489,7 +536,7 @@ pub const Device = struct {
         const s = x.target;
         const z = depthOf(s);
         const target: dev.raster.Target = .{ .mem = s.mem, .pitch = s.pitch, .w = s.w, .h = s.h, .f = colorFormat(s) orelse .x8r8g8b8 };
-        const depth: ?dev.raster.Depth = if (z) |q| .{ .mem = q.mem, .pitch = q.pitch, .w = q.w, .h = q.h, .f = if (q.f.bpp == 16) .d16 else if (q.f.stencil) .d24s8 else if (q.f.z_mask == 0xFFFFFF) .d24x8 else .d32 } else null;
+        const depth: ?dev.raster.Depth = if (z) |q| .{ .mem = q.mem, .pitch = q.pitch, .w = q.w, .h = q.h, .f = if (q.f.bpp == 16) .d16 else if (q.f.stencil) .d24s8 else if (q.f.z_mask == 0xFFFFFF) .d24x8 else .d32, .stamp = if (x.d.r.gpu != null) q.unique else 0 } else null;
         if (std.meta.eql(x.d.target, @as(?dev.raster.Target, target)) and std.meta.eql(x.d.depth, depth)) return;
         x.finish();
         x.d.setTarget(target, depth);
@@ -513,7 +560,7 @@ pub const Device = struct {
         if (s == x.target or s.part_of == x.target) x.finish();
         const now = stamp(s);
         if (s.texture_of == now) return s.texture;
-        finishAll(); // queued drawing uses the old one
+        submitAll(); // queued drawing uses the old one
         if (s.texture == null) {
             s.texture = a.create(tx.Texture) catch return null;
             s.texture.?.* = .{};
@@ -622,7 +669,7 @@ pub const Device = struct {
             .texture => |q| {
                 if (q.v) |n| _ = surface.addRef(n);
                 if (x.textures[q.s]) |old| {
-                    if (q.v != old) x.finish();
+                    if (q.v != old) x.d.submit();
                     _ = surface.release(old);
                 }
                 x.textures[q.s] = q.v;
@@ -724,7 +771,8 @@ const Calls = struct {
     pub fn EndScene(f: *Self) callconv(cc) HRESULT {
         if (!f.obj.scene) return D3DERR_SCENE_NOT_IN_SCENE;
         f.obj.scene = false;
-        f.obj.finish();
+        const shown = f.obj.target.caps & surface.DDSCAPS_PRIMARYSURFACE != 0;
+        if (shown or f.obj.d.r.gpu == null) f.obj.finish() else f.obj.d.submit();
         return OK;
     }
     pub fn GetDirect3D(f: *Self, out: ?*P) callconv(cc) HRESULT {
@@ -760,11 +808,11 @@ const Calls = struct {
         x.bind();
         if (flags & t.CLEAR.zbuffer != 0 and x.depth == null) return D3DERR_ZBUFFER_NOTPRESENT;
         if (flags & t.CLEAR.stencil != 0 and (x.depth == null or !x.depth.?.f.stencil)) return D3DERR_STENCILBUFFER_NOTPRESENT;
-        x.finish();
+        if (x.d.r.gpu == null) x.finish();
         if (count == 0) {
             x.d.clear(&.{}, flags, color, z, stencil);
         } else for (rects.?[0..count]) |r| x.d.clear(&.{.{ .x0 = r.left, .y0 = r.top, .x1 = r.right, .y1 = r.bottom }}, flags, color, z, stencil);
-        if (flags & t.CLEAR.target != 0) surface.changed(x.target, null);
+        if (flags & t.CLEAR.target != 0 and !x.d.r.ahead) surface.changed(x.target, null);
         return OK;
     }
     pub fn SetTransform(f: *Self, i: DWORD, m: ?*const t.Matrix) callconv(cc) HRESULT {
@@ -1035,18 +1083,18 @@ const Calls = struct {
 };
 
 const vt_device = core.vtable(&.{
-    "QueryInterface",          "AddRef",                      "Release",              "GetCaps",
-    "EnumTextureFormats",      "BeginScene",                  "EndScene",             "GetDirect3D",
-    "SetRenderTarget",         "GetRenderTarget",             "Clear",                "SetTransform",
-    "GetTransform",            "SetViewport",                 "MultiplyTransform",    "GetViewport",
-    "SetMaterial",             "GetMaterial",                 "SetLight",             "GetLight",
-    "SetRenderState",          "GetRenderState",              "BeginStateBlock",      "EndStateBlock",
-    "PreLoad",                 "DrawPrimitive",               "DrawIndexedPrimitive", "SetClipStatus",
-    "GetClipStatus",           "DrawPrimitiveStrided",        "DrawIndexedPrimitiveStrided", "DrawPrimitiveVB",
-    "DrawIndexedPrimitiveVB",  "ComputeSphereVisibility",     "GetTexture",           "SetTexture",
-    "GetTextureStageState",    "SetTextureStageState",        "ValidateDevice",       "ApplyStateBlock",
-    "CaptureStateBlock",       "DeleteStateBlock",            "CreateStateBlock",     "Load",
-    "LightEnable",             "GetLightEnable",              "SetClipPlane",         "GetClipPlane",
+    "QueryInterface",         "AddRef",                  "Release",                     "GetCaps",
+    "EnumTextureFormats",     "BeginScene",              "EndScene",                    "GetDirect3D",
+    "SetRenderTarget",        "GetRenderTarget",         "Clear",                       "SetTransform",
+    "GetTransform",           "SetViewport",             "MultiplyTransform",           "GetViewport",
+    "SetMaterial",            "GetMaterial",             "SetLight",                    "GetLight",
+    "SetRenderState",         "GetRenderState",          "BeginStateBlock",             "EndStateBlock",
+    "PreLoad",                "DrawPrimitive",           "DrawIndexedPrimitive",        "SetClipStatus",
+    "GetClipStatus",          "DrawPrimitiveStrided",    "DrawIndexedPrimitiveStrided", "DrawPrimitiveVB",
+    "DrawIndexedPrimitiveVB", "ComputeSphereVisibility", "GetTexture",                  "SetTexture",
+    "GetTextureStageState",   "SetTextureStageState",    "ValidateDevice",              "ApplyStateBlock",
+    "CaptureStateBlock",      "DeleteStateBlock",        "CreateStateBlock",            "Load",
+    "LightEnable",            "GetLightEnable",          "SetClipPlane",                "GetClipPlane",
     "GetInfo",
 }, .{Calls});
 

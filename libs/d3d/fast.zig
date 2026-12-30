@@ -26,7 +26,7 @@ pub const Kind = packed struct {
 pub fn kindOf(s: *const raster.State) ?Kind {
     const g = s.target orelse return null;
     if (g.f != .x8r8g8b8 and g.f != .a8r8g8b8) return null;
-    if (s.stencil != null or s.alpha_test != null or s.stage_count > 1) return null;
+    if (s.stencil != null or s.alpha_test != null or s.stage_count > 1 or s.color_mask != 15) return null;
     var k: Kind = .{};
     if (s.depth) |d| if (s.z_test) {
         if (s.z_func != t.CMP.less_equal) return null;
@@ -38,10 +38,10 @@ pub fn kindOf(s: *const raster.State) ?Kind {
     };
     if (s.stage_count == 1) {
         const q = &s.stages[0];
-        if (q.projected != 0 or q.coord != 0) return null;
+        if (q.projected != 0 or q.coord != 0 or q.color.shift | q.alpha.shift != 0) return null;
         if (q.sampler) |*m| {
             const T = t.TA;
-            if (q.color.op != t.TOP.modulate or m.tex.cube or m.tex.levels == 0) return null;
+            if (q.color.op != t.TOP.modulate or m.tex.cube or m.tex.volume or m.tex.levels == 0) return null;
             const one = q.color.arg1 == T.texture and (q.color.arg2 == T.current or q.color.arg2 == T.diffuse);
             if (!one or q.alpha.op > t.TOP.modulate) return null;
             if (m.mip == .linear or m.mag_linear != m.min_linear) return null;
@@ -53,6 +53,7 @@ pub fn kindOf(s: *const raster.State) ?Kind {
     }
     if (s.blend) |b| {
         const X = t.BLEND;
+        if (b.op != .add) return null;
         k.blend = if (b.src == X.one and b.dst == X.inv_src_color) .screen else if (b.src == X.src_alpha and b.dst == X.inv_src_alpha and s.stage_count == 1 and s.stages[0].sampler != null and s.stages[0].alpha.op == t.TOP.select_arg1 and s.stages[0].alpha.arg1 == t.TA.texture) .alpha else return null;
     }
     if (s.fog) |f| {

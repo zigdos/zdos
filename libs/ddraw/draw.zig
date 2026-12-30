@@ -43,7 +43,7 @@ const DDWAITVB_BLOCKBEGIN = 0x1;
 const DDWAITVB_BLOCKBEGINEVENT = 0x2;
 const DDWAITVB_BLOCKEND = 0x4;
 
-pub const Mode = struct { w: u32, h: u32, bpp: u32, hz: u32 = 60 };
+pub const Mode = struct { w: u32, h: u32, bpp: u32 };
 
 pub const DDraw = struct {
     faces: [5]core.Face(DDraw) = undefined,
@@ -239,11 +239,20 @@ fn fullProc(h: HWND, msg: u32, wp: usize, lp: isize) callconv(cc) isize {
     return u.CallWindowProcW(p, h, msg, wp, l);
 }
 
-// VERTICAL BLANK: a 60 Hz beat from the clock
+// VERTICAL BLANK: the display's where the GPU tells, else a 60 Hz
+// beat from the clock
 
 const period: u64 = 16_666_667;
 
+var beat: zdos.system.Refresh = .{};
+
+// After a flip
 pub fn waitTicks(n: u32) void {
+    if (beat.waitDisplay(n)) return;
+    waitBeat(n);
+}
+
+fn waitBeat(n: u32) void {
     const now = zdos.nanos();
     _ = zdos.sleepUntil((now / period + n) * period);
 }
@@ -347,7 +356,7 @@ pub fn describeMode(out: *align(1) d.DescHead, m: Mode) void {
     out.dwWidth = m.w;
     out.dwHeight = m.h;
     out.lPitch = @intCast(m.w * f.bytes());
-    out.dwRefreshRate = m.hz;
+    out.dwRefreshRate = zdos.system.refreshRate();
     out.ddpfPixelFormat = pixels.toPf(f);
 }
 
@@ -356,7 +365,7 @@ fn modeFits(filter: ?*align(1) const d.DescHead, m: Mode) bool {
     if (f.dwFlags & DDSD_WIDTH != 0 and f.dwWidth != m.w) return false;
     if (f.dwFlags & DDSD_HEIGHT != 0 and f.dwHeight != m.h) return false;
     if (f.dwFlags & DDSD_PIXELFORMAT != 0 and f.ddpfPixelFormat.dwRGBBitCount != m.bpp) return false;
-    if (f.dwFlags & DDSD_REFRESHRATE != 0 and f.dwRefreshRate != 0 and f.dwRefreshRate != m.hz) return false;
+    if (f.dwFlags & DDSD_REFRESHRATE != 0 and f.dwRefreshRate != 0 and f.dwRefreshRate != zdos.system.refreshRate()) return false;
     return true;
 }
 
@@ -450,8 +459,8 @@ const Calls = struct {
         c.* = pixels.compressed.len;
         return core.DD_OK;
     }
-    pub fn GetMonitorFrequency(f: *Self, out: ?*DWORD) callconv(cc) HRESULT {
-        (out orelse return core.DDERR_INVALIDPARAMS).* = f.obj.current().hz;
+    pub fn GetMonitorFrequency(_: *Self, out: ?*DWORD) callconv(cc) HRESULT {
+        (out orelse return core.DDERR_INVALIDPARAMS).* = zdos.system.refreshRate();
         return core.DD_OK;
     }
     // The beam's line: the mode's lines and 5% blanking after them
@@ -468,7 +477,7 @@ const Calls = struct {
         return core.DD_OK;
     }
     pub fn GetVerticalBlankStatus(_: *Self, out: ?*BOOL) callconv(cc) HRESULT {
-        (out orelse return core.DDERR_INVALIDPARAMS).* = @intFromBool(phase() * 20 >= period * 19);
+        (out orelse return core.DDERR_INVALIDPARAMS).* = @intFromBool(zdos.system.inBlank() orelse (phase() * 20 >= period * 19));
         return core.DD_OK;
     }
     pub fn Initialize(f: *Self, _: ?*const GUID) callconv(cc) HRESULT {
@@ -510,12 +519,12 @@ const Calls = struct {
         x.coop = flags;
         return core.DD_OK;
     }
-    pub fn SetDisplayMode(f: *Self, wd: DWORD, ht: DWORD, bpp: DWORD, hz: DWORD, _: DWORD) callconv(cc) HRESULT {
-        return setMode(f.obj, wd, ht, bpp, hz);
+    pub fn SetDisplayMode(f: *Self, wd: DWORD, ht: DWORD, bpp: DWORD, _: DWORD, _: DWORD) callconv(cc) HRESULT {
+        return setMode(f.obj, wd, ht, bpp);
     }
     pub fn WaitForVerticalBlank(_: *Self, flags: DWORD, _: usize) callconv(cc) HRESULT {
         if (flags & DDWAITVB_BLOCKBEGINEVENT != 0) return core.DDERR_UNSUPPORTED;
-        waitTicks(1);
+        if (!zdos.system.waitBlank()) waitBeat(1);
         if (flags & DDWAITVB_BLOCKEND != 0) zdos.sleep(1);
         return core.DD_OK;
     }
@@ -540,11 +549,11 @@ const Calls = struct {
     }
 };
 
-fn setMode(x: *DDraw, wd: DWORD, ht: DWORD, bpp: DWORD, hz: DWORD) HRESULT {
+fn setMode(x: *DDraw, wd: DWORD, ht: DWORD, bpp: DWORD) HRESULT {
     if (pixels.ofDepth(bpp) == null or bpp == 15) return core.DDERR_INVALIDMODE;
     if (wd == 0 or ht == 0 or wd > 8192 or ht > 8192) return core.DDERR_INVALIDMODE;
     if (exclusive_owner) |o| if (o != x) return core.DDERR_NOEXCLUSIVEMODE;
-    x.mode = .{ .w = wd, .h = ht, .bpp = bpp, .hz = if (hz == 0) 60 else hz };
+    x.mode = .{ .w = wd, .h = ht, .bpp = bpp };
     if (x.exclusive and x.coop & DDSCL_NOWINDOWCHANGES == 0) enterFull(x);
     if (x.primary) |s| surface.remode(s);
     return core.DD_OK;
@@ -561,7 +570,7 @@ fn Ver(comptime v: u8) type {
     return struct {
         // IDirectDraw's has no refresh rate or flags
         pub fn SetDisplayMode(f: *Self, wd: DWORD, ht: DWORD, bpp: DWORD) callconv(cc) HRESULT {
-            return setMode(f.obj, wd, ht, bpp, 0);
+            return setMode(f.obj, wd, ht, bpp);
         }
         pub fn CreateSurface(f: *Self, desc: ?*align(1) const d.DescHead, out: ?*P, outer: P) callconv(cc) HRESULT {
             const o = out orelse return core.DDERR_INVALIDPARAMS;

@@ -62,11 +62,12 @@ pub const DepthFormat = enum {
 };
 
 pub const Target = struct { mem: [*]u8, pitch: usize, w: i32, h: i32, f: ColorFormat };
-pub const Depth = struct { mem: [*]u8, pitch: usize, w: i32, h: i32, f: DepthFormat };
+// stamp: another one after the CPU wrote into it
+pub const Depth = struct { mem: [*]u8, pitch: usize, w: i32, h: i32, f: DepthFormat, stamp: u32 = 0 };
 pub const Rect = struct { x0: i32, y0: i32, x1: i32, y1: i32 };
 
-// Stage operation on color or alpha
-pub const Op = struct { op: u32 = t.TOP.disable, arg1: u32 = t.TA.texture, arg2: u32 = t.TA.current };
+// Stage operation on color or alpha; shift: times 1, 2, or 4
+pub const Op = struct { op: u32 = t.TOP.disable, arg1: u32 = t.TA.texture, arg2: u32 = t.TA.current, arg0: u32 = t.TA.current, shift: u8 = 0 };
 
 pub const Stage = struct {
     color: Op = .{},
@@ -77,8 +78,12 @@ pub const Stage = struct {
     bump: [4]f32 = @splat(0),
     lum_scale: f32 = 0,
     lum_offset: f32 = 0,
+    factor: ?V4 = null, // else State.factor
 };
 
+// Alpha factors: 0, as the colors
+pub const Blend = struct { src: u32, dst: u32, op: BlendOp = .add, src_alpha: u32 = 0, dst_alpha: u32 = 0, op_alpha: BlendOp = .add, color: V4 = @splat(0) };
+pub const BlendOp = enum(u8) { add, subtract, reverse_subtract, min, max };
 pub const Stencil = struct { func: u32, ref: u32, mask: u32, write: u32, fail: u32, zfail: u32, pass: u32 };
 
 // Pixel pipeline state, shared by many primitives
@@ -92,7 +97,8 @@ pub const State = struct {
     z_bias: f32 = 0,
     stencil: ?Stencil = null,
     alpha_test: ?struct { func: u32, ref: f32 } = null,
-    blend: ?struct { src: u32, dst: u32 } = null,
+    blend: ?Blend = null,
+    color_mask: u8 = 15, // red 1, green 2, blue 4, alpha 8
     color_key: bool = false,
     dither: bool = false,
     specular: bool = false,
@@ -121,21 +127,48 @@ pub const Flat = struct {
 pub const Kind = enum { triangle, line, point };
 
 // GPU OFFLOAD: draws the kept primitives into the target memory.
-// It knows one texture stage (texture times diffuse), color keys,
-// fog, blending, and depth; one frame a flush, with fresh depth.
-pub const Batch = struct { state: *const State, kind: Kind, first: u32, count: u32 };
+// With clear and sync, the GPU keeps the picture and depth;
+// else each flush draws a frame with new depth.
+pub const Batch = struct { state: *const State, kind: Kind, first: u32, count: u32, mesh: ?Mesh = null };
+// Triangles the GPU clips and culls: first and count are of
+// Frame.indices, which count from vertex 0 of the mesh. A vertex
+// is `per` fours of floats in Frame.mesh from `at` on: the clip
+// space position (z from 0 to w, y down), then the varyings.
+pub const Mesh = struct {
+    at: u32,
+    count: u32,
+    per: u32,
+    cull: Cull,
+    view: View,
+    offset: [2]f32 = .{ 0, 0 }, // of the depth: by slope, by units
+
+    pub const Cull = enum(u8) { none, clockwise, counterclockwise };
+    pub const View = struct { scale: [3]f32, offset: [3]f32 };
+    pub const most = 1 << 16; // fours of floats
+};
 pub const Frame = struct {
     target: Target,
     batches: []const Batch,
     vertices: []const Vertex,
+    mesh: []const V4 = &.{},
+    indices: []const u16 = &.{},
     // area: cleared to clear first (null: drawn over the old pixels)
     area: Rect,
     clear: ?u32,
+    depth: ?Depth = null,
+    drawn: *u32, // batches finished, also when it fails
 };
+pub const Clear = struct { target: ?Target, depth: ?Depth, area: Rect, color: ?u32, z: ?f32, stencil: ?u32 };
 pub const Gpu = struct {
     ctx: *anyopaque,
-    // false: failed for good; the CPU draws from now on
+    // false: the CPU draws the rest
     draw: *const fn (ctx: *anyopaque, f: *const Frame) bool,
+    clear: ?*const fn (ctx: *anyopaque, c: *const Clear) bool = null,
+    // The picture, and with depth that too, back into memory
+    sync: ?*const fn (ctx: *anyopaque, depth: bool) bool = null,
+    // Only pixels of it into out, row by row; false: sync has to
+    read: ?*const fn (ctx: *anyopaque, depth: bool, r: Rect, out: []u32) bool = null,
+    meshes: bool = false,
 };
 
 pub const Prim = struct {
@@ -181,8 +214,12 @@ pub const Raster = struct {
     hurry: bool = true, // fast.zig loops (off in tests: general code only)
     full: bool = false, // flush soon; the owner does it between draws
     gpu: ?Gpu = null,
+    ahead: bool = false, // the GPU has a newer picture than the memory
+    refused: u32 = 0, // draws by the GPU lower it
     batches: std.ArrayListUnmanaged(Batch) = .empty,
     vertices: std.ArrayListUnmanaged(Vertex) = .empty,
+    mesh_vertices: std.ArrayListUnmanaged(V4) = .empty,
+    indices: std.ArrayListUnmanaged(u16) = .empty,
     cleared: ?struct { target: Target, area: Rect, color: ?u32 } = null,
 
     const most = 1 << 16;
@@ -198,6 +235,8 @@ pub const Raster = struct {
         r.busy.deinit(r.a);
         r.batches.deinit(r.a);
         r.vertices.deinit(r.a);
+        r.mesh_vertices.deinit(r.a);
+        r.indices.deinit(r.a);
         r.arena.deinit();
     }
 
@@ -212,20 +251,77 @@ pub const Raster = struct {
     }
 
     pub fn pending(r: *const Raster) bool {
-        return r.prims.items.len > 0 or r.batches.items.len > 0;
+        return r.prims.items.len > 0 or r.batches.items.len > 0 or r.ahead;
     }
 
     // Queues vertices for the GPU as they are
     fn give(r: *Raster, s: *const State, kind: Kind, vs: []const *const Vertex) !void {
         const n = r.batches.items.len;
-        if (n == 0 or r.batches.items[n - 1].state != s or r.batches.items[n - 1].kind != kind)
+        if (n == 0 or r.batches.items[n - 1].state != s or r.batches.items[n - 1].kind != kind or r.batches.items[n - 1].mesh != null)
             try r.batches.append(r.a, .{ .state = s, .kind = kind, .first = @intCast(r.vertices.items.len), .count = 0 });
         for (vs) |v| try r.vertices.append(r.a, v.*);
         r.batches.items[r.batches.items.len - 1].count += @intCast(vs.len);
+        if (r.vertices.items.len >= most) r.full = true;
+    }
+
+    // Room for the vertices and indices of a mesh, to be filled in;
+    // add `base` to each index. The GPU must take meshes.
+    pub fn mesh(r: *Raster, s: *const State, view: Mesh.View, cull: Mesh.Cull, offset: [2]f32, per: u32, count: u32, index_count: u32) !struct { vertices: []V4, indices: []u16, base: u16 } {
+        const at: u32 = @intCast(r.mesh_vertices.items.len);
+        const vertices = try r.mesh_vertices.addManyAsSlice(r.a, per * count);
+        errdefer r.mesh_vertices.items.len = at;
+        const first: u32 = @intCast(r.indices.items.len);
+        const indices = try r.indices.addManyAsSlice(r.a, index_count);
+        errdefer r.indices.items.len = first;
+        if (at + vertices.len >= most * 4) r.full = true;
+        if (r.batches.getLastOrNull()) |*last| if (last.state == s) if (last.mesh) |*m| {
+            if (m.per == per and m.cull == cull and std.meta.eql(m.view, view) and std.meta.eql(m.offset, offset) and (m.count + count) * per <= Mesh.most) {
+                const b = &r.batches.items[r.batches.items.len - 1];
+                b.count += index_count;
+                b.mesh.?.count += count;
+                return .{ .vertices = vertices, .indices = indices, .base = @intCast(m.count) };
+            }
+        };
+        try r.batches.append(r.a, .{ .state = s, .kind = .triangle, .first = first, .count = index_count, .mesh = .{ .at = at, .count = count, .per = per, .cull = cull, .view = view, .offset = offset } });
+        return .{ .vertices = vertices, .indices = indices, .base = 0 };
+    }
+
+    // The CPU draws what the GPU refused, without triangles that
+    // cross the plane of the eye
+    fn drawMesh(r: *Raster, b: *const Batch, m: *const Mesh) void {
+        const all = r.mesh_vertices.items[m.at..][0 .. m.count * m.per];
+        const indices = r.indices.items[b.first..][0..b.count];
+        var i: usize = 0;
+        next: while (i + 2 < indices.len) : (i += 3) {
+            var v: [3]Vertex = undefined;
+            for (&v, indices[i..][0..3]) |*o, k| {
+                const from = all[k * m.per ..][0..m.per];
+                const p = from[0];
+                if (!(p[3] > 0) or @abs(p[0]) > 4 * p[3] or @abs(p[1]) > 4 * p[3]) continue :next;
+                o.rhw = 1 / p[3];
+                o.x = m.view.offset[0] + p[0] * o.rhw * m.view.scale[0] - 0.5;
+                o.y = m.view.offset[1] + p[1] * o.rhw * m.view.scale[1] - 0.5;
+                o.z = std.math.clamp(m.view.offset[2] + p[2] * o.rhw * m.view.scale[2], 0, 1);
+                @memcpy(o.v[0 .. m.per - 1], from[1..]);
+            }
+            const area = (v[1].x - v[0].x) * (v[2].y - v[0].y) - (v[2].x - v[0].x) * (v[1].y - v[0].y);
+            if (m.cull == @as(Mesh.Cull, if (area > 0) .clockwise else .counterclockwise)) continue;
+            if (area != 0 and (m.offset[0] != 0 or m.offset[1] != 0)) {
+                const z1 = v[1].z - v[0].z;
+                const z2 = v[2].z - v[0].z;
+                const dx = (z1 * (v[2].y - v[0].y) - z2 * (v[1].y - v[0].y)) / area;
+                const dy = (z2 * (v[1].x - v[0].x) - z1 * (v[2].x - v[0].x)) / area;
+                const by = @max(@abs(dx), @abs(dy)) * m.offset[0] + m.offset[1] / 8388608.0;
+                for (&v) |*q| q.z = std.math.clamp(q.z + by, 0, 1);
+            }
+            r.triangle(b.state, &v[0], &v[1], &v[2]) catch {};
+        }
     }
 
     fn flushGpu(r: *Raster) void {
         defer {
+            r.mesh_vertices.clearRetainingCapacity();
+            r.indices.clearRetainingCapacity();
             r.batches.clearRetainingCapacity();
             r.vertices.clearRetainingCapacity();
             r.cleared = null;
@@ -236,12 +332,90 @@ pub const Raster = struct {
             return;
         }
         const s = r.batches.items[0].state;
-        const f: Frame = .{ .target = s.target orelse return, .batches = r.batches.items, .vertices = r.vertices.items, .area = if (c) |q| q.area else s.clip, .clear = if (c) |q| q.color else null };
-        if (!r.gpu.?.draw(r.gpu.?.ctx, &f)) r.gpu = null;
+        var drawn: u32 = 0;
+        const f: Frame = .{ .target = s.target orelse return, .batches = r.batches.items, .vertices = r.vertices.items, .mesh = r.mesh_vertices.items, .indices = r.indices.items, .area = if (c) |q| q.area else s.clip, .clear = if (c) |q| q.color else null, .depth = s.depth, .drawn = &drawn };
+        const g = r.gpu.?;
+        if (g.draw(g.ctx, &f)) {
+            r.ahead = g.sync != null;
+            r.refused -|= 1;
+            return;
+        }
+        r.refuse();
+        if (g.sync == null) return;
+        const kept = r.gpu;
+        r.gpu = null;
+        defer r.gpu = kept;
+        for (f.batches[drawn..]) |*b| {
+            if (b.mesh) |*m| {
+                r.drawMesh(b, m);
+                continue;
+            }
+            const vs = f.vertices[b.first..][0..b.count];
+            var i: usize = 0;
+            while (i < vs.len) switch (b.kind) {
+                .triangle => {
+                    r.triangle(b.state, &vs[i], &vs[i + 1], &vs[i + 2]) catch {};
+                    i += 3;
+                },
+                .line => {
+                    r.line(b.state, &vs[i], &vs[i + 1], false) catch {};
+                    i += 2;
+                },
+                .point => {
+                    r.point(b.state, &vs[i]) catch {};
+                    i += 1;
+                },
+            };
+        }
+        r.flushTiles();
+    }
+
+    // Too often, and the CPU alone is faster
+    fn refuse(r: *Raster) void {
+        r.sync(true);
+        r.refused += 4;
+        if (r.refused > 64) r.gpu = null;
+    }
+
+    pub fn sync(r: *Raster, with_depth: bool) void {
+        const g = r.gpu orelse return;
+        const f = g.sync orelse return;
+        if (!r.ahead and !with_depth) return;
+        r.ahead = false;
+        if (!f(g.ctx, with_depth)) r.gpu = null;
+    }
+
+    // Pixels inside the target, without the rest of it; false: sync
+    pub fn read(r: *Raster, depth: bool, area: Rect, out: []u32) bool {
+        const g = r.gpu orelse return false;
+        const f = g.read orelse return false;
+        return f(g.ctx, depth, area, out);
+    }
+
+    pub fn clear(r: *Raster, c: *const Clear) void {
+        if (r.gpu) |g| if (g.clear) |f| {
+            if (f(g.ctx, c)) {
+                r.ahead = true;
+                return;
+            }
+            r.refuse();
+        };
+        if (c.color) |v| if (c.target) |g| clearColor(g, c.area, v);
+        if (c.z != null or c.stencil != null) if (c.depth) |b| clearDepth(b, c.area, c.z, c.stencil);
+    }
+
+    // Starts the queued drawing; the picture may stay on the GPU
+    pub fn submit(r: *Raster) void {
+        if (r.gpu != null) r.flushGpu();
+        r.flushTiles();
     }
 
     pub fn flush(r: *Raster) void {
-        if (r.gpu != null) r.flushGpu();
+        r.submit();
+        r.sync(false);
+    }
+
+    fn flushTiles(r: *Raster) void {
         if (r.prims.items.len > 0) {
             r.run(r.busy.items.len, drawTile, r);
             for (r.busy.items) |i| r.bins.items[i].clearRetainingCapacity();
@@ -697,7 +871,14 @@ fn shade(p: *const Prim, x: i32, y: i32, mask0: B) void {
     const tg = s.target orelse return;
     const at = tg.mem + @as(usize, @intCast(y)) * tg.pitch + @as(usize, @intCast(x)) * tg.f.bytes();
     const room: usize = @intCast(@max(0, tg.w - x));
-    if (s.blend) |b| cur = blended(cur, loadColor(tg.f, at, room), b.src, b.dst);
+    if (s.blend) |*b| cur = blended(cur, loadColor(tg.f, at, room), b);
+    if (s.color_mask != 15) {
+        const old = loadColor(tg.f, at, room);
+        if (s.color_mask & 1 == 0) cur.r = old.r;
+        if (s.color_mask & 2 == 0) cur.g = old.g;
+        if (s.color_mask & 4 == 0) cur.b = old.b;
+        if (s.color_mask & 8 == 0) cur.a = old.a;
+    }
     storeColor(tg.f, at, room, cur, mask, if (s.dither) ditherRow(y) else splat(0.5));
 }
 
@@ -715,7 +896,7 @@ fn fogOf(f: anytype, d: F) F {
 
 // TEXTURE STAGES
 
-const Ctx = struct { diffuse: *const Color, specular: *const Color, cur: Color, tex: Color, factor: Color };
+const Ctx = struct { diffuse: *const Color, specular: *const Color, cur: Color, tex: Color, factor: Color, all: [max_stages]Color = undefined };
 
 inline fn argOf(c: *const Ctx, which: u32) Color {
     var v = switch (which & 0xF) {
@@ -723,6 +904,7 @@ inline fn argOf(c: *const Ctx, which: u32) Color {
         t.TA.texture => c.tex,
         t.TA.factor => c.factor,
         t.TA.specular => c.specular.*,
+        8...15 => c.all[which & 7],
         else => c.cur,
     };
     if (which & t.TA.alpha_replicate != 0) v = .{ .r = v.a, .g = v.a, .b = v.a, .a = v.a };
@@ -735,8 +917,10 @@ inline fn sat(x: F) F {
 }
 
 // One channel: a, b arguments; aa: argument 1 alpha
-inline fn operate(op: u32, a: F, b: F, aa: F, c: *const Ctx) F {
+inline fn operate(op: u32, a: F, b: F, aa: F, o: F, c: *const Ctx) F {
     return sat(switch (op) {
+        t.TOP.multiply_add => o + a * b,
+        t.TOP.lerp => a * o + b * (splat(1) - o),
         t.TOP.select_arg1 => a,
         t.TOP.select_arg2 => b,
         t.TOP.modulate, t.TOP.premodulate => a * b,
@@ -761,11 +945,29 @@ inline fn operate(op: u32, a: F, b: F, aa: F, c: *const Ctx) F {
 }
 
 // Runs the texture stages; color-keyed texels leave mask
+fn alphaPart(g: *const Stage, c: *const Ctx) F {
+    if (g.alpha.op == t.TOP.disable) return c.cur.a;
+    const a = argOf(c, g.alpha.arg1).a;
+    return operate(g.alpha.op, a, argOf(c, g.alpha.arg2).a, a, argOf(c, g.alpha.arg0).a, c);
+}
+
+inline fn shifted(g: *const Stage, x: Color) Color {
+    var c = x;
+    if (g.color.shift != 0) {
+        const by = splat(@floatFromInt(@as(u32, 1) << @intCast(g.color.shift)));
+        c.r = sat(c.r * by);
+        c.g = sat(c.g * by);
+        c.b = sat(c.b * by);
+    }
+    if (g.alpha.shift != 0) c.a = sat(c.a * splat(@floatFromInt(@as(u32, 1) << @intCast(g.alpha.shift))));
+    return c;
+}
+
 fn textured(p: *const Prim, s: *const State, v: *const [max_varyings]Color, dx: F, dy: f32, mask: *B) Color {
     var c: Ctx = .{ .diffuse = &v[0], .specular = &v[1], .cur = v[0], .tex = undefined, .factor = Color.all(s.factor) };
     var bump: ?[2]F = null;
     var light: ?F = null;
-    for (s.stages[0..s.stage_count]) |*g| {
+    for (s.stages[0..s.stage_count], 0..) |*g, stage| {
         if (g.sampler) |*sm| {
             const q = &v[2 + g.coord];
             var u = q.r;
@@ -796,6 +998,7 @@ fn textured(p: *const Prim, s: *const State, v: *const [max_varyings]Color, dx: 
                 mask.* = both(mask.*, c.tex.a > splat(0.5));
                 if (!sm.tex.alpha) c.tex.a = splat(1);
             }
+            c.all[stage] = c.tex;
         }
         if (g.color.op == t.TOP.bump_env_map or g.color.op == t.TOP.bump_env_map_luminance) {
             // texels hold signed du, dv, and luminance:
@@ -805,25 +1008,24 @@ fn textured(p: *const Prim, s: *const State, v: *const [max_varyings]Color, dx: 
             if (g.color.op == t.TOP.bump_env_map_luminance) light = sat(c.tex.b * splat(g.lum_scale) + splat(g.lum_offset));
             continue;
         }
+        if (g.factor) |f| c.factor = Color.all(f);
         const a = argOf(&c, g.color.arg1);
         const b = argOf(&c, g.color.arg2);
+        const o: Color = if (g.color.op >= t.TOP.multiply_add) argOf(&c, g.color.arg0) else undefined;
         var out: Color = undefined;
-        if (g.color.op == t.TOP.dot_product3) {
+        if (g.color.op == t.TOP.dot_product3 or g.color.op == t.TOP.dot_rgb) {
             const h = splat(0.5);
             const d = sat(((a.r - h) * (b.r - h) + (a.g - h) * (b.g - h) + (a.b - h) * (b.b - h)) * splat(4));
-            c.cur = .{ .r = d, .g = d, .b = d, .a = d };
+            out = .{ .r = d, .g = d, .b = d, .a = d };
+            if (g.color.op == t.TOP.dot_rgb) out.a = alphaPart(g, &c);
+            c.cur = shifted(g, out);
             continue;
         }
-        out.r = operate(g.color.op, a.r, b.r, a.a, &c);
-        out.g = operate(g.color.op, a.g, b.g, a.a, &c);
-        out.b = operate(g.color.op, a.b, b.b, a.a, &c);
-        if (g.alpha.op == t.TOP.disable) {
-            out.a = c.cur.a;
-        } else {
-            const aa = argOf(&c, g.alpha.arg1).a;
-            out.a = operate(g.alpha.op, aa, argOf(&c, g.alpha.arg2).a, aa, &c);
-        }
-        c.cur = out;
+        out.r = operate(g.color.op, a.r, b.r, a.a, o.r, &c);
+        out.g = operate(g.color.op, a.g, b.g, a.a, o.g, &c);
+        out.b = operate(g.color.op, a.b, b.b, a.a, o.b, &c);
+        out.a = alphaPart(g, &c);
+        c.cur = shifted(g, out);
     }
     return c.cur;
 }
@@ -844,7 +1046,7 @@ fn levelOf(p: *const Prim, g: *const Stage, sm: *const tx.Sampler, dx: F, dy: f3
         ay = (ay - c * @as(V4, @splat(p.rhw.dy))) * w;
     }
     const l = &sm.tex.faces[0][0];
-    const size: V4 = .{ @floatFromInt(l.w), @floatFromInt(l.h), if (sm.tex.cube) @floatFromInt(l.w) else 0, 0 };
+    const size: V4 = .{ @floatFromInt(l.w), @floatFromInt(l.h), if (sm.tex.cube) @floatFromInt(l.w) else if (sm.tex.volume) @floatFromInt(l.d) else 0, 0 };
     ax *= size;
     ay *= size;
     const m = @max(t.dot3(ax, ax), t.dot3(ay, ay));
@@ -854,7 +1056,7 @@ fn levelOf(p: *const Prim, g: *const Stage, sm: *const tx.Sampler, dx: F, dy: f3
 
 // BLENDING
 
-inline fn factorOf(f: u32, s: *const Color, d: *const Color) Color {
+inline fn factorOf(f: u32, s: *const Color, d: *const Color, k: *const Color) Color {
     const o = splat(1);
     return switch (f) {
         t.BLEND.zero => Color.all(@splat(0)),
@@ -867,24 +1069,41 @@ inline fn factorOf(f: u32, s: *const Color, d: *const Color) Color {
         t.BLEND.dest_color => d.*,
         t.BLEND.inv_dest_color => .{ .r = o - d.r, .g = o - d.g, .b = o - d.b, .a = o - d.a },
         t.BLEND.src_alpha_sat => blk: {
-            const k = @min(s.a, o - d.a);
-            break :blk .{ .r = k, .g = k, .b = k, .a = o };
+            const m = @min(s.a, o - d.a);
+            break :blk .{ .r = m, .g = m, .b = m, .a = o };
         },
+        t.BLEND.constant => k.*,
+        t.BLEND.inv_constant => .{ .r = o - k.r, .g = o - k.g, .b = o - k.b, .a = o - k.a },
+        t.BLEND.constant_alpha => .{ .r = k.a, .g = k.a, .b = k.a, .a = k.a },
+        t.BLEND.inv_constant_alpha => .{ .r = o - k.a, .g = o - k.a, .b = o - k.a, .a = o - k.a },
         else => Color.all(@splat(1)),
     };
 }
 
-fn blended(s0: Color, d: Color, sf: u32, df0: u32) Color {
+inline fn combine(op: BlendOp, s: F, d: F, a: F, b: F) F {
+    return switch (op) {
+        .add => s * a + d * b,
+        .subtract => s * a - d * b,
+        .reverse_subtract => d * b - s * a,
+        .min => @min(s, d),
+        .max => @max(s, d),
+    };
+}
+
+fn blended(s0: Color, d: Color, w: *const Blend) Color {
     const s: Color = .{ .r = sat(s0.r), .g = sat(s0.g), .b = sat(s0.b), .a = sat(s0.a) };
     // BOTHSRCALPHA and BOTHINVSRCALPHA set the destination too:
-    const df = switch (sf) {
+    const df = switch (w.src) {
         t.BLEND.both_src_alpha => t.BLEND.inv_src_alpha,
         t.BLEND.both_inv_src_alpha => t.BLEND.src_alpha,
-        else => df0,
+        else => w.dst,
     };
-    const a = factorOf(sf, &s, &d);
-    const b = factorOf(df, &s, &d);
-    return .{ .r = s.r * a.r + d.r * b.r, .g = s.g * a.g + d.g * b.g, .b = s.b * a.b + d.b * b.b, .a = s.a * a.a + d.a * b.a };
+    const k = Color.all(w.color);
+    const a = factorOf(w.src, &s, &d, &k);
+    const b = factorOf(df, &s, &d, &k);
+    const aa = if (w.src_alpha == 0) a.a else factorOf(w.src_alpha, &s, &d, &k).a;
+    const ba = if (w.dst_alpha == 0) b.a else factorOf(w.dst_alpha, &s, &d, &k).a;
+    return .{ .r = combine(w.op, s.r, d.r, a.r, b.r), .g = combine(w.op, s.g, d.g, a.g, b.g), .b = combine(w.op, s.b, d.b, a.b, b.b), .a = combine(w.op_alpha, s.a, d.a, aa, ba) };
 }
 
 // PIXELS IN MEMORY

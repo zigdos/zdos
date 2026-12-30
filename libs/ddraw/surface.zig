@@ -701,7 +701,9 @@ fn clips(s: *const Surface, dr: RECT, buf: *[1]RECT) ?[]const RECT {
 
 fn fillRect(s: *Surface, dr: RECT, value: u32) HRESULT {
     if (s.f.kind == .dxt) return core.DDERR_UNSUPPORTED;
+    if (s.f.zbuffer and s.clipper == null and core.d3d7.fillDepth(s, dr, value)) return core.DD_OK;
     core.finish();
+    if (s.f.zbuffer) core.d3d7.finishDepth(s);
     var buf: [1]RECT = undefined;
     const list = clips(s, dr, &buf) orelse return core.DDERR_INVALIDRECT;
     const v = s.view();
@@ -757,6 +759,8 @@ fn blt(s: *Surface, dst_rect: ?*const RECT, src_iface: P, src_rect: ?*const RECT
 // keyed destination of the same memory
 pub fn run(s: *Surface, list: []const RECT, src: *Surface, b0: pixels.Blit) HRESULT {
     core.finish();
+    if (s.f.zbuffer) core.d3d7.finishDepth(s);
+    if (src.f.zbuffer) core.d3d7.finishDepth(src);
     var b = b0;
     var sv = src.view();
     var copy: ?[]align(16) u8 = null;
@@ -1019,6 +1023,7 @@ const Calls = struct {
         const r = if (rect) |p| p.* else s.bounds();
         if (!rectIn(r, s.bounds())) return core.DDERR_INVALIDRECT;
         core.finish();
+        if (s.f.zbuffer) core.d3d7.finishDepth(s);
         const at = if (s.f.kind == .dxt)
             s.mem + @as(usize, @intCast(@divTrunc(r.top, 4))) * s.pitch + @as(usize, @intCast(@divTrunc(r.left, 4))) * @as(usize, if (s.f.dxt == 1) 8 else 16)
         else
