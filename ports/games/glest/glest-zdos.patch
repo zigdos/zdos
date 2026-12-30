@@ -1,0 +1,400 @@
+--- a/source/shared_lib/include/platform/sdl/platform_main.h
++++ b/source/shared_lib/include/platform/sdl/platform_main.h
+@@ -722,8 +722,7 @@
+ 		}
+ 	} else {
+ 		if (SystemFlags::VERBOSE_MODE_ENABLED) printf("In [%s::%s Line: %d]\n", __FILE__, __FUNCTION__, __LINE__);
+-		if (SDL_Init(SDL_INIT_TIMER | SDL_INIT_AUDIO | SDL_INIT_VIDEO | SDL_INIT_JOYSTICK | \
+-			SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS) < 0) {
++		if (SDL_Init(SDL_INIT_TIMER | SDL_INIT_VIDEO | SDL_INIT_EVENTS) < 0) {
+ 			if (SystemFlags::VERBOSE_MODE_ENABLED) printf("In [%s::%s Line: %d]\n", __FILE__, __FUNCTION__, __LINE__);
+ 			std::cerr << "Couldn't initialize SDL: " << SDL_GetError() << "\n";
+ 			return 3;
+--- a/source/shared_lib/sources/platform/common/platform_common.cpp
++++ b/source/shared_lib/sources/platform/common/platform_common.cpp
+@@ -1058,7 +1058,7 @@
+ 			glob_t globbuf;
+ 
+ 			int res = glob(mypath.c_str(), 0, 0, &globbuf);
+-#if !defined(__APPLE__) && !defined(__FreeBSD__) && !defined(__OpenBSD__)
++#if !defined(__APPLE__) && !defined(__FreeBSD__) && !defined(__OpenBSD__) && !defined(__zdos__)
+ 			if (res < 0) {
+ 				std::stringstream msg;
+ 				msg << "#2 Couldn't scan directory '" << mypath << "': " << strerror(errno);
+@@ -1091,13 +1091,13 @@
+ 			globfree(&globbuf);
+ 
+ 			// Look recursively for sub-folders
+-#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__)
++#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__zdos__)
+ 			res = glob(mypath.c_str(), 0, 0, &globbuf);
+ #else
+ 			res = glob(mypath.c_str(), GLOB_ONLYDIR, 0, &globbuf);
+ #endif
+ 
+-#if !defined(__APPLE__) && !defined(__FreeBSD__) && !defined(__OpenBSD__)
++#if !defined(__APPLE__) && !defined(__FreeBSD__) && !defined(__OpenBSD__) && !defined(__zdos__)
+ 			if (res < 0) {
+ 				std::stringstream msg;
+ 				msg << "#3 Couldn't scan directory '" << mypath << "': " << strerror(errno);
+@@ -1106,7 +1106,7 @@
+ #endif
+ 
+ 			for (int i = 0; i < (int) globbuf.gl_pathc; ++i) {
+-#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__)
++#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__zdos__)
+ 				struct stat statStruct;
+ 				// only process if dir..
+ 				lstat(globbuf.gl_pathv[i], &statStruct);
+@@ -1225,7 +1225,7 @@
+ 
+ 			int globFlags = 0;
+ 			if (EndsWith(mypath, "{,.}*") == true) {
+-#ifndef WIN32
++#if !defined(WIN32) && !defined(__zdos__)
+ 				globFlags = GLOB_BRACE;
+ #else
+ 				// Windows glob source cannot handle GLOB_BRACE
+@@ -1235,7 +1235,7 @@
+ 			}
+ 
+ 			int res = glob(mypath.c_str(), globFlags, 0, &globbuf);
+-#if !defined(__APPLE__) && !defined(__FreeBSD__) && !defined(__OpenBSD__)
++#if !defined(__APPLE__) && !defined(__FreeBSD__) && !defined(__OpenBSD__) && !defined(__zdos__)
+ 			if (res < 0) {
+ 				std::stringstream msg;
+ 				msg << "#4 Couldn't scan directory '" << mypath << "': " << strerror(errno);
+@@ -1267,14 +1267,14 @@
+ 			globfree(&globbuf);
+ 
+ 			// Look recursively for sub-folders
+-#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__)
++#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__zdos__)
+ 			res = glob(mypath.c_str(), 0, 0, &globbuf);
+ #else //APPLE doesn't have the GLOB_ONLYDIR definition..
+ 			globFlags |= GLOB_ONLYDIR;
+ 			res = glob(mypath.c_str(), globFlags, 0, &globbuf);
+ #endif
+ 
+-#if !defined(__APPLE__) && !defined(__FreeBSD__) && !defined(__OpenBSD__)
++#if !defined(__APPLE__) && !defined(__FreeBSD__) && !defined(__OpenBSD__) && !defined(__zdos__)
+ 			if (res < 0) {
+ 				std::stringstream msg;
+ 				msg << "#5 Couldn't scan directory '" << mypath << "': " << strerror(errno);
+@@ -1283,7 +1283,7 @@
+ #endif
+ 
+ 			for (int i = 0; i < (int) globbuf.gl_pathc; ++i) {
+-#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__)
++#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__zdos__)
+ 				struct stat statStruct;
+ 				// only get if dir..
+ 				lstat(globbuf.gl_pathv[i], &statStruct);
+@@ -1373,7 +1373,7 @@
+ 
+ 			int res = glob(mypath.c_str(), 0, 0, &globbuf);
+ 
+-#if !defined(__APPLE__) && !defined(__FreeBSD__) && !defined(__OpenBSD__)
++#if !defined(__APPLE__) && !defined(__FreeBSD__) && !defined(__OpenBSD__) && !defined(__zdos__)
+ 			if (res < 0) {
+ 				std::stringstream msg;
+ 				msg << "#6 Couldn't scan directory '" << mypath << "': " << strerror(errno);
+@@ -1404,13 +1404,13 @@
+ 			globfree(&globbuf);
+ 
+ 			// Look recursively for sub-folders
+-#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__)
++#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__zdos__)
+ 			res = glob(mypath.c_str(), 0, 0, &globbuf);
+ #else //APPLE doesn't have the GLOB_ONLYDIR definition..
+ 			res = glob(mypath.c_str(), GLOB_ONLYDIR, 0, &globbuf);
+ #endif
+ 
+-#if !defined(__APPLE__) && !defined(__FreeBSD__) && !defined(__OpenBSD__)
++#if !defined(__APPLE__) && !defined(__FreeBSD__) && !defined(__OpenBSD__) && !defined(__zdos__)
+ 			if (res < 0) {
+ 				std::stringstream msg;
+ 				msg << "#7 Couldn't scan directory '" << mypath << "': " << strerror(errno);
+@@ -1419,7 +1419,7 @@
+ #endif
+ 
+ 			for (int i = 0; i < (int) globbuf.gl_pathc; ++i) {
+-#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__)
++#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__zdos__)
+ 				struct stat statStruct;
+ 				// only get if dir..
+ 				lstat(globbuf.gl_pathv[i], &statStruct);
+--- a/source/shared_lib/sources/platform/miniupnpc/minissdpc.c
++++ b/source/shared_lib/sources/platform/miniupnpc/minissdpc.c
+@@ -436,6 +436,12 @@
+ 		int ipv6, unsigned char ttl,
+ 		int * error,
+ 		int searchalltypes) {
++#ifdef __zdos__
++	/* ZDOS: no multicast, so no SSDP */
++	if (error)
++		*error = MINISSDPC_SOCKET_ERROR;
++	return NULL;
++#else
+ 	struct UPNPDev * tmp;
+ 	struct UPNPDev * devlist = 0;
+ 	unsigned int scope_id = 0;
+@@ -807,5 +813,6 @@
+ error:
+ 	closesocket(sudp);
+ 	return devlist;
++#endif
+ }
+ 
+--- a/source/shared_lib/sources/platform/posix/socket.cpp
++++ b/source/shared_lib/sources/platform/posix/socket.cpp
+@@ -327,7 +327,7 @@
+ 		//	class Socket
+ 		// ===============================================
+ 
+-#if defined(__FreeBSD__) || defined(__FreeBSD_kernel__) || defined(__OpenBSD__) || defined(BSD) || defined(__APPLE__) || defined(__linux__)
++#if defined(__FreeBSD__) || defined(__FreeBSD_kernel__) || defined(__OpenBSD__) || defined(BSD) || defined(__APPLE__) || defined(__linux__) || defined(__zdos__)
+ # define USE_GETIFADDRS 1
+ # include <ifaddrs.h>
+ #endif
+@@ -719,6 +719,8 @@
+ 			}
+ 			freeifaddrs(ifap);
+ 
++#ifndef __zdos__
++			// ZDOS: getifaddrs above has them all, no SIOCGIFADDR
+ 			if (Socket::intfTypes.empty()) {
+ 				Socket::intfTypes.push_back("lo");
+ 				Socket::intfTypes.push_back("eth");
+@@ -786,6 +788,7 @@
+ 					}
+ 				}
+ 			}
++#endif
+ 		}
+ #endif
+ 
+--- a/source/shared_lib/sources/util/util.cpp
++++ b/source/shared_lib/sources/util/util.cpp
+@@ -291,7 +291,10 @@
+ 		}
+ 
+ 		inline bool acquire_file_lock(int hnd) {
+-#ifndef WIN32
++#if defined(__zdos__)
++			// ZDOS: no fcntl locks
++			return true;
++#elif !defined(WIN32)
+ 			struct ::flock lock;
+ 			// Initialize the flock structure.
+ 			memset(&lock, 0, sizeof(lock));
+@@ -507,7 +510,7 @@
+ 
+ #ifndef WIN32
+ 						//SystemFlags::lockFile = open(lockfile.c_str(), O_WRONLY | O_CREAT | O_EXCL, S_IRUSR|S_IWUSR);
+-						SystemFlags::lockFile = open(lockfile.c_str(), O_WRONLY | O_CREAT, S_IREAD | S_IWRITE);
++						SystemFlags::lockFile = open(lockfile.c_str(), O_WRONLY | O_CREAT, S_IRUSR | S_IWUSR);
+ #else
+ 						SystemFlags::lockFile = _open(lockfile.c_str(), O_WRONLY | O_CREAT, S_IREAD | S_IWRITE);
+ #endif
+@@ -528,7 +531,7 @@
+ 								}
+ 								//SystemFlags::lockFile = open(newlockfile.c_str(), O_WRONLY | O_CREAT | O_EXCL, S_IRUSR|S_IWUSR);
+ #ifndef WIN32
+-								SystemFlags::lockFile = open(newlockfile.c_str(), O_WRONLY | O_CREAT, S_IREAD | S_IWRITE);
++								SystemFlags::lockFile = open(newlockfile.c_str(), O_WRONLY | O_CREAT, S_IRUSR | S_IWUSR);
+ #else
+ 								SystemFlags::lockFile = _open(newlockfile.c_str(), O_WRONLY | O_CREAT, S_IREAD | S_IWRITE);
+ 
+--- a/source/game/game/game.cpp
++++ b/source/game/game/game.cpp
+@@ -2492,6 +2492,10 @@
+ 
+ 			menuItems.push_back("  " + lang.getString("Cancel") + "  ");
+ 
++			// opens the menu by mouse too:
++			menuButton.init(930, 722, 60, 20);
++			menuButton.setText("Menu");
++
+ 			popupMenu.setW(100);
+ 			popupMenu.setH(100);
+ 			popupMenu.init("  " + lang.getString("GameMenuTitle") + "  ",
+@@ -5029,6 +5033,11 @@
+ 			bool originalIsMarkCellEnabled = isMarkCellEnabled;
+ 			bool originalIsUnMarkCellEnabled = isUnMarkCellEnabled;
+ 
++			if (menuButton.mouseClick(x, y)) {
++				popupMenu.setEnabled(!popupMenu.getEnabled());
++				popupMenu.setVisible(popupMenu.getEnabled());
++				return;
++			}
+ 			if (popupMenu.mouseClick(x, y)) {
+ 				std::pair < int,
+ 					string > result = popupMenu.mouseClickedMenuItem(x, y);
+@@ -6023,6 +6032,7 @@
+ 				return;
+ 			}
+ 
++			menuButton.mouseMove(x, y);
+ 			popupMenu.mouseMove(x, y);
+ 			popupMenuSwitchTeams.mouseMove(x, y);
+ 			popupMenuDisconnectPlayer.mouseMove(x, y);
+@@ -7723,6 +7733,7 @@
+ 
+ 		renderVideoPlayer();
+ 
++		renderer.renderButton(&menuButton);
+ 		renderer.renderPopupMenu(&popupMenu);
+ 		renderer.renderPopupMenu(&popupMenuSwitchTeams);
+ 		renderer.renderPopupMenu(&popupMenuDisconnectPlayer);
+--- a/source/game/game/game.h
++++ b/source/game/game/game.h
+@@ -170,6 +170,7 @@
+ 
+ 		time_t lastMaxUnitCalcTime;
+ 
++		GraphicButton menuButton;
+ 		PopupMenu popupMenu;
+ 		PopupMenu popupMenuSwitchTeams;
+ 		PopupMenu popupMenuDisconnectPlayer;
+--- a/source/game/graphics/renderer.cpp
++++ b/source/game/graphics/renderer.cpp
+@@ -1400,6 +1400,7 @@
+ 		bool frustumChanged = false;
+ 		if (VisibleQuadContainerCache::enableFrustumCalcs == true) {
+ 			frustumChanged = ExtractFrustum(quadCache);
++			quadCache.frustumMoved |= frustumChanged;
+ 		}
+ 
+ 		if (frustumChanged && SystemFlags::VERBOSE_MODE_ENABLED) {
+@@ -4254,14 +4255,14 @@
+ 			destroy(); // clear any previous map data
+ 			this->map = map;
+ 			loadVisibleLayers(coordStep, qCache);
+-		} else if (lastVisibleQuad != qCache.lastVisibleQuad) {
++		} else if (lastLists != qCache.lists) {
+ 			//printf("New Visible Quad loading\n");
+ 			destroy(); // clear any previous map data
+ 			this->map = map;
+ 			loadVisibleLayers(coordStep, qCache);
+ 		}
+ 
+-		lastVisibleQuad = qCache.lastVisibleQuad;
++		lastLists = qCache.lists;
+ 		//printf("About to render %d layers\n",layers.size());
+ 
+ 		glClientActiveTexture(fowTexUnit);
+@@ -8956,6 +8957,7 @@
+ 			if (forceNew == true ||
+ 				(updateOnDirtyFrame == true &&
+ 				(world->getFrameCount() != quadCache.cacheFrame ||
++					quadCache.frustumMoved ||
+ 					visibleQuad != quadCache.lastVisibleQuad))) {
+ 
+ 				// Dump cached info
+@@ -9050,7 +9052,7 @@
+ 					}
+ 				}
+ 
+-				if (forceNew == true || visibleQuad != quadCache.lastVisibleQuad) {
++				if (forceNew == true || quadCache.frustumMoved || visibleQuad != quadCache.lastVisibleQuad) {
+ 					// Object calculations
+ 					const Map *map = world->getMap();
+ 					// clear visibility of old objects
+@@ -9059,6 +9061,7 @@
+ 						quadCache.visibleObjectList[visibleIndex]->setVisible(false);
+ 					}
+ 					quadCache.clearNonVolatileCacheData();
++					++quadCache.lists;
+ 
+ 					//int loops1=0;
+ 					PosQuadIterator pqi(map, visibleQuad, Map::cellScale);
+@@ -9128,24 +9131,16 @@
+ 									}
+ 								}
+ 							} else {
+-								//bool insideQuad = false;
+-
+-								//if( !insideQuad) {
+-								SurfaceCell *sc = map->getSurfaceCell(pos.x, pos.y);
+-								bool insideQuad = CubeInFrustum(quadCache.frustumData, sc->getVertex().x, sc->getVertex().y, sc->getVertex().z, 0);
+-								//}
+-								if (!insideQuad) {
+-									SurfaceCell *sc = map->getSurfaceCell(pos.x + 1, pos.y);
+-									insideQuad = CubeInFrustum(quadCache.frustumData, sc->getVertex().x, sc->getVertex().y, sc->getVertex().z, 0);
+-								}
+-								if (!insideQuad) {
+-									SurfaceCell *sc = map->getSurfaceCell(pos.x, pos.y + 1);
+-									insideQuad = CubeInFrustum(quadCache.frustumData, sc->getVertex().x, sc->getVertex().y, sc->getVertex().z, 0);
+-								}
+-								if (!insideQuad) {
+-									SurfaceCell *sc = map->getSurfaceCell(pos.x + 1, pos.y + 1);
+-									insideQuad = CubeInFrustum(quadCache.frustumData, sc->getVertex().x, sc->getVertex().y, sc->getVertex().z, 0);
++								// Cells at the edges have no corner in view
++								const Vec3f a = map->getSurfaceCell(pos.x, pos.y)->getVertex();
++								Vec3f low = a, high = a;
++								for (int k = 1; k < 4; ++k) {
++									const Vec3f v = map->getSurfaceCell(pos.x + (k & 1), pos.y + (k >> 1))->getVertex();
++									low = Vec3f(std::min(low.x, v.x), std::min(low.y, v.y), std::min(low.z, v.z));
++									high = Vec3f(std::max(high.x, v.x), std::max(high.y, v.y), std::max(high.z, v.z));
+ 								}
++								const Vec3f mid = (low + high) * 0.5f, half = (high - low) * 0.5f;
++								bool insideQuad = CubeInFrustum(quadCache.frustumData, mid.x, mid.y, mid.z, std::max(half.x, std::max(half.y, half.z)));
+ 
+ 								if (insideQuad == true) {
+ 									quadCache.visibleScaledCellList.push_back(pos);
+@@ -9168,6 +9163,7 @@
+ 				}
+ 				quadCache.cacheFrame = world->getFrameCount();
+ 				quadCache.lastVisibleQuad = visibleQuad;
++				quadCache.frustumMoved = false;
+ 			}
+ 		}
+ 
+--- a/source/game/graphics/renderer.h
++++ b/source/game/graphics/renderer.h
+@@ -91,6 +91,8 @@
+ 			visibleScaledCellToScreenPosList = obj.visibleScaledCellToScreenPosList;
+ 			lastVisibleQuad = obj.lastVisibleQuad;
+ 			frustumData = obj.frustumData;
++			frustumMoved = obj.frustumMoved;
++			lists = obj.lists;
+ 			proj = obj.proj;
+ 			modl = obj.modl;
+ 			frustumDataCache = obj.frustumDataCache;
+@@ -100,6 +102,8 @@
+ 
+ 		inline VisibleQuadContainerCache() {
+ 			cacheFrame = 0;
++			frustumMoved = true;
++			lists = 0;
+ 			clearFrustumData();
+ 			clearCacheData();
+ 		}
+@@ -149,6 +153,8 @@
+ 		std::map<Vec2i, Vec3f> visibleScaledCellToScreenPosList;
+ 
+ 		static bool enableFrustumCalcs;
++		bool frustumMoved; // since the lists were made
++		unsigned int lists; // made so far
+ 		vector<vector<float> > frustumData;
+ 		vector<float> proj;
+ 		vector<float> modl;
+@@ -344,7 +350,7 @@
+ 
+ 		class MapRenderer {
+ 		public:
+-			inline MapRenderer() : map(NULL) {
++			inline MapRenderer() : map(NULL), lastLists(0) {
+ 			}
+ 			inline ~MapRenderer() {
+ 				destroy();
+@@ -411,7 +417,7 @@
+ 			};
+ 			typedef std::vector<Layer*> Layers;
+ 			Layers layers;
+-			Quad2i lastVisibleQuad;
++			unsigned int lastLists;
+ 		} mapRenderer;
+ 
+ 		bool ExtractFrustum(VisibleQuadContainerCache &quadCacheItem);
