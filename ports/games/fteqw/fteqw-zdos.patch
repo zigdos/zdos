@@ -1,0 +1,168 @@
+--- a/engine/client/m_download.c
++++ b/engine/client/m_download.c
+@@ -3137,7 +3137,11 @@
+ #else
+ 	doautoupdate |= autoupdate;
+ 
++#ifdef __zdos__
++	if (1)	//the sources need https
++#else
+ 	if (COM_CheckParm("-noupdate") || COM_CheckParm("-noupdates"))
++#endif
+ 		allowphonehome = false;
+ 	#ifdef HAVE_CLIENT
+ 	else if (pkg_autoupdate.ival >= 1)
+--- a/engine/client/sys_win.c
++++ b/engine/client/sys_win.c
+@@ -2507,7 +2507,7 @@
+ static const IID qIID_IShellLinkW	= {0x000214F9L, 0, 0, {0xc0,0,0,0,0,0,0,0x46}};
+ 
+ #include <shlobj.h>
+-#if defined(_MSC_VER) && _MSC_VER <= 1200
++#if defined(__zdos__) || defined(_MSC_VER) && _MSC_VER <= 1200
+ #define pSHBrowseForFolderW SHBrowseForFolderW
+ #define pSHGetPathFromIDListW SHGetPathFromIDListW
+ #define pSHGetSpecialFolderPathW SHGetSpecialFolderPathW
+@@ -2515,6 +2515,12 @@
+ void Win7_Init(void)
+ {
+ }
++void Win7_TaskListInit(void)
++{
++}
++void Sys_RecentServer(char *command, char *target, char *title, char *desc)
++{
++}
+ #else
+ 
+ typedef struct qSHARDAPPIDINFOLINK {
+@@ -3385,6 +3391,12 @@
+ 	return MessageBoxW(hWnd, widetext, widecaption, uType);
+ }
+ 
++#ifdef __zdos__
++qboolean Sys_RunInstaller(void)
++{
++	return false;
++}
++#else
+ #ifdef WEBCLIENT
+ #ifndef GWLP_WNDPROC
+ #define GWLP_WNDPROC GWL_WNDPROC
+@@ -3992,6 +4004,8 @@
+ }
+ #endif
+ 
++#endif
++
+ #if defined(_MSC_VER) && defined(_AMD64_)
+ #pragma optimize( "", off)	//64bit msvc sucks and falls over when trying to inline Host_Frame
+ #endif
+@@ -4203,7 +4217,7 @@
+ 				Sys_Error ("Couldn't determine current directory");
+ 		}
+ 
+-#ifdef WEBCLIENT
++#if defined(WEBCLIENT) && !defined(__zdos__)
+ 		c = COM_CheckParm("-makeinstaller");
+ 		if (c)
+ 		{
+@@ -4481,6 +4495,12 @@
+ 
+ 
+ HCURSOR	hArrowCursor, hCustomCursor;
++#ifdef __zdos__	//the games' own are small and black
++void *WIN_CreateCursor(const qbyte *imagedata, int width, int height, uploadfmt_t format, float hotx, float hoty, float scale)
++{
++	return hArrowCursor;
++}
++#else
+ void *WIN_CreateCursor(const qbyte *imagedata, int width, int height, uploadfmt_t format, float hotx, float hoty, float scale)
+ {
+ 	BITMAPV4HEADER bi;
+@@ -4567,6 +4587,8 @@
+ 	return hAlphaCursor;
+ }
+ 
++#endif
++
+ qboolean WIN_SetCursor(void *cursor)
+ {
+ 	static POINT		current_pos;	//static to avoid bugs in vista(32) with largeaddressaware (this is fixed in win7). fixed exe base address prevents this from going above 2gb.
+@@ -4582,7 +4604,8 @@
+ }
+ void WIN_DestroyCursor(void *cursor)
+ {
+-	DestroyIcon(cursor);
++	if (cursor != hArrowCursor)
++		DestroyIcon(cursor);
+ }
+ 
+ 
+--- a/engine/common/fs.c
++++ b/engine/common/fs.c
+@@ -8194,7 +8194,7 @@
+ 	struct
+ 	{
+ 		char path[MAX_OSPATH];
+-	} homedir[WINHOME_COUNT];
++	} homedir[WINHOME_COUNT] = {0};
+ 	int i;
+ 
+ 	/*HMODULE shfolder =*/ Sys_LoadLibrary("shfolder.dll", funcs);
+--- a/engine/common/fs_win32.c
++++ b/engine/common/fs_win32.c
+@@ -346,7 +346,7 @@
+ 		if (GetTempPathW(countof(tmppath), tmppath))
+ 			if ((seq=GetTempFileNameW(tmppath, L"fte", ++seq, osname)))
+ 				h = CreateFileW(osname, GENERIC_READ|GENERIC_WRITE, FILE_SHARE_DELETE, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY|FILE_FLAG_DELETE_ON_CLOSE, NULL);
+-		if (!h)
++		if (h == INVALID_HANDLE_VALUE)
+ 			return VFSPIPE_Open(1, true);
+ 		DeleteFileW(osname);
+ 
+@@ -364,7 +364,7 @@
+ 		if (GetTempPathA(countof(tmppath), tmppath))
+ 			if ((seq=GetTempFileNameA(tmppath, "fte", ++seq, osname)))
+ 				h = CreateFileA(osname, GENERIC_READ|GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, NULL);
+-		if (!h)
++		if (h == INVALID_HANDLE_VALUE)
+ 			return VFSPIPE_Open(1, true);
+ 
+ 		file = Z_Malloc(sizeof(vfsw32file_t) + strlen(osname)+1);
+@@ -768,7 +768,9 @@
+ 
+ 	np->pub.FileStat		= VFSW32_FileStat;
+ 
++#ifndef __zdos__
+ #undef CreateFile //stoopid windows.h
++#endif
+ 	np->pub.CreateFile		= VFSW32_CreateLoc;
+ 	np->pub.RenameFile		= VFSW32_RenameFile;
+ 	np->pub.RemoveFile		= VFSW32_RemoveFile;
+--- a/engine/common/pr_bgcmd.c
++++ b/engine/common/pr_bgcmd.c
+@@ -129,7 +129,9 @@
+ 	double d = strtod(str, &str);
+ 	if (d < 0)
+ 	{
+-#if (defined(_WIN64) && !defined(WINRT)) || (defined(__linux__)&&defined(__LP64__))
++#ifdef __zdos__
++		return 64*1024*1024;	//reserved memory is real memory there.
++#elif (defined(_WIN64) && !defined(WINRT)) || (defined(__linux__)&&defined(__LP64__))
+ 		return 0x80000000;	//use of virtual address space rather than physical memory means we can just go crazy and use the max of 2gb.
+ #elif defined(FTE_TARGET_WEB)
+ 		return 8*1024*1024;
+--- a/engine/gl/gl_backend.c
++++ b/engine/gl/gl_backend.c
+@@ -1496,8 +1496,8 @@
+ 		}
+ 
+ 	if (!TEXVALID(*tex))
+-		*tex = Image_CreateTexture("***fog***", NULL, IF_CLAMP|IF_NOMIPMAP);
+-	Image_Upload(*tex, TF_RGBA32, fogdata, NULL, FOGS, FOGT, 1, IF_CLAMP|IF_NOMIPMAP);
++		*tex = Image_CreateTexture("***fog***", NULL, IF_CLAMP|IF_NOMIPMAP|IF_NOPURGE);
++	Image_Upload(*tex, TF_RGBA32, fogdata, NULL, FOGS, FOGT, 1, IF_CLAMP|IF_NOMIPMAP|IF_NOPURGE);
+ }
+ 
+ void GLBE_DestroyFBOs(void)

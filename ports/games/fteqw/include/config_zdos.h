@@ -1,0 +1,11 @@
+#include "config_fteqw.h"
+#undef HAVE_WINSSPI
+#define LIBVORBISFILE_STATIC
+#undef AVAIL_MP3_ACM
+#undef HAVE_SPEECHTOTEXT
+#undef HAVE_CDPLAYER
+#undef VKQUAKE
+#undef D3D8QUAKE
+#undef D3D9QUAKE
+#undef D3D11QUAKE
+#undef AVAIL_WASAPI
