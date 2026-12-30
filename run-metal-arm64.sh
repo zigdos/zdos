@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs the metal edition for ARM64 in QEMU, the serial console
-# on this terminal. ramfb, as ZDOS draws on a framebuffer.
+# on this terminal.
 #   ./run-metal-arm64.sh [QEMU options]
 # Quit: close the window, or Ctrl+A then X.
 set -e
@@ -91,13 +91,38 @@ fi
 
 if [ "$(uname)" = Darwin ]; then display=cocoa audio=coreaudio; else display=sdl audio=pa; fi
 
+# The graphics card: gl draws 3D on the GPU of the host, virtio on
+# the CPU, std is a plain framebuffer. ZDOS_GPU= picks one, else gl
+# if this computer can. -display among the arguments: virtio
+has_device() { qemu-system-aarch64 -device help 2>/dev/null | grep "\"$1\"" >/dev/null; }
+can_gl() {
+    has_device virtio-gpu-gl-pci || return 1
+    for a in "$@"; do
+        case "$a" in -display | --display | -nographic | --nographic) return 1 ;; esac
+    done
+    for d in /dev/dri/renderD*; do
+        [ -r "$d" ] && [ -w "$d" ] && return 0
+    done
+    return 1
+}
+gpu=${ZDOS_GPU:-$(can_gl "$@" && echo gl || echo virtio)}
+case "$gpu" in
+    gl)
+        has_device virtio-gpu-gl-pci || { echo "ZDOS_GPU=gl: this QEMU has no virtio-gpu-gl-pci"; exit 1; }
+        card=(-device virtio-gpu-gl-pci) display=$display,gl=on
+        ;;
+    virtio) if has_device virtio-gpu-pci; then card=(-device virtio-gpu-pci); else card=(-device ramfb); fi ;;
+    std) card=(-device ramfb) ;;
+    *) echo "ZDOS_GPU: gl, virtio, or std"; exit 1 ;;
+esac
+
 exec qemu-system-aarch64 \
     "${accel_args[@]}" \
     -machine $machine -cpu $cpu -smp 4 -m 2G \
     "${boot[@]}" \
     -drive "file=$disk,if=none,id=nvme0,format=raw" \
     -device nvme,serial=ZDOS0001,drive=nvme0,bootindex=0 \
-    -device ramfb \
+    "${card[@]}" \
     -device qemu-xhci -device usb-kbd -device usb-mouse \
     "${test_disks[@]}" \
     -display $display \

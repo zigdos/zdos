@@ -62,13 +62,38 @@ cpu="pentium3,+sse2,vendor=GenuineIntel,family=15,model=2,stepping=9,xlevel=0x80
 
 if [ "$(uname)" = Darwin ]; then display=cocoa audio=coreaudio; else display=sdl audio=pa; fi
 
+# The graphics card: gl draws 3D on the GPU of the host, virtio on
+# the CPU, std is a plain framebuffer. ZDOS_GPU= picks one, else gl
+# if this computer can. -display among the arguments: virtio
+has_device() { qemu-system-i386 -device help 2>/dev/null | grep "\"$1\"" >/dev/null; }
+can_gl() {
+    has_device virtio-vga-gl || return 1
+    for a in "$@"; do
+        case "$a" in -display | --display | -nographic | --nographic) return 1 ;; esac
+    done
+    for d in /dev/dri/renderD*; do
+        [ -r "$d" ] && [ -w "$d" ] && return 0
+    done
+    return 1
+}
+gpu=${ZDOS_GPU:-$(can_gl "$@" && echo gl || echo virtio)}
+case "$gpu" in
+    gl)
+        has_device virtio-vga-gl || { echo "ZDOS_GPU=gl: this QEMU has no virtio-vga-gl"; exit 1; }
+        card=(-vga none -device virtio-vga-gl) display=$display,gl=on
+        ;;
+    virtio) if has_device virtio-vga; then card=(-vga virtio); else card=(-vga std); fi ;;
+    std) card=(-vga std) ;;
+    *) echo "ZDOS_GPU: gl, virtio, or std"; exit 1 ;;
+esac
+
 exec qemu-system-i386 \
     "${accel_args[@]}" \
     -machine pc -cpu "$cpu" -smp 4 -m 2G \
     -drive "file=$disk,format=raw,if=ide,index=0" \
     "${other_disks[@]}" \
     -boot $boot \
-    -vga std -display $display \
+    "${card[@]}" -display $display \
     -serial mon:stdio \
     -rtc base=localtime \
     -netdev user,id=net0 -device e1000e,netdev=net0 \

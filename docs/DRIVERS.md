@@ -1,6 +1,6 @@
 # Drivers
 
-The hardware ZDOS drives itself, on the metal editions (x86-64, ARM64, RISC-V) and the BIOS edition. The UEFI editions use the firmware's drivers instead. A driver is either built into the kernel or a `.SYS` file in `\SYSTEM\DRIVERS`, loaded at startup for the PCI devices it names ([SYS.md](SYS.md), [API](API.md#drivers-sys)). Interrupts means MSI-X or MSI on metal (RISC-V: also the device's PCI line), the device's PCI line on BIOS. Polled drivers are asked by ZDOS at short intervals.
+The hardware ZDOS drives itself, on the metal editions (x86-64, ARM64, RISC-V) and the BIOS edition. The UEFI editions use the firmware's drivers instead, except for [P9.SYS](#p9sys). A driver is either built into the kernel or a `.SYS` file in `\SYSTEM\DRIVERS`, loaded at startup for the PCI devices it names ([SYS.md](SYS.md), [API](API.md#drivers-sys)). Interrupts means MSI-X or MSI on metal (RISC-V: also the device's PCI line), the device's PCI line on BIOS. Polled drivers are asked by ZDOS at short intervals.
 
 **Disks**  
 [ATA](#ata)  
@@ -31,6 +31,9 @@ The hardware ZDOS drives itself, on the metal editions (x86-64, ARM64, RISC-V) a
 [GENET.SYS](#genetsys)  
 [DWMAC.SYS](#dwmacsys)  
 [K1EMAC.SYS](#k1emacsys)  
+
+**Graphics**  
+[VIRTGPU.SYS](#virtgpusys)  
 
 **Audio**  
 [HDA.SYS](#hdasys)  
@@ -140,6 +143,20 @@ Synopsys DesignWare gigabit Ethernet in StarFive JH7110 and SpacemiT K3, a `.SYS
 ### K1EMAC.SYS
 
 The gigabit Ethernet of SpacemiT K1, a `.SYS` driver for metal on RISC-V. Interrupts through the PLIC, else polled at 2 ms.
+
+## Graphics
+
+### VIRTGPU.SYS
+
+The graphics card of virtual machines (QEMU, KVM), a `.SYS` driver for metal and BIOS. On metal it also drives the screen and switches its resolution. With virgl on the host it draws for Direct3D and OpenGL, else the CPU does; the startup messages and the Display page of Settings tell which. Polled.
+
+`ZDOS_GPU=` before a run script of these editions picks the card:
+
+- `gl`: 3D drawn by the GPU of the host; the default if the host has a GPU and its QEMU has virgl
+- `virtio`: 3D drawn by the CPU; the default otherwise, and with `-display` among the arguments
+- `std`: a plain framebuffer, without the driver
+
+Drivers for NVIDIA, Radeon, and Intel cards are in the zdos-gpus project ([GPUS.md](GPUS.md)).
 
 ## Audio
 
