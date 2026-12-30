@@ -22,7 +22,7 @@ comptime {
     _ = zdos;
 }
 
-pub const zdos_file_version = [4]u8{ 0, 4, 2, 0 };
+pub const zdos_file_version = [4]u8{ 0, 4, 3, 0 };
 
 pub const zdos_program_flags = zdos.ProgramFlags{ .kind = .gui, .dpi = .aware };
 // ZDOS 0.3's: ZWIN and what came with it
@@ -704,6 +704,7 @@ pub const config = struct {
 
     const default_protocols =
         \\HTTP,HTTPS=NETSURF %u
+        \\9P=P9CLIENT %u
         \\
     ;
 

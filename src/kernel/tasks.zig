@@ -1626,6 +1626,32 @@ fn unlockStorage() void {
     restore(was);
 }
 
+// Drives without a disk (drivers/loaded.zig) may wait seconds
+// for an answer. Their calls come one at a time under a mutex
+// of their own, and the storage lock is given up meanwhile
+// (false: its holder is in another storage call, so it stays).
+var diskless_m: Mutex = .{ .used = true };
+
+pub fn enterDiskless() error{DeviceError}!bool {
+    if (!running) return false;
+    // A redirected message of such a call:
+    if (diskless_m.owner == cur()) return error.DeviceError;
+    const away = storage_m.owner == cur() and storage_depth == 1;
+    if (away) unlockStorage();
+    lockMutex(&diskless_m);
+    return away;
+}
+
+pub fn leaveDiskless(away: bool) void {
+    if (!running or diskless_m.owner != cur()) return;
+    const was = disable();
+    handOver(&diskless_m);
+    recompute(cur());
+    requestSwitch();
+    restore(was);
+    if (away) lockStorage();
+}
+
 // For fs.zig: changes to the drive table while no storage call runs
 pub fn storageLock() void {
     lockStorage();

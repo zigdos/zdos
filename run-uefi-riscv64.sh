@@ -19,6 +19,25 @@ if [ -n "${ZDOS_TEST_DISKS:-}" ]; then
     test_disks+=(-drive "file=$here/build/test-disks/gpt.img,if=none,id=data,format=raw" -device virtio-blk-pci,drive=data)
 fi
 
+# ZDOS_GAMES="NAME ...": folders of build/GAMES as drives, read
+# only without ZDOS_GAMES_WRITE=1
+games_ro=on
+[ -n "${ZDOS_GAMES_WRITE:-}" ] && games_ro=off
+for g in ${ZDOS_GAMES:-}; do
+    [ -d "$here/build/GAMES/$g" ] || { echo "build/GAMES/$g missing"; exit 1; }
+    test_disks+=(-fsdev "local,id=$g,path=$here/build/GAMES/$g,security_model=none,readonly=$games_ro" -device "virtio-9p-pci,fsdev=$g,mount_tag=$g")
+done
+
+# PLAN9=FOLDER: a folder as a drive (PLAN9_WRITE=1: writable)
+if [ -n "${PLAN9:-}" ]; then
+    [ -d "$PLAN9" ] || { echo "PLAN9: no folder $PLAN9"; exit 1; }
+    plan9=$(cd "$PLAN9" && pwd)
+    plan9_ro=on
+    [ -n "${PLAN9_WRITE:-}" ] && plan9_ro=off
+    plan9_tag=$(basename "$plan9" | tr ', ' '__' | cut -c1-31)
+    test_disks+=(-fsdev "local,id=plan9,path=${plan9//,/,,},security_model=none,readonly=$plan9_ro" -device "virtio-9p-pci,fsdev=plan9,mount_tag=$plan9_tag")
+fi
+
 # pflash keeps the settings made in the firmware setup:
 code=""
 brew=$(brew --prefix 2>/dev/null || true)/share/qemu

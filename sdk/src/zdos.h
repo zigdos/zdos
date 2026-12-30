@@ -169,6 +169,7 @@ enum {
     ZDOS_FS_ZFS = 8,
     ZDOS_FS_NTFS = 9,
     ZDOS_FS_EXFAT = 10,
+    ZDOS_FS_9P = 11,
 };
 
 typedef struct {
@@ -591,7 +592,10 @@ typedef struct {
        edition can't), ACCESS_DENIED (the boot or system disk, or a
        file open for writing). */
     bool (ZDOS_CALL *eject)(uint8_t letter);
-    zdos_reserved reserved_drives[3];
+    /* Network drives as \CONF has them now: new ones appear, removed ones
+       go. For admins. */
+    bool (ZDOS_CALL *update_network)(void);
+    zdos_reserved reserved_drives[2];
 
     /* A drive's volume by letter (FORMAT X:): its size in sectors, and whole
        sectors from lba relative to its start. drive_changed after raw writes:

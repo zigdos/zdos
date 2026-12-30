@@ -336,6 +336,7 @@ const drives_group: abi.DrivesApi = .{
     .assign_letters = assignLetters,
     .location = driveLocation,
     .eject = driveEject,
+    .update_network = updateNetworkDrives,
     .reserved_drives = @splat(&notSupported),
     .sectors = driveSectors,
     .read = driveRead,
@@ -2739,7 +2740,7 @@ fn parsePath(path: [*]const u8, len: usize) Error!struct { drive: *fs.Drive, pat
     // /dev/null and the like are devices (open, stat): never a file on disk
     if (posixDevice(path[0..len]) != null) return error.AccessDenied;
     var p = fs.dropRootSlash(mapTmp(path[0..len]));
-    var d = tasks.world().drive orelse return error.PathNotFound;
+    var d = fs.currentDrive() orelse return error.PathNotFound;
     if (p.len >= 2 and p[1] == ':') {
         d = fs.driveByLetter(p[0]) orelse return error.PathNotFound; // no such drive
         p = p[2..];
@@ -3618,7 +3619,7 @@ fn getCwd(buf: [*]u8, len: usize) callconv(abi.cc) usize {
 }
 
 fn currentDir(buf: []u8) Error!usize {
-    const d = tasks.world().drive orelse return error.PathNotFound;
+    const d = fs.currentDrive() orelse return error.PathNotFound;
     const cwd = fs.cwdOf(d).slice();
     if (cwd.len + 2 > buf.len) return error.InvalidArgument; // buffer too small
     buf[0] = d.letter;
@@ -3655,9 +3656,16 @@ fn getDriveInfo(letter: u8, info: *abi.DriveInfo) Error!void {
 // Every drive, also those without a letter
 fn driveAt(index: u32, info: *abi.DriveInfo) callconv(abi.cc) bool {
     if (index == 0) fs.pollDevices(); // a listing starts at 0
-    if (index >= fs.drives.len) return false;
-    fillDriveInfo(&fs.drives[index], info);
-    return true;
+    var left = index;
+    for (fs.drives) |*d| {
+        if (d.is_gone) continue;
+        if (left == 0) {
+            fillDriveInfo(d, info);
+            return true;
+        }
+        left -= 1;
+    }
+    return false;
 }
 
 // Root only, as the other disk tools (FORMAT, FDISK, SYS go
@@ -3672,7 +3680,7 @@ fn fillDriveInfo(d: *const fs.Drive, info: *abi.DriveInfo) void {
     checkDrive(d);
     // A removed disk's driver may still answer from what it read before
     const volume = if (d.is_missing) null else fs.volumeInfo(d);
-    info.ready = volume != null and !d.is_unreadable;
+    info.ready = volume != null and !d.is_unreadable and !volume.?.is_away;
     info.floppy = d.is_floppy;
     info.removable = d.is_removable;
     info.unreadable = d.is_unreadable;
@@ -3710,6 +3718,8 @@ fn fillDriveInfo(d: *const fs.Drive, info: *abi.DriveInfo) void {
         .ntfs
     else if (std.mem.eql(u8, v.fs_name, "exFAT"))
         .exfat
+    else if (std.mem.eql(u8, v.fs_name, "9P"))
+        .p9
     else
         .unknown;
 }
@@ -3974,6 +3984,13 @@ fn driveIo(letter: u8, lba: u64, buf: []u8, is_write: bool) Error!void {
     try perm.mustBeRoot();
     if (is_write) return platform.storage.volumeWrite(d.vol, lba, buf);
     return platform.storage.volumeRead(d.vol, lba, buf);
+}
+
+fn updateNetworkDrives() callconv(abi.cc) bool {
+    perm.mustBeAdmin() catch return fail(.access_denied);
+    @import("drivers.zig").updateDeviceless();
+    errorSlot().* = .none;
+    return true;
 }
 
 fn driveEject(letter: u8) callconv(abi.cc) bool {

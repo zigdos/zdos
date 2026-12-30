@@ -100,6 +100,11 @@ pub fn assignLetters() u32 {
     return api().drives.assign_letters();
 }
 
+// Network drives as \CONF has them now
+pub fn updateNetworkDrives() Error!void {
+    return zdos.check(api().drives.update_network());
+}
+
 // EJECT: the drive's disk written out and let go.
 pub fn eject(letter: u8) Error!void {
     return zdos.check(api().drives.eject(letter));

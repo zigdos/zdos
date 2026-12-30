@@ -223,6 +223,7 @@ pub const VolumeInfo = struct {
     serial: ?u32 = null, // the volume serial number from formatting, if known
     fs_name: []const u8 = "", // "FAT12", "FAT16", "FAT32"; "" if unknown
     block_size: u32 = 0, // bytes per cluster or block; 0 if unknown
+    is_away: bool = false, // its server doesn't answer
 
     pub fn label(self: *const VolumeInfo) []const u8 {
         return self.label_buf[0..self.label_len];
@@ -237,6 +238,7 @@ pub const VolumeFlags = struct {
     unreadable: bool = false, // no driver reads it: no letter
     removable: bool = false, // USB stick, card reader (UEFI)
     active: bool = false, // marked active in the table
+    letter: u8 = 0, // the one asked for (0: any)
 };
 
 pub const Media = enum {
@@ -502,6 +504,8 @@ pub const storage = struct {
     pub const newDevices = Locked(b.newDevices).call;
     pub const checkMedia = Locked(b.checkMedia).call;
     pub const listVolumes = Locked(b.listVolumes).call;
+    pub const addDiskless = Locked(b.addDiskless).call;
+    pub const disklessVolume = b.disklessVolume;
     pub const volumeInfo = Locked(b.volumeInfo).call;
     pub const unixNames = Locked(b.unixNames).call;
     pub const stat = Locked(b.stat).call;

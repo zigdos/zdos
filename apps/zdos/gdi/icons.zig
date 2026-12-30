@@ -416,6 +416,18 @@ pub fn draw(c: *Canvas, t: *const theme.Theme, kind: Kind, r: Rect, link: bool) 
     if (link) arrow(c, r);
 }
 
+// A red cross at the icon's corner: a drive that isn't there
+pub fn cross(c: *Canvas, r: Rect, color: u32) void {
+    const d = @max(8, @divFloor(r.width() * 2, 5));
+    const b = Rect.xywh(r.right - d, r.bottom - d, d, d);
+    const w: f32 = @floatFromInt(d);
+    c.fillRound(b, w / 2, color);
+    const x: f32 = @floatFromInt(b.left);
+    const y: f32 = @floatFromInt(b.top);
+    c.polyline(&.{ .{ x + w * 0.3, y + w * 0.3 }, .{ x + w * 0.7, y + w * 0.7 } }, @max(1.2, w / 8), 0xFFFFFF);
+    c.polyline(&.{ .{ x + w * 0.7, y + w * 0.3 }, .{ x + w * 0.3, y + w * 0.7 } }, @max(1.2, w / 8), 0xFFFFFF);
+}
+
 // A shortcut's arrow, bottom left of r
 pub fn arrow(c: *Canvas, r: Rect) void {
     const w: f32 = @floatFromInt(r.width());

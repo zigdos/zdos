@@ -1,6 +1,6 @@
-// Small windows: questions, prompts, a server's form, properties
+// Questions, prompts, forms, and properties
 const std = @import("std");
-const app = @import("../sftp.zig");
+const app = @import("app.zig");
 const zdos = @import("../zdos/zdos.zig");
 const gdi = @import("../zdos/gdi/gdi.zig");
 const zwin = @import("../zdos/zwin.zig");
@@ -15,10 +15,9 @@ pub const none = std.math.maxInt(usize);
 const max_rows = 8;
 const max_pairs = 28;
 const max_buttons = 4;
-const label_w = 96; // a form's labels, logical
+const label_w = 96; // logical
 
-// done: the button pressed (its place in the list), null when
-// closed or Esc
+// button: its index, null for Esc or a closed window
 pub const Done = *const fn (d: *Dialog, button: ?usize) void;
 
 const Row = struct { label: [40]u8 = undefined, len: usize = 0, field: usize = none };
@@ -37,9 +36,9 @@ pub const Dialog = struct {
     buttons: [max_buttons]usize = undefined,
     button_count: usize = 0,
     check: usize = none,
-    browse: usize = none, // beside the field of browse_row
+    browse: usize = none, // for the field of browse_row
     browse_row: usize = 0,
-    tag: usize = 0, // the caller's
+    tag: usize = 0, // for the caller
     done: ?Done = null,
 
     pub fn field(d: *Dialog, row: usize) []const u8 {
@@ -87,7 +86,7 @@ pub const Dialog = struct {
         d.check = d.ui.add(w);
     }
 
-    // A Browse... button after the field of row (a key file)
+    // A Browse... button for the field of row
     pub fn addBrowse(d: *Dialog, row: usize) void {
         var w: uikit.Widget = .{ .kind = .button };
         w.set("Browse...");
@@ -110,7 +109,7 @@ pub fn owns(id: u32) ?*Dialog {
     return null;
 }
 
-// A dialog over the main window (modal: it waits for this one)
+// Modal to the main window
 pub fn new(title: []const u8, width: i32, message: []const u8, modal: bool, done: ?Done) ?*Dialog {
     const d = a.create(Dialog) catch return null;
     d.* = .{ .win = undefined, .ui = .{ .fonts = &app.fonts, .t = app.t, .s = app.s, .clipboard = &app.client }, .width = width, .done = done };
@@ -126,8 +125,7 @@ pub fn new(title: []const u8, width: i32, message: []const u8, modal: bool, done
     return d;
 }
 
-// Shown at its size, centred; the focus on its first field, else
-// its first button
+// Shows it centered, the focus on the first field or button
 pub fn show(d: *Dialog) void {
     if (d.row_count > 0) {
         d.ui.setFocus(d.rows[0].field);
@@ -167,7 +165,7 @@ pub fn info(title: []const u8, message: []const u8) void {
     show(d);
 }
 
-// "label\tvalue" lines as pairs
+// Shows "label\tvalue" lines
 pub fn pairs(title: []const u8, text: []const u8) void {
     const d = new(title, 420, "", false, null) orelse return;
     var it = std.mem.tokenizeScalar(u8, text, '\n');
@@ -187,7 +185,7 @@ pub fn confirm(title: []const u8, message: []const u8, ok_label: []const u8, tag
     show(d);
 }
 
-// One field (the name without its extension selected, as Windows)
+// One field; a name is selected without its extension
 pub fn prompt(title: []const u8, label: []const u8, initial: []const u8, ok_label: []const u8, tag: usize, done: Done) ?*Dialog {
     const d = new(title, 400, label, true, done) orelse return null;
     d.tag = tag;
@@ -211,7 +209,6 @@ pub fn relayoutAll() void {
     }
 }
 
-// The carets blink
 pub fn tick() void {
     for (dialogs.items) |d| {
         const fi = d.ui.focus orelse continue;
@@ -221,16 +218,14 @@ pub fn tick() void {
     }
 }
 
-// LAYOUT: the message, the form's rows, the pairs, the check box and
-// the buttons, the window as tall as they need
+// LAYOUT
 
 const Lines = struct {
     at: [16][2]usize = undefined, // start, end in the message
     n: usize = 0,
 };
 
-// The message cut into lines that fit width (at its own line ends
-// too)
+// Lines of the message that fit into width
 fn wrap(d: *Dialog, f: *gdi.Font, width: i32) Lines {
     var out: Lines = .{};
     const text = d.message[0..d.message_len];
@@ -238,7 +233,6 @@ fn wrap(d: *Dialog, f: *gdi.Font, width: i32) Lines {
     while (start < text.len and out.n < out.at.len) {
         const nl = std.mem.indexOfScalarPos(u8, text, start, '\n') orelse text.len;
         var end = nl;
-        // as many words as fit:
         while (f.measure(text[start..end]) > width) {
             const sp = std.mem.lastIndexOfScalar(u8, text[start..end], ' ') orelse break;
             if (sp == 0) break;
@@ -284,7 +278,7 @@ fn layout(d: *Dialog) void {
         y += s.px(Theme.row_height) + s.px(8);
     }
     y += s.px(6);
-    // the buttons, at the right, in their order:
+    // The buttons, on the right:
     var total: i32 = 0;
     const bw = s.px(84);
     total = @as(i32, @intCast(d.button_count)) * (bw + s.px(8)) - s.px(8);
@@ -357,7 +351,7 @@ pub fn event(d: *Dialog, e: zwin.Event) void {
         .redraw => if (d.ui.takeHover()) |r| paintIn(d, r) else paint(d),
         .changed => paint(d),
         .enter => {
-            // a focused button: that one, else the first:
+            // The focused button, else the first:
             if (d.ui.focus) |fi| for (d.buttons[0..d.button_count], 0..) |bi, k| {
                 if (bi == fi) return finish(d, k);
             };
@@ -379,7 +373,7 @@ fn finish(d: *Dialog, button: ?usize) void {
     close(d);
 }
 
-// THE KEY FILE: chosen in the Open dialog
+// THE KEY FILE
 var browse_for: ?*Dialog = null;
 
 fn browseKey(d: *Dialog) void {
@@ -388,7 +382,7 @@ fn browseKey(d: *Dialog) void {
     h.owner = d.win.id;
     var sb: [400]u8 = undefined;
     const now = d.field(d.browse_row);
-    const start = if (now.len > 0) now else app.join(&sb, app.home, ".SSH");
+    const start = if (now.len > 0) now else app.join(&sb, app.home, app.link.key_folder);
     filedialog.open(h, .{ .title = "Key file", .start = start }, browsed);
 }
 

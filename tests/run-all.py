@@ -103,6 +103,7 @@ HOST = [
     ("net", "nat", "net/nat-tests.py", ("metal-x86_64",)),
     ("net", "route", "net/route-tests.py", ("metal-x86_64",)),
     ("net", "ssh", "net/ssh-tests.py", ALL),
+    ("net", "p9srv", "net/p9srv-tests.py", ("metal-x86_64",)),
     ("net", "httpz", "net/httpz-tests.py", ALL),
     ("input", "keys", "input/key-release-tests.py", METAL),  # the QEMU USB keyboard
     ("ports", "sqlite", "ports/sqlite-tests.py", ALL),

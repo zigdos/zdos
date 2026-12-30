@@ -295,7 +295,10 @@ fn findPlaces(st: *State) void {
     }
     var i: u32 = 0;
     while (sys.driveAt(i)) |d| : (i += 1) {
-        if (d.letter == 0 or d.hidden or !d.ready) continue;
+        if (d.letter == 0 or d.hidden) continue;
+        // a server that was away may be back:
+        const is_net = @hasField(@TypeOf(d), "file_system") and d.file_system == .p9;
+        if (!d.ready and !is_net) continue;
         var lb: [40]u8 = undefined;
         var pb: [4]u8 = undefined;
         const label = std.fmt.bufPrint(&lb, "{c}: {s}", .{ d.letter, d.label() }) catch continue;

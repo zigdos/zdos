@@ -8,6 +8,7 @@ The hardware ZDOS drives itself, on the metal editions (x86-64, ARM64, RISC-V) a
 [NVMe](#nvme)  
 [virtio-blk](#virtio-blk)  
 [SD and eMMC](#sd-and-emmc)  
+[P9.SYS](#p9sys)  
 
 **USB**  
 [xHCI](#xhci)  
@@ -65,6 +66,27 @@ The disks of virtual machines (QEMU, KVM, cloud VMs), built into the kernel, met
 ### SD and eMMC
 
 SD cards and eMMC chips, built into the kernel, metal editions only. Controllers: the SD Host Controller standard (PCI card readers, Raspberry Pi 4, SpacemiT, T-Head, Sophgo), DesignWare (StarFive JH7110), and Allwinner. Up to 50 MHz, the CPU copying, without interrupts. A card has to be in its slot at startup.
+
+### P9.SYS
+
+Folders of another computer as drives, a `.SYS` driver for all editions. They come from a server in the network, or from the host of a virtual machine.
+
+`DRIVES=` in `\CONF\P9.CFG` names servers over TCP, separated by commas, each as `HOST[:PORT][/FOLDER]` (port 5640 without one): `DRIVES=192.168.1.10/Data`. `M=` before a server assigns the letter M: (D to Z) to its drive: `DRIVES=M=192.168.1.10/Data`. The others, and those whose letter is taken, get the next free ones. In QEMU the host is 10.0.2.2. The network has to be on (`NETWORK=true`). The server is [P9SRV](NETWORK.md#file-server) on ZDOS, or p9srv on Linux, macOS, and Windows; others that speak 9P2000.L work too. Files aren't encrypted on their way.
+
+Settings, File Sharing finds the folders of a server and adds them; drives come and go at once. `\CONF\P9.KEY` has the keys: a line `HOST=KEY` for each server, and a line with a key alone, which is this computer's own and is also used for servers without a line. A server without a key needs neither. Files edited by hand are read at the next startup.
+
+QEMU on Linux and macOS also shares folders without a network, with virtio-9p; the tag becomes the label of the drive. QEMU for Windows can't: use a server there. The run scripts share a folder with `PLAN9=FOLDER`, and folders of `build/GAMES` with `ZDOS_GAMES="NAME ..."`. `PLAN9_WRITE=1` and `ZDOS_GAMES_WRITE=1` let programs write into them. The options for QEMU:
+
+```sh
+-fsdev local,id=data,path=FOLDER,security_model=none,readonly=on -device virtio-9p-pci,fsdev=data,mount_tag=DATA
+```
+
+- Up to 16 drives, after those of the disks
+- Letter case of names counts
+- Programs can write if the server allows it (QEMU: `readonly=off`)
+- A change made on the other computer shows within a second
+- Its owners and permissions aren't shown
+- A server that went away is connected again when a file is used; until then files give errors, DRIVES says `(not connected)`, Files shows a red cross on the drive, and other drives go on working
 
 ## USB
 

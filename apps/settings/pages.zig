@@ -29,6 +29,7 @@ const mouse = @import("mouse.zig");
 const audio = @import("audio.zig");
 const network = @import("network.zig");
 const services = @import("services.zig");
+const sharing = @import("sharing.zig");
 const Edits = common.Edits;
 const Geo = common.Geo;
 const NetPlan = @import("network.zig").NetPlan;
@@ -106,6 +107,7 @@ pub fn open(name: []const u8) void {
             .mouse => mouse.build(st),
             .audio => audio.build(st),
             .network => network.build(st),
+            .sharing => sharing.build(st),
             .services => services.build(st),
         }
         st.end[p] = st.ui.widgets.items.len;
@@ -115,7 +117,7 @@ pub fn open(name: []const u8) void {
     st.apply = button(st, "Apply", false);
     st.page_list = st.ui.add(.{ .kind = .list, .flat = true, .sel = 0, .source = .{ .ctx = st, .count = pageCount, .cell = pageCell } });
     // others see the admins' pages, greyed:
-    if (!st.admin) for ([_]Page{ .network, .services, .datetime }) |p| {
+    if (!st.admin) for ([_]Page{ .network, .sharing, .services, .datetime }) |p| {
         for (st.first[@intFromEnum(p)]..st.end[@intFromEnum(p)]) |i| {
             if (i != st.dns_more) st.get(i).enabled = false;
         }
@@ -184,6 +186,11 @@ pub fn apply(st: *State) void {
         // wrong: the page stays to apply:
         if (!net_ok) st.dirty[@intFromEnum(Page.network)] = true;
     }
+    var share_ok = false;
+    if (d[@intFromEnum(Page.sharing)] and st.admin) {
+        share_ok = sharing.save(st);
+        if (!share_ok) st.dirty[@intFromEnum(Page.sharing)] = true;
+    }
     // an admin's scale: the logon screen's too (GUISCALE, the
     // default for users without their own):
     if (d[@intFromEnum(Page.appearance)] and st.admin) appearance.adminScale(st, &e);
@@ -195,6 +202,7 @@ pub fn apply(st: *State) void {
         writeEdits(path, &e) catch |err| setNote(st, true, "Cannot save {s}: {s}", .{ path, zdos.message(err) });
     }
     if (net_ok and !st.note_bad) applyNetwork(st, &plan);
+    if (share_ok and !st.note_bad) sharing.apply(st);
     // the look last, as it lays this window out again:
     if (d[@intFromEnum(Page.appearance)]) applyAppearance(st);
 }
@@ -299,6 +307,7 @@ pub fn layoutPage(st: *State, p: Page, g: Geo, y0: i32) i32 {
         .mouse => mouse.place(st, p, g, y0),
         .audio => audio.place(st, p, g, y0),
         .network => network.place(st, p, g, y0),
+        .sharing => sharing.place(st, p, g, y0),
         .services => services.place(st, p, g, y0),
     };
 }
@@ -489,6 +498,7 @@ pub fn touched(st: *State, i: usize) void {
         .filetypes => filetypes.react(st, i),
         .keyboard => keyboard.react(st, i),
         .network => network.react(st, i),
+        .sharing => sharing.react(st, i),
         .services => services.react(st, i),
         .audio => audio.react(st, i),
         else => {},

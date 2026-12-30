@@ -36,6 +36,7 @@ var vol_changed = [_]bool{false} ** max_volumes;
 
 // The disk and sectors of a volume (FORMAT, FDISK, SYS)
 pub fn location(vol: Volume) ?platform.Location {
+    if (fsd.diskless(vol)) return null;
     const i = indexOf(vol); // the index first: part_sectors[indexOf(vol)] copies the array
     return .{ .disk = @intCast(diskIndex(diskOf(vol))), .start = startOf(vol), .sectors = part_sectors[i] };
 }
@@ -43,7 +44,7 @@ pub fn location(vol: Volume) ?platform.Location {
 // A sector of the disk a volume is on (boot entries read
 // its partition table)
 pub fn diskSector(vol: Volume, lba: u64, buf: *[512]u8) bool {
-    return partRead(diskOf(vol), lba, buf);
+    return !fsd.diskless(vol) and partRead(diskOf(vol), lba, buf);
 }
 
 fn diskOf(vol: *const Vol) *const disks.Disk {
@@ -86,7 +87,7 @@ fn indexOf(vol: Volume) usize {
 fn ready(vol: Volume) bool {
     if (!volume_used[indexOf(vol)] or vol_gone[indexOf(vol)]) return false;
     if (vol.* == .unreadable) return false;
-    return !disks.missing(diskOf(vol));
+    return fsd.diskless(vol) or !disks.missing(diskOf(vol));
 }
 
 // "Not ready", as DOS says
@@ -126,6 +127,20 @@ pub fn init() void {
             volume_count += 1;
         }
     }
+}
+
+pub fn disklessVolume(vol: Volume) ?*fsd.loaded.Volume {
+    return fsd.disklessVolume(@constCast(vol));
+}
+
+// A volume without a disk (register_volume)
+pub fn addDiskless(v: Vol, letter: u8) bool {
+    const i = newSlot() orelse return false;
+    volumes[i] = v;
+    part_sectors[i] = 0;
+    volume_flags[i] = .{ .letter = letter };
+    volume_used[i] = true;
+    return true;
 }
 
 fn flagsOf(d: *const disks.Disk, p: partitions.Partition, v: Vol) platform.VolumeFlags {
@@ -243,7 +258,7 @@ pub fn newDevices() bool {
 
 pub fn checkMedia(vol: Volume) platform.Media {
     const i = indexOf(vol);
-    if (vol_gone[i] or disks.missing(diskOf(vol))) return .missing;
+    if (vol_gone[i] or !fsd.diskless(vol) and disks.missing(diskOf(vol))) return .missing;
     if (vol_changed[i]) {
         vol_changed[i] = false;
         return .changed;
@@ -346,6 +361,7 @@ fn newSlot() ?usize {
         return volume_count - 1;
     }
     for (0..volume_count) |i| {
+        if (fsd.diskless(&volumes[i])) continue;
         if (vol_gone[i] or disks.missing(diskOf(&volumes[i]))) return i;
     }
     return null;
@@ -356,6 +372,7 @@ fn newSlot() ?usize {
 // plugged in again. Not the disk ZDOS booted from or
 // system is on, nor one with a file open for writing.
 pub fn eject(vol: Volume, system: ?Volume) platform.Error!void {
+    if (fsd.diskless(vol)) return error.NotSupported;
     const d: *disks.Disk = @constCast(diskOf(vol));
     if (d.dev != .usb) return error.NotSupported;
     if (disks.missing(d)) return error.DeviceError;

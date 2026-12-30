@@ -27,6 +27,8 @@ The applications that come with ZDOS, in `C:\APPS`, and the scripts in `C:\SCRIP
 [NUMZ](#numz)  
 [Paintz](#paintz)  
 [PICTVIEW](#pictview)  
+[P9CLIENT](#p9client)  
+[P9SRV](NETWORK.md#file-server)  
 [PING](NETWORK.md#tools)  
 [PLAY](#play)  
 [POSIXTEST](#posixtest)  
@@ -132,6 +134,10 @@ Saving rewrites only the paragraphs that changed; everything else in the file st
 
 `PICTVIEW file`: shows a BMP, GIF, PNG or JPEG picture over the whole screen, made smaller if it doesn't fit. Without true color (BIOS: 320 x 200, 256 colors) a fixed palette, dithered; GIFs and 8-bit BMPs keep their own. Animated GIFs play. Left and right arrows show the previous or next picture in the same folder, Esc ends.
 
+## P9CLIENT
+
+`P9CLIENT [9p://HOST[:PORT]/NAME/FOLDER]`: the folders of a [file server](NETWORK.md#file-server) in a window that works as that of [SFTP](#sftp), without making them drives. `9p://` addresses open in it, also from the path bar of Files. Servers and their keys are kept in `%HOME%\P9CLIENT.CFG`.
+
 ## PLAY
 
 `PLAY file.wav [volume]`: plays a WAV file: PCM of 8 to 32 bits or float, mono or stereo, more channels as their first two (24 and 32 bits are played as 16). `volume` (0-100) is its own volume, under the card volume that VOLUME sets. Metal and BIOS editions, with a sound card or USB audio device.
@@ -158,7 +164,7 @@ Saving rewrites only the paragraphs that changed; everything else in the file st
 
 ## SFTP
 
-`SFTP`: a graphical SFTP client, laid out like Files. Saved servers on the left, the remote folder on the right (details or icons). Uploads and downloads take whole folders, by drag and drop, Ctrl+V, or the context menus; one transfer at a time, with progress and Cancel. A file that exists already: Replace, Keep both, or Skip. Double-click downloads a file to `%TEMP%\SFTP` and opens it there (changes stay local).
+`SFTP`: a graphical SFTP client, laid out like Files. Saved servers on the left, the remote folder on the right (details or icons). Uploads and downloads take whole folders, by drag and drop, Ctrl+V, or the context menus; one transfer at a time, with progress and Cancel. A file that exists already: Replace, Keep both, or Skip. Double-click downloads a file to `%TEMP%\SFTP` and opens it there (changes stay local). `SFTP sftp://USER@HOST/FOLDER` opens an address.
 
 - Servers: `%HOME%\SFTP.CFG`; passwords and passphrases are asked each time, never stored.
 - Keys and host keys: as [SSH](SSH.md#client), the server's key file, else `%HOME%\.SSH\ID_ED25519` then `ID_RSA`, and `KNOWN_HOSTS`; a changed host key is refused.

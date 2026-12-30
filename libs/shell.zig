@@ -235,7 +235,7 @@ fn schemeOf(s_: []const u8) ?[]const u8 {
     const colon = std.mem.indexOfScalar(u8, s_, ':') orelse return null;
     if (colon < 2) return null;
     for (s_[0..colon], 0..) |c, i| {
-        const ok = std.ascii.isAlphabetic(c) or (i > 0 and (std.ascii.isDigit(c) or c == '+' or c == '-' or c == '.'));
+        const ok = std.ascii.isAlphanumeric(c) or (i > 0 and (c == '+' or c == '-' or c == '.'));
         if (!ok) return null;
     }
     return s_[0..colon];

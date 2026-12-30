@@ -128,7 +128,7 @@ pub fn find(name: []const u8, out: *Found) bool {
 }
 
 fn findIn(path: []const u8, out: *Found) bool {
-    var d = tasks.world().drive orelse return false;
+    var d = fs.currentDrive() orelse return false;
     var typed_buf: fs.TypedBuf = undefined;
     var name = fs.typedPath(path, &typed_buf);
     if (name.len >= 2 and name[1] == ':') {

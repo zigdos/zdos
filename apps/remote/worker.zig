@@ -1,14 +1,14 @@
-// The connection's thread: the window's jobs in a queue, results
-// back to it (woken by poke) and questions asked there, waited for.
-// Short jobs also run between a transfer's pieces.
+// The connection has a thread. The window queues jobs for it and gets
+// results and questions back. Short jobs also run during a transfer.
 const std = @import("std");
-const app = @import("../sftp.zig");
+const app = @import("app.zig");
 const zdos = @import("../zdos/zdos.zig");
 const sys = @import("../zdos/system.zig");
-const session = @import("session.zig");
-const proto = @import("proto.zig");
 const servers = @import("servers.zig");
 
+const link = app.link;
+const proto = link.proto;
+const local = app.local;
 const a = zdos.allocator;
 const Attrs = proto.Attrs;
 
@@ -29,23 +29,22 @@ pub const Entry = struct {
 
 pub const Kind = enum { connect, disconnect, list, mkdir, rename, move, delete, props, download, upload, quit };
 
-// A transfer's: progress shown, one at a time
+// Transfers: one at a time, with progress
 pub fn long(k: Kind) bool {
     return k == .delete or k == .download or k == .upload;
 }
 
-// What a download is for: a folder chosen, a drag's files, a file
-// opened
+// Why files are downloaded
 pub const Purpose = enum { save, drag, open };
 
 pub const Job = struct {
     kind: Kind,
     server: servers.Server = .{},
-    path: []u8 = &.{}, // the remote folder (list, mkdir, upload's, move's), or the local one (download's)
-    to: []u8 = &.{}, // rename's new path
-    items: [][]u8 = &.{}, // remote paths, or local ones (upload)
+    path: []u8 = &.{}, // the folder: local for a download, else remote
+    to: []u8 = &.{}, // rename: the new path
+    items: [][]u8 = &.{}, // remote paths; local for an upload
     purpose: Purpose = .save,
-    seq: u32 = 0, // the window's, given back
+    seq: u32 = 0, // returned with the result
 };
 
 pub const State = enum { idle, connecting, connected, failed };
@@ -55,11 +54,11 @@ pub const Result = struct {
     job: Kind = .list,
     state: State = .idle,
     seq: u32 = 0,
-    path: []u8 = &.{}, // the listing's, or a download's to open
+    path: []u8 = &.{}, // the folder listed, or the file to open
     entries: []Entry = &.{},
-    text: []u8 = &.{}, // the state's, a notice, failures ("name: why" lines), properties ("label\tvalue" lines)
+    text: []u8 = &.{}, // lines: "name: why", or "label\tvalue"
     failed: usize = 0,
-    stopped: bool = false, // cancelled
+    stopped: bool = false, // canceled
     purpose: Purpose = .save,
 
     pub fn deinit(r: *Result) void {
@@ -83,7 +82,7 @@ pub const Progress = struct {
     }
 };
 
-// QUESTIONS: one at a time, the worker waiting for its answer
+// QUESTIONS: one at a time, the thread waits for the answer
 pub const Choice = enum { replace, keep, skip, cancel };
 
 pub const Question = struct {
@@ -134,13 +133,12 @@ pub fn start() bool {
     mutex = sys.Mutex.create() catch return false;
     wake = sys.Semaphore.create(0) catch return false;
     answered = sys.Semaphore.create(0) catch return false;
-    // its stack: the key files' and KNOWN_HOSTS' buffers are big:
+    // A large stack: some protocols read whole files into it:
     thread = sys.threadCreate(&run, null, 1024 * 1024, null) catch return false;
     return true;
 }
 
-// The thread told to end; waited for a while (a server not
-// answering keeps it)
+// Ends the thread; one that waits for its server is left behind
 pub fn stop() void {
     if (thread == null) return;
     quitting.store(true, .release);
@@ -178,7 +176,7 @@ pub fn progress() Progress {
     return progress_now;
 }
 
-// The next result (deinit it after)
+// The next result, for the caller to deinit
 pub fn take() ?Result {
     mutex.lock() catch {};
     defer mutex.unlock() catch {};
@@ -260,7 +258,6 @@ pub fn askYes(title: []const u8, text: []const u8, ok_label: []const u8) bool {
     return askWait(q);
 }
 
-// The question posted, the answer waited for
 fn askWait(q: Question) bool {
     if (quitting.load(.acquire)) return false;
     question = q;
@@ -289,12 +286,12 @@ fn askOverwrite(name: []const u8, remote: bool) Choice {
     return question.choice;
 }
 
-fn cancelled() bool {
+fn canceled() bool {
     return cancel_flag.load(.acquire);
 }
 
-var sess: ?*session.Session = null;
-var sftp: proto.Sftp = undefined;
+var conn: *proto.Client = undefined;
+var linked = false;
 
 fn run(_: ?*anyopaque) callconv(zdos.cc) usize {
     _ = zdos.tlsStart();
@@ -305,16 +302,12 @@ fn run(_: ?*anyopaque) callconv(zdos.cc) usize {
         if (j.kind == .quit) break;
         doJob(j);
     }
-    if (sess) |s| {
-        s.close();
-        s.deinit();
-        sess = null;
-    }
+    drop("");
     ended.store(1, .release);
     return 0;
 }
 
-// The first job queued (short: a short one only)
+// short: only a short job
 fn next(short: bool) ?*Job {
     mutex.lock() catch {};
     defer mutex.unlock() catch {};
@@ -325,11 +318,11 @@ fn next(short: bool) ?*Job {
     return null;
 }
 
-// Short jobs waiting, done now (between a transfer's pieces)
+// Runs the short jobs queued during a transfer
 fn serviceShort() void {
     while (next(true)) |j| {
         defer freeJob(j);
-        // the semaphore's count for it:
+        // Each queued job was counted in it:
         wake.wait(0) catch {};
         doJob(j);
     }
@@ -353,7 +346,7 @@ fn doJob(j: *Job) void {
         },
         .quit => {},
         else => {
-            if (sess == null) {
+            if (!linked) {
                 post(.{ .kind = .done, .job = j.kind, .seq = j.seq, .failed = 1, .text = dupe("Not connected") });
                 return;
             }
@@ -380,17 +373,14 @@ fn doJob(j: *Job) void {
     }
 }
 
-// The connection gone (its error's words told)
 fn drop(text: []const u8) void {
-    const s = sess orelse return;
-    s.close();
-    s.deinit();
-    sess = null;
+    if (!linked) return;
+    linked = false;
+    conn.close();
     if (text.len > 0) post(.{ .kind = .state, .state = .failed, .text = dupe(text) });
 }
 
-// An error of the server's, the connection still good (false);
-// else the connection's, which is dropped (true)
+// Whether the error ended the connection, which is then dropped
 fn fatal(err: anyerror) bool {
     switch (err) {
         error.NoSuchFile, error.PermissionDenied, error.Failure, error.BadMessage, error.Unsupported, error.Eof, error.BadReply => return false,
@@ -402,7 +392,7 @@ fn fatal(err: anyerror) bool {
 }
 
 fn why(err: anyerror) []const u8 {
-    if (err == error.Failure and sftp.message_len > 0) return sftp.serverMessage();
+    if (err == error.Failure and conn.serverMessage().len > 0) return conn.serverMessage();
     return proto.errorText(err);
 }
 
@@ -413,26 +403,14 @@ fn connect(j: *Job) void {
     cancel_flag.store(false, .release);
     post(.{ .kind = .state, .state = .connecting });
     const sv = &j.server;
-    var user_buf: [64]u8 = undefined;
-    const user = if (sv.user.len > 0) sv.user.get() else zdos.getVar("USER", &user_buf) orelse "root";
-    session.why_len = 0;
-    const s = session.open(.{ .host = sv.host.get(), .port = sv.port, .user = user, .key = sv.key.get() }) catch |err| {
-        // a new host key turned down: nothing more to say:
-        const text = if (session.why_len > 0) session.why[0..session.why_len] else if (err == error.HostKeyRejected) "Cancelled" else session.errorText(err);
-        post(.{ .kind = .state, .state = .failed, .text = dupe(text) });
-        return;
+    conn = link.open(sv) catch |err| {
+        return post(.{ .kind = .state, .state = .failed, .text = dupe(link.why(err)) });
     };
-    sess = s;
-    sftp = .{ .s = s };
-    sftp.start() catch |err| {
-        drop("");
-        post(.{ .kind = .state, .state = .failed, .text = dupe(proto.errorText(err)) });
-        return;
-    };
-    // the folder to begin in, else the home:
+    linked = true;
+    // The first folder, else the home:
     var pb: [1024]u8 = undefined;
     const first = if (sv.dir.len > 0) sv.dir.get() else ".";
-    const home = sftp.realpath(first, &pb) catch sftp.realpath(".", &pb) catch "/";
+    const home = conn.realpath(first, &pb) catch conn.realpath(".", &pb) catch "/";
     post(.{ .kind = .state, .state = .connected, .text = dupe(home) });
 }
 
@@ -450,23 +428,23 @@ const Lister = struct {
     }
 };
 
-// A folder's entries (links as what they point to, marked)
+// Links are listed as what they point to, and marked
 fn readFolder(path: []const u8, out: *std.ArrayListUnmanaged(Entry)) proto.Error!void {
-    const h = try sftp.openDir(path);
+    const h = try conn.openDir(path);
     var l: Lister = .{ .list = out.* };
     defer out.* = l.list;
     while (true) {
-        const more = sftp.readDir(&h, &l, Lister.each) catch |err| {
-            sftp.closeHandle(&h) catch {};
+        const more = conn.readDir(&h, &l, Lister.each) catch |err| {
+            conn.closeHandle(&h) catch {};
             return err;
         };
         if (!more) break;
     }
-    try sftp.closeHandle(&h);
+    try conn.closeHandle(&h);
     for (l.list.items) |*e| {
         if (!e.is_link) continue;
         var pb: [1024]u8 = undefined;
-        const x = sftp.stat(app.remoteJoin(&pb, path, e.text())) catch |err| {
+        const x = conn.stat(app.remoteJoin(&pb, path, e.text())) catch |err| {
             if (fatal(err)) return err;
             continue;
         };
@@ -475,12 +453,12 @@ fn readFolder(path: []const u8, out: *std.ArrayListUnmanaged(Entry)) proto.Error
     }
 }
 
-// A path typed (relative, with "..") made the server's own first
+// The server resolves typed paths (relative, with "..")
 fn listJob(j: *Job) void {
     var entries: std.ArrayListUnmanaged(Entry) = .empty;
     var pb: [1024]u8 = undefined;
     const plain = j.path.len > 0 and j.path[0] == '/' and std.mem.indexOf(u8, j.path, "/.") == null and std.mem.indexOf(u8, j.path, "//") == null;
-    const path = if (plain) j.path else sftp.realpath(j.path, &pb) catch |err| return listFailed(j, err);
+    const path = if (plain) j.path else conn.realpath(j.path, &pb) catch |err| return listFailed(j, err);
     readFolder(path, &entries) catch |err| {
         entries.deinit(a);
         return listFailed(j, err);
@@ -493,9 +471,9 @@ fn listFailed(j: *Job, err: anyerror) void {
     post(.{ .kind = .listing, .seq = j.seq, .path = dupe(j.path), .failed = 1, .text = if (lost) &.{} else dupe(why(err)) });
 }
 
-// mkdir (path) and rename (path to to)
+// mkdir and rename
 fn simple(j: *Job) void {
-    const r = if (j.kind == .mkdir) sftp.mkdir(j.path) else sftp.rename(j.path, j.to);
+    const r = if (j.kind == .mkdir) conn.mkdir(j.path) else conn.rename(j.path, j.to);
     r catch |err| {
         if (fatal(err)) return;
         return post(.{ .kind = .done, .job = j.kind, .seq = j.seq, .failed = 1, .text = dupe(why(err)) });
@@ -503,14 +481,14 @@ fn simple(j: *Job) void {
     post(.{ .kind = .done, .job = j.kind, .seq = j.seq });
 }
 
-// The items into the folder path (renamed there)
+// Moves the items into the folder path
 fn move(j: *Job) void {
     var fails: Fails = .{};
     for (j.items) |from| {
         var pb: [1024]u8 = undefined;
         const to = app.remoteJoin(&pb, j.path, app.remoteBase(from));
         if (std.mem.eql(u8, to, from)) continue;
-        sftp.rename(from, to) catch |err| {
+        conn.rename(from, to) catch |err| {
             if (fatal(err)) return fails.deinit();
             fails.add(app.remoteBase(from), why(err));
         };
@@ -548,15 +526,15 @@ fn countTree(path: []const u8, c: *Count, depth: u32) proto.Error!void {
     }
     var entries: std.ArrayListUnmanaged(Entry) = .empty;
     defer entries.deinit(a);
-    var h = try sftp.openDir(path);
+    var h = try conn.openDir(path);
     var l: Lister = .{ .list = entries };
-    while (sftp.readDir(&h, &l, Lister.each) catch |err| {
-        sftp.closeHandle(&h) catch {};
+    while (conn.readDir(&h, &l, Lister.each) catch |err| {
+        conn.closeHandle(&h) catch {};
         entries = l.list;
         return err;
     }) {}
     entries = l.list;
-    try sftp.closeHandle(&h);
+    try conn.closeHandle(&h);
     for (entries.items) |*e| {
         if (e.is_dir) {
             c.folders += 1;
@@ -579,7 +557,7 @@ fn props(j: *Job) void {
     if (j.items.len > 1) {
         var c: Count = .{};
         for (j.items) |p| {
-            const x = sftp.lstat(p) catch |err| {
+            const x = conn.lstat(p) catch |err| {
                 if (fatal(err)) return out.deinit(a);
                 continue;
             };
@@ -595,12 +573,12 @@ fn props(j: *Job) void {
         return post(.{ .kind = .props, .text = out.toOwnedSlice(a) catch &.{} });
     }
     const p = j.items[0];
-    const lx = sftp.lstat(p) catch |err| {
+    const lx = conn.lstat(p) catch |err| {
         out.deinit(a);
         if (fatal(err)) return;
         return post(.{ .kind = .done, .job = .props, .failed = 1, .text = dupe(why(err)) });
     };
-    const x = if (lx.isLink()) sftp.stat(p) catch lx else lx;
+    const x = if (lx.isLink()) conn.stat(p) catch lx else lx;
     const name = app.remoteBase(p);
     w.print("Name\t{s}\n", .{if (name.len > 0) name else p}) catch {};
     const kind: []const u8 = if (x.isDir()) (if (lx.isLink()) "Link to a folder" else "Folder") else if (lx.isLink()) "Link" else app.typeText(&sb, name);
@@ -621,8 +599,8 @@ fn props(j: *Job) void {
     post(.{ .kind = .props, .text = out.toOwnedSlice(a) catch &.{} });
 }
 
-// TRANSFERS: a plan of steps (folders before their contents) done
-// in order, a file's failure told and the rest gone on with
+// TRANSFERS: steps in order, folders before their contents. A file
+// that fails doesn't stop the others.
 
 const Step = struct {
     from: []u8,
@@ -630,7 +608,7 @@ const Step = struct {
     is_dir: bool,
     size: u64 = 0,
     mtime: ?u32 = null,
-    top: bool = false, // an item chosen, not one inside a folder
+    top: bool = false, // not inside a chosen folder
 };
 
 var plan: std.ArrayListUnmanaged(Step) = .empty;
@@ -677,7 +655,7 @@ fn addDone(n: u64) void {
     progress_now.done += n;
 }
 
-// The choice for an item there already
+// For an item that exists already
 fn decide(name: []const u8, remote: bool) Choice {
     if (policy) |p| return p;
     const c = askOverwrite(name, remote);
@@ -685,22 +663,22 @@ fn decide(name: []const u8, remote: bool) Choice {
     return c;
 }
 
-// DELETING: a tree's files, then its folders (links not followed)
+// DELETING: files, then their folders; links aren't followed
 
 fn planDelete(path: []const u8, depth: u32) proto.Error!void {
-    const x = try sftp.lstat(path);
+    const x = try conn.lstat(path);
     if (!x.isDir() or depth > 32) return addStep(.{ .from = @constCast(path), .to = @constCast(""), .is_dir = false, .size = 1 });
     var entries: std.ArrayListUnmanaged(Entry) = .empty;
     defer entries.deinit(a);
-    var h = try sftp.openDir(path);
+    var h = try conn.openDir(path);
     var l: Lister = .{ .list = entries };
-    while (sftp.readDir(&h, &l, Lister.each) catch |err| {
-        sftp.closeHandle(&h) catch {};
+    while (conn.readDir(&h, &l, Lister.each) catch |err| {
+        conn.closeHandle(&h) catch {};
         entries = l.list;
         return err;
     }) {}
     entries = l.list;
-    try sftp.closeHandle(&h);
+    try conn.closeHandle(&h);
     for (entries.items) |*e| {
         var pb: [1024]u8 = undefined;
         const sub = app.remoteJoin(&pb, path, e.text());
@@ -721,16 +699,16 @@ fn delete(j: *Job) void {
         };
     }
     for (plan.items, 0..) |st, i| {
-        if (cancelled()) break;
+        if (canceled()) break;
         setProgress(i, app.remoteBase(st.from));
-        const r = if (st.is_dir) sftp.rmdir(st.from) else sftp.remove(st.from);
+        const r = if (st.is_dir) conn.rmdir(st.from) else conn.remove(st.from);
         r catch |err| {
             if (fatal(err)) return fails.deinit();
             fails.add(app.remoteBase(st.from), why(err));
         };
         addDone(1);
         if (i % 16 == 15) serviceShort();
-        if (sess == null) return fails.deinit();
+        if (!linked) return fails.deinit();
     }
     post(fails.result(.delete, j.seq));
 }
@@ -738,7 +716,7 @@ fn delete(j: *Job) void {
 // DOWNLOADING
 
 fn planDownload(from: []const u8, to: []const u8, top: bool, depth: u32) proto.Error!void {
-    const x = try sftp.stat(from);
+    const x = try conn.stat(from);
     if (!x.isDir()) return addStep(.{ .from = @constCast(from), .to = @constCast(to), .is_dir = false, .size = x.size orelse 0, .mtime = x.mtime, .top = top });
     addStep(.{ .from = @constCast(from), .to = @constCast(to), .is_dir = true, .top = top });
     if (depth > 24) return;
@@ -762,12 +740,11 @@ fn planDownload(from: []const u8, to: []const u8, top: bool, depth: u32) proto.E
 fn download(j: *Job) void {
     defer clearPlan();
     var fails: Fails = .{};
-    // nothing asked for a drag's or an opened file's; a drag's made
-    // in a folder beside, renamed when all of them are there:
+    // Files for a drag go to a folder renamed when complete:
     var sb: [800]u8 = undefined;
     const dir = if (j.purpose == .drag) std.fmt.bufPrint(&sb, "{s}~", .{j.path}) catch return else j.path;
     if (j.purpose != .save) app.makeDirs(dir);
-    // one item's name chosen (Save as asked about replacing it):
+    // Save as chose the name and asked about replacing:
     const named = j.to.len > 0 and j.items.len == 1;
     if (named) policy = .replace;
     for (j.items) |p| {
@@ -786,7 +763,7 @@ fn download(j: *Job) void {
     var i: usize = 0;
     while (i < plan.items.len) : (i += 1) {
         const st = plan.items[i];
-        if (cancelled()) {
+        if (canceled()) {
             stopped = true;
             break;
         }
@@ -798,7 +775,7 @@ fn download(j: *Job) void {
         var to: []const u8 = st.to;
         var nb: [800]u8 = undefined;
         if (j.purpose == .save) if (zdos.stat(to)) |_| {
-            switch (decide(std.fs.path.basenameWindows(to), false)) {
+            switch (decide(app.localBase(to), false)) {
                 .replace => {},
                 .keep => to = app.freeLocal(to, &nb),
                 .skip => {
@@ -812,7 +789,7 @@ fn download(j: *Job) void {
             }
         } else |_| {};
         getFile(st.from, to, st.mtime) catch |err| {
-            if (err == error.Cancelled) {
+            if (err == error.Canceled) {
                 stopped = true;
                 break;
             }
@@ -822,7 +799,7 @@ fn download(j: *Job) void {
         };
         if (st.top) opened = st.to;
         serviceShort();
-        if (sess == null) return fails.deinit();
+        if (!linked) return fails.deinit();
     }
     var r = fails.result(.download, j.seq);
     r.purpose = j.purpose;
@@ -842,16 +819,14 @@ fn isLocal(err: anyerror) bool {
 }
 
 const depth_ahead = 8; // requests sent before their replies
-const piece: u32 = 32768;
+const piece = link.piece;
 
-// One remote file into the local path, read ahead; a partial one
-// deleted
+// Reads ahead; deletes a partial file
 fn getFile(from: []const u8, to: []const u8, mtime: ?u32) anyerror!void {
-    const h = try sftp.open(from, proto.Pflag.read, .{});
-    // (a short job meanwhile may have lost the connection: then
-    // nothing more is sent)
+    const h = try conn.openFile(from, proto.Pflag.read, .{});
+    // A short job may have lost the connection:
     var open_h = true;
-    defer if (open_h and sess != null) sftp.closeHandle(&h) catch {};
+    defer if (open_h and linked) conn.closeHandle(&h) catch {};
     const f = try zdos.open(to, .write);
     var good = false;
     defer {
@@ -867,28 +842,28 @@ fn getFile(from: []const u8, to: []const u8, mtime: ?u32) anyerror!void {
     var failure: ?anyerror = null;
     var pieces: u32 = 0;
     while (true) {
-        // a pause for short jobs (nothing on its way then):
+        // Short jobs run when no reply is due:
         const pause = pieces >= 32 and shortWaiting();
-        while (!eof and failure == null and !pause and !cancelled() and qn < depth_ahead) {
-            q[qn] = .{ .id = try sftp.sendRead(&h, next_off, piece), .len = piece };
+        while (!eof and failure == null and !pause and !canceled() and qn < depth_ahead) {
+            q[qn] = .{ .id = try conn.sendRead(&h, next_off, piece), .len = piece };
             qn += 1;
             next_off += piece;
         }
         if (qn == 0) {
-            if (pause and failure == null and !eof and !cancelled()) {
+            if (pause and failure == null and !eof and !canceled()) {
                 serviceShort();
                 pieces = 0;
-                if (sess == null) return error.Closed;
+                if (!linked) return error.Closed;
                 continue;
             }
             break;
         }
-        const rep = try sftp.next();
+        const rep = try conn.next();
         const want = q[0];
         std.mem.copyForwards(Ahead, q[0 .. qn - 1], q[1..qn]);
         qn -= 1;
         if (rep.id != want.id) return error.BadReply;
-        if (eof or failure != null or cancelled()) continue;
+        if (eof or failure != null or canceled()) continue;
         if (rep.status) |code| {
             if (code == proto.eof_status) {
                 eof = true;
@@ -902,20 +877,20 @@ fn getFile(from: []const u8, to: []const u8, mtime: ?u32) anyerror!void {
         at += rep.data.len;
         addDone(rep.data.len);
         pieces += 1;
-        // short: the ones after it are dropped, asked again from here:
+        // After a short reply the later ones don't fit: ask again:
         if (rep.data.len < want.len) {
             while (qn > 0) {
-                _ = try sftp.next();
+                _ = try conn.next();
                 qn -= 1;
             }
             next_off = at;
         }
     }
     open_h = false;
-    try sftp.closeHandle(&h);
-    if (cancelled()) return error.Cancelled;
+    try conn.closeHandle(&h);
+    if (canceled()) return error.Canceled;
     if (failure) |err| return err;
-    if (mtime) |t| f.setTime(app.fromUnix(t)) catch {};
+    if (mtime) |t| f.setTime(local.fromUnix(t)) catch {};
     good = true;
 }
 
@@ -923,7 +898,7 @@ fn getFile(from: []const u8, to: []const u8, mtime: ?u32) anyerror!void {
 
 fn planUpload(from: []const u8, to: []const u8, top: bool, depth: u32) void {
     const st = zdos.stat(from) catch return;
-    if (!st.is_dir) return addStep(.{ .from = @constCast(from), .to = @constCast(to), .is_dir = false, .size = st.size, .mtime = app.unixTime(st.modified), .top = top });
+    if (!st.is_dir) return addStep(.{ .from = @constCast(from), .to = @constCast(to), .is_dir = false, .size = st.size, .mtime = local.unixTime(st.modified), .top = top });
     addStep(.{ .from = @constCast(from), .to = @constCast(to), .is_dir = true, .top = top });
     if (depth > 24) return;
     const d = zdos.openDir(from) catch return;
@@ -948,7 +923,7 @@ fn upload(j: *Job) void {
     defer clearPlan();
     var fails: Fails = .{};
     for (j.items) |p| {
-        const base = std.fs.path.basenameWindows(std.mem.trimRight(u8, p, "\\"));
+        const base = app.localBase(app.trimLocal(p));
         if (base.len == 0 or base[base.len - 1] == ':') {
             fails.add(p, "A drive can't be sent");
             continue;
@@ -957,27 +932,27 @@ fn upload(j: *Job) void {
         const to = app.remoteJoin(&tb, j.path, base);
         var copy: [1024]u8 = undefined;
         @memcpy(copy[0..to.len], to);
-        planUpload(std.mem.trimRight(u8, p, "\\"), copy[0..to.len], true, 0);
+        planUpload(app.trimLocal(p), copy[0..to.len], true, 0);
     }
     var stopped = false;
     var i: usize = 0;
     while (i < plan.items.len) : (i += 1) {
         const st = plan.items[i];
-        if (cancelled()) {
+        if (canceled()) {
             stopped = true;
             break;
         }
-        setProgress(i, std.fs.path.basenameWindows(st.from));
-        // there already: a folder taken as it is, a file asked about:
-        const there: ?Attrs = sftp.stat(st.to) catch |err| blk: {
+        setProgress(i, app.localBase(st.from));
+        // An existing folder is used, a file asked about:
+        const there: ?Attrs = conn.stat(st.to) catch |err| blk: {
             if (fatal(err)) return fails.deinit();
             break :blk null;
         };
         if (st.is_dir) {
             if (there) |x| if (x.isDir()) continue;
-            sftp.mkdir(st.to) catch |err| {
+            conn.mkdir(st.to) catch |err| {
                 if (fatal(err)) return fails.deinit();
-                fails.add(std.fs.path.basenameWindows(st.from), why(err));
+                fails.add(app.localBase(st.from), why(err));
             };
             continue;
         }
@@ -1000,23 +975,23 @@ fn upload(j: *Job) void {
             },
         };
         putFile(st.from, to, st.mtime) catch |err| {
-            if (err == error.Cancelled) {
+            if (err == error.Canceled) {
                 stopped = true;
                 break;
             }
             if (!isLocal(err) and fatal(err)) return fails.deinit();
-            fails.add(std.fs.path.basenameWindows(st.from), if (isLocal(err)) zdos.message(@errorCast(err)) else why(err));
+            fails.add(app.localBase(st.from), if (isLocal(err)) zdos.message(@errorCast(err)) else why(err));
             continue;
         };
         serviceShort();
-        if (sess == null) return fails.deinit();
+        if (!linked) return fails.deinit();
     }
     var r = fails.result(.upload, j.seq);
     r.stopped = stopped;
     post(r);
 }
 
-// "name - Copy.ext" ... one the folder lacks
+// The first unused "name - Copy.ext"
 fn freeRemote(path: []const u8, buf: []u8) proto.Error![]const u8 {
     const dir = app.remoteDir(path);
     const name = app.remoteBase(path);
@@ -1027,7 +1002,7 @@ fn freeRemote(path: []const u8, buf: []u8) proto.Error![]const u8 {
         var cb: [300]u8 = undefined;
         const cand = if (n == 1) std.fmt.bufPrint(&cb, "{s} - Copy{s}", .{ stem, ext }) catch return error.Failure else std.fmt.bufPrint(&cb, "{s} - Copy ({d}){s}", .{ stem, n, ext }) catch return error.Failure;
         const full = app.remoteJoin(buf, dir, cand);
-        _ = sftp.stat(full) catch |err| {
+        _ = conn.stat(full) catch |err| {
             if (err == error.NoSuchFile) return full;
             return err;
         };
@@ -1035,24 +1010,24 @@ fn freeRemote(path: []const u8, buf: []u8) proto.Error![]const u8 {
     return error.Failure;
 }
 
-const send_piece = 32000; // with its header, one channel packet
+const send_piece = link.send_piece;
 
-// One local file to the remote path, written ahead; a partial one
-// removed
+// Writes ahead; deletes a partial file
 fn putFile(from: []const u8, to: []const u8, mtime: ?u32) anyerror!void {
     const f = try zdos.open(from, .read);
     defer f.close();
-    // the file's own mode, where its drive keeps one (not FAT):
+    // The mode of the file, if its drive keeps one:
     const mode: u32 = if (zdos.statEx(from)) |x|
         (if (x.valid & zdos.StatValid.mode != 0 and x.mode & 0o777 != 0) x.mode & 0o777 else 0o644)
-    else |_| 0o644;
-    const h = try sftp.open(to, proto.Pflag.write | proto.Pflag.creat | proto.Pflag.trunc, .{ .mode = mode });
+    else |_|
+        0o644;
+    const h = try conn.openFile(to, proto.Pflag.write | proto.Pflag.creat | proto.Pflag.trunc, .{ .mode = mode });
     var good = false;
-    defer if (!good and sess != null) {
-        sftp.remove(to) catch {};
+    defer if (!good and linked) {
+        conn.remove(to) catch {};
     };
     var open_h = true;
-    defer if (open_h and sess != null) sftp.closeHandle(&h) catch {};
+    defer if (open_h and linked) conn.closeHandle(&h) catch {};
     var ids: [depth_ahead]u32 = undefined;
     var qn: usize = 0;
     var off: u64 = 0;
@@ -1062,7 +1037,7 @@ fn putFile(from: []const u8, to: []const u8, mtime: ?u32) anyerror!void {
     var buf: [send_piece]u8 = undefined;
     while (true) {
         const pause = pieces >= 32 and shortWaiting();
-        while (!ended_local and failure == null and !pause and !cancelled() and qn < depth_ahead) {
+        while (!ended_local and failure == null and !pause and !canceled() and qn < depth_ahead) {
             const n = f.read(&buf) catch |err| {
                 failure = err;
                 break;
@@ -1071,22 +1046,22 @@ fn putFile(from: []const u8, to: []const u8, mtime: ?u32) anyerror!void {
                 ended_local = true;
                 break;
             }
-            ids[qn] = try sftp.sendWrite(&h, off, buf[0..n]);
+            ids[qn] = try conn.sendWrite(&h, off, buf[0..n]);
             qn += 1;
             off += n;
             addDone(n);
             pieces += 1;
         }
         if (qn == 0) {
-            if (pause and failure == null and !ended_local and !cancelled()) {
+            if (pause and failure == null and !ended_local and !canceled()) {
                 serviceShort();
                 pieces = 0;
-                if (sess == null) return error.Closed;
+                if (!linked) return error.Closed;
                 continue;
             }
             break;
         }
-        const rep = try sftp.next();
+        const rep = try conn.next();
         if (rep.id != ids[0]) return error.BadReply;
         std.mem.copyForwards(u32, ids[0 .. qn - 1], ids[1..qn]);
         qn -= 1;
@@ -1095,9 +1070,9 @@ fn putFile(from: []const u8, to: []const u8, mtime: ?u32) anyerror!void {
         } else return error.BadReply;
     }
     open_h = false;
-    try sftp.closeHandle(&h);
-    if (cancelled()) return error.Cancelled;
+    try conn.closeHandle(&h);
+    if (canceled()) return error.Canceled;
     if (failure) |err| return err;
-    if (mtime) |t| sftp.setstat(to, .{ .mtime = t }) catch {};
+    if (mtime) |t| conn.setstat(to, .{ .mtime = t }) catch {};
     good = true;
 }

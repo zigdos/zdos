@@ -209,7 +209,7 @@ var overflow = std.atomic.Value(bool).init(false);
 var told = std.atomic.Value(bool).init(false);
 var news_count = std.atomic.Value(u32).init(0);
 
-fn news() u32 {
+pub fn news() u32 {
     return news_count.load(.acquire);
 }
 
@@ -934,6 +934,16 @@ fn waitOn(obj: *const anyopaque, ms: u32, seen: u32) Error!void {
     if (stop_wanted()) return error.Interrupted;
 }
 
+// For links.zig: no signal ends the wait (one that is there
+// already would: a moment's sleep instead)
+pub fn waitOnly(s: ?*Socket, ms: u32, seen: u32) void {
+    const q = if (s) |x| queueFor(x.z) else &orphan_waiters;
+    if (!tasks.active()) {
+        pollNow();
+        platform.clock.sleep(1);
+    } else if (!(if (on_core) tasks.waitObjectSince(q, ms, &news_count, seen) else tasks.waitObject(q, ms))) tasks.nap(1);
+}
+
 // A deadline in milliseconds since startup (null: none)
 const Deadline = struct {
     end: ?u64,
@@ -1114,6 +1124,16 @@ pub fn ping(dst: u32, seq: u16, size: u16, ttl: u8, timeout_ms: u32) Error!PingA
 // The first interface (NET0's, or the first one used)
 pub fn info(out: *abi.NetInfo) void {
     _ = interfaceInfo(0, out);
+}
+
+// A card has its address, or there is no card
+pub fn hasAddress() bool {
+    if (!available or iface_count == 0) return true;
+    for (0..iface_count) |i| {
+        var c: Config = undefined;
+        if (locked.interfaceConfig(@intCast(i), &c) and c.ip != 0) return true;
+    }
+    return false;
 }
 
 // The index-th interface (0 ...); false past the last

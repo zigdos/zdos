@@ -46,6 +46,7 @@ var floppies: [max_volumes]?Floppy = [_]?Floppy{null} ** max_volumes;
 // FORMAT, FDISK, SYS). A floppy drive gives the whole drive
 // even with no disk mounted, so FORMAT can reach a blank disk.
 pub fn location(vol: Volume) ?platform.Location {
+    if (fsd.diskless(vol)) return null;
     const i = indexOf(vol); // the index first: array[indexOf(vol)] copies the array
     if (floppies[i]) |f| return .{ .disk = @intCast(diskIndex(f.disk)), .start = 0, .sectors = f.disk.sectors };
     return .{ .disk = @intCast(diskIndex(diskOf(vol))), .start = startOf(vol), .sectors = part_sectors[i] };
@@ -277,6 +278,20 @@ fn freeSlot(gone: *const [max_volumes]bool) ?usize {
     if (volume_count >= max_volumes) return null;
     volume_count += 1;
     return volume_count - 1;
+}
+
+pub fn disklessVolume(vol: Volume) ?*fsd.loaded.Volume {
+    return fsd.disklessVolume(@constCast(vol));
+}
+
+// A volume without a disk (register_volume)
+pub fn addDiskless(v: Vol, letter: u8) bool {
+    const i = freeSlot(&@splat(false)) orelse return false;
+    volumes[i] = v;
+    part_sectors[i] = 0;
+    volume_flags[i] = .{ .letter = letter };
+    volume_used[i] = true;
+    return true;
 }
 
 // Mounts the disk in floppy drive i,

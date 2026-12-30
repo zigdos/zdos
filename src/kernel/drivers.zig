@@ -1,7 +1,8 @@
 // \SYSTEM\DRIVERS\*.SYS on the boot drive, loaded at startup on
 // metal and BIOS for the PCI devices their ID tables name.
 // One that drives nothing is unloaded again. File system
-// drivers load on any edition, when a volume needs one.
+// drivers load on any edition, when a volume needs one; UEFI
+// loads the others only for the devices its backend names.
 const std = @import("std");
 const platform = @import("../platform.zig");
 const fs = @import("fs.zig");
@@ -12,6 +13,8 @@ const sound = @import("sound.zig");
 const gpus = @import("gpus.zig");
 const pci = @import("../drivers/pcie/pci.zig");
 const fsd = @import("../drivers/filesystems.zig");
+const config = @import("config.zig");
+const links = @import("../net/links.zig");
 
 pub const available = platform.has_own_drivers;
 const folder = "\\SYSTEM\\DRIVERS";
@@ -45,8 +48,16 @@ var devices: [max_devices]drv.Device = undefined;
 var locations: [max_devices]pci.PciDeviceLocation = undefined;
 var device_count: usize = 0;
 var taken = [_]bool{false} ** max_devices;
+var started = false;
+
+// Loaded drivers with a start for no_vendor
+const Deviceless = struct { init: drv.Init, name: [32]u8, len: usize };
+var deviceless: [4]Deviceless = undefined;
+var deviceless_count: usize = 0;
+const no_device: drv.Device = .{ .segment = 0, .bus = 0, .slot = 0, .func = 0, .vendor = drv.no_vendor, .device = 0, .class = 0, .subclass = 0, .prog_if = 0, .bars = @splat(0) };
 
 pub fn loadAll() void {
+    defer started = true;
     if (!available) return;
     const d = fs.bootDrive() orelse return;
     var path: fs.Path = .{};
@@ -54,7 +65,7 @@ pub fn loadAll() void {
     var it = fs.openDir(d, &path) catch return;
     defer it.close();
     device_count = 0;
-    pci.PciScanner.scanBus(&found);
+    if (@hasDecl(platform.own_drivers, "scan")) platform.own_drivers.scan(&found) else pci.PciScanner.scanBus(&found);
     if (board) platform.own_drivers.boardDevices(&foundOnBoard);
     while (it.next() catch null) |e| {
         const name = e.name();
@@ -99,7 +110,8 @@ fn found(p: pci.PciDeviceLocation) void {
 // Whether a driver with these IDs has something to drive here
 fn hasDevice(ids: []const drv.PciId) bool {
     const room = ids.len * @sizeOf(drv.PciId);
-    if (isa and probes(ids.ptr, room)) return true;
+    if (isa and names(ids.ptr, room, drv.probe_vendor)) return true;
+    if (names(ids.ptr, room, drv.no_vendor)) return true;
     for (devices[0..device_count], 0..) |*dev, i| {
         if (!taken[i] and matches(ids.ptr, room, dev)) return true;
     }
@@ -125,7 +137,7 @@ fn loadOne(d: *const fs.Drive, file: []const u8, name: []const u8) void {
     const ids: [*]const drv.PciId = @ptrFromInt(img.base() + @as(usize, @intCast(ids_at)));
     const init: drv.Init = @ptrFromInt(img.base() + @as(usize, @intCast(img.header.entry)));
     var used = false;
-    if (isa and probes(ids, img.header.end - ids_at)) {
+    if (isa and names(ids, img.header.end - ids_at, drv.probe_vendor)) {
         const none: drv.Device = .{ .segment = 0, .bus = 0, .slot = 0, .func = 0, .vendor = drv.probe_vendor, .device = 0, .class = 0, .subclass = 0, .prog_if = 0, .bars = @splat(0) };
         if (init(&api, &none)) {
             used = true;
@@ -141,15 +153,61 @@ fn loadOne(d: *const fs.Drive, file: []const u8, name: []const u8) void {
             con.printf("Drivers: {s}\n", .{name});
         } else con.printf("Drivers: {s} for {X:0>4}:{X:0>4}\n", .{ name, dev.vendor, dev.device });
     }
+    if (names(ids, img.header.end - ids_at, drv.no_vendor)) {
+        if (init(&api, &no_device)) {
+            used = true;
+            if (!started) con.printf("Drivers: {s}\n", .{name});
+        }
+        if (used and deviceless_count < deviceless.len and name.len <= 32) {
+            const x = &deviceless[deviceless_count];
+            x.* = .{ .init = init, .name = undefined, .len = name.len };
+            @memcpy(x.name[0..name.len], name);
+            deviceless_count += 1;
+        }
+    }
     if (!used) img.free();
 }
 
-// An entry for hardware without a PCI device (drv.probe_vendor)
-fn probes(ids: [*]const drv.PciId, room: u64) bool {
+// Starts the drivers without a device again, as their settings
+// changed, and loads those not loaded yet
+pub fn updateDeviceless() void {
+    if (!available) return;
+    const S = struct {
+        var busy = false;
+    };
+    while (S.busy) yield();
+    S.busy = true;
+    defer S.busy = false;
+    for (deviceless[0..deviceless_count]) |*x| _ = x.init(&api, &no_device);
+    const d = fs.bootDrive() orelse return;
+    var path: fs.Path = .{};
+    path.set(folder);
+    var it = fs.openDir(d, &path) catch return;
+    defer it.close();
+    while (it.next() catch null) |e| {
+        const name = e.name();
+        if (!std.ascii.endsWithIgnoreCase(name, ".SYS") or isDeviceless(name)) continue;
+        var buf: [fs.max_path]u8 = undefined;
+        const file = std.fmt.bufPrint(&buf, "{s}\\{s}", .{ folder, name }) catch continue;
+        var ids: [32]drv.PciId = undefined;
+        const n = peekIds(d, file, &ids);
+        if (n > 0 and names(&ids, n * @sizeOf(drv.PciId), drv.no_vendor)) loadOne(d, file, name);
+    }
+}
+
+fn isDeviceless(name: []const u8) bool {
+    for (deviceless[0..deviceless_count]) |*x| {
+        if (std.ascii.eqlIgnoreCase(x.name[0..x.len], name)) return true;
+    }
+    return false;
+}
+
+// An entry without a device: probe_vendor, no_vendor
+fn names(ids: [*]const drv.PciId, room: u64, vendor: u16) bool {
     const max: usize = @intCast(@min(room / @sizeOf(drv.PciId), 256));
     for (ids[0..max]) |id| {
         if (id.vendor == 0) return false;
-        if (id.vendor == drv.probe_vendor) return true;
+        if (id.vendor == vendor) return true;
     }
     return false;
 }
@@ -195,6 +253,13 @@ const api: drv.Api = .{
     .file_size = fileSize,
     .firmware_screen = firmwareScreen,
     .display_edid = displayEdid,
+    .register_volume = registerVolume,
+    .unregister_volume = unregisterVolume,
+    .setting = setting,
+    .tcp_open = tcpOpen,
+    .tcp_send = tcpSend,
+    .tcp_receive = tcpReceive,
+    .tcp_close = tcpClose,
 };
 
 // The PCI device a driver was started for
@@ -410,6 +475,62 @@ fn registerFs(t: *const drv.Fs) callconv(drv.cc) bool {
     if (!fsd.loaded.register(t)) return false;
     registered = t;
     return true;
+}
+
+pub var volumes_added = false;
+
+fn registerVolume(t: *const drv.Fs, vol: *anyopaque, letter: u8) callconv(drv.cc) bool {
+    if (fs.disklessDrive(vol)) |d| {
+        if (d.is_gone) fs.restoreDiskless(d, letter);
+        return true;
+    }
+    const v = fsd.loaded.adopt(t, vol) orelse return false;
+    if (!platform.storage.addDiskless(.{ .loaded = v }, letter)) return false;
+    volumes_added = true;
+    if (started) fs.rescanVolumes();
+    return true;
+}
+
+fn unregisterVolume(vol: *anyopaque) callconv(drv.cc) void {
+    const d = fs.disklessDrive(vol) orelse return;
+    if (!d.is_gone) fs.removeDiskless(d);
+}
+
+fn setting(file: [*]const u8, file_len: usize, name: [*]const u8, len: usize, out: [*]u8, cap: usize) callconv(drv.cc) isize {
+    const S = struct {
+        var buf: [config.max_size]u8 = undefined;
+    };
+    var pb: [fs.max_path]u8 = undefined;
+    const path = std.fmt.bufPrint(&pb, "\\CONF\\{s}", .{file[0..file_len]}) catch return -1;
+    const n = readFile(path.ptr, path.len, &S.buf, S.buf.len);
+    if (n < 0) return -1;
+    var size: isize = -1;
+    var lines = std.mem.splitScalar(u8, S.buf[0..@intCast(n)], '\n');
+    while (lines.next()) |raw| switch (config.line(raw)) {
+        .setting => |s| if (std.ascii.eqlIgnoreCase(s.name, name[0..len])) {
+            const k = @min(s.value.len, cap);
+            @memcpy(out[0..k], s.value[0..k]);
+            size = @intCast(s.value.len);
+        },
+        else => {},
+    };
+    return size;
+}
+
+fn tcpOpen(host: [*]const u8, len: usize, port: u16, timeout_ms: u32) callconv(drv.cc) ?*anyopaque {
+    return links.open(host[0..len], port, timeout_ms);
+}
+
+fn tcpSend(link: *anyopaque, data: [*]const u8, len: usize, timeout_ms: u32) callconv(drv.cc) bool {
+    return links.send(@ptrCast(@alignCast(link)), data[0..len], timeout_ms);
+}
+
+fn tcpReceive(link: *anyopaque, buf: [*]u8, len: usize, timeout_ms: u32) callconv(drv.cc) isize {
+    return @intCast(links.receive(@ptrCast(@alignCast(link)), buf[0..len], timeout_ms) orelse return -1);
+}
+
+fn tcpClose(link: *anyopaque) callconv(drv.cc) void {
+    @import("../net/net.zig").release(@ptrCast(@alignCast(link)));
 }
 
 fn now() callconv(drv.cc) drv.FsTime {

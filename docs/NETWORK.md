@@ -146,6 +146,25 @@ ZONE=+00:00
 
 Without a network, a computer without a clock (or with an empty battery) goes on from the date ZDOS last started or was shut down, at first from the day ZDOS was built. So files have dates in order and certificates can be checked, though the date is behind.
 
+### File server
+
+`P9SRV` is a service that shares folders with other computers, which use them as drives ([P9.SYS](DRIVERS.md#p9sys)) or in a window ([P9CLIENT](APPS.md#p9client)). It is off by default. Settings, File Sharing sets all of it up; by hand, `P9SRV=true` in `\CONF\SERVICES.CFG` starts it, and `\CONF\P9.CFG` lists the folders, each as `NAME=FOLDER`:
+
+```ini
+# Folders others may read
+READ=Data=C:\DATA, Music=C:\MUSIC
+# Folders they may also change
+WRITE=Shared=C:\DATA\SHARED
+```
+
+Clients need the key in `\CONF\P9.KEY`, made at the first start and readable by admins only; one of your own needs 8 characters or more. The key is never sent, but the files are not encrypted, so share them only in networks you trust. With `NO_KEY=true` anyone gets in without a key, also clients made for the plain protocol (9P2000.L), such as the 9p file system of Linux. `P9SRV -stop` ends the service.
+
+Clients read and write as the owner and the group of the shared folder, and new files belong to them.
+
+`P9.CFG` also has the port (`PORT=`, 5640), the number of clients at once (`MAX_CLIENTS=`, 16), the log (`LOG=`), and the [drives](DRIVERS.md#p9sys) from other computers (`DRIVES=`).
+
+p9stack, a project of its own, has the server and the client for Windows, Linux, and macOS, and `p9mount`, which mounts the folders on Linux.
+
 ## Tools
 
 - `IPCONFIG [-RENEW | -RELEASE]`: each interface's card (or bridge), address, mask, router, DHCP lease, whether its interrupts arrive; the DNS servers, whether the network has its own core and routes.

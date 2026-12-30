@@ -56,7 +56,7 @@ The program goes into the images and releases like any other. The files of the g
 exclude_from_img="GAMES/NAME SYSTEM/Menu/Programs/Games/Name.LNT"
 ```
 
-The folder of the game has a shortcut of its own with `Dir=.`, which starts it from any drive.
+The folder of the game has a shortcut of its own with `Dir=.`, which starts it from any drive. `ZDOS_GAMES="NAME ..."` before a run script shows such folders as drives in QEMU.
 
 ## Apps outside this tree
 

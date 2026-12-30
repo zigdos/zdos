@@ -267,6 +267,62 @@ fn places(fm: *Fm) void {
     }
 }
 
+// NETWORK DRIVES that didn't answer when last used
+
+var away: u32 = 0; // a bit for each letter
+
+fn bitOf(letter: u8) u32 {
+    const c = std.ascii.toUpper(letter);
+    return if (c >= 'A' and c <= 'Z') @as(u32, 1) << @intCast(c - 'A') else 0;
+}
+
+fn isAway(path: []const u8) bool {
+    return path.len > 1 and path[1] == ':' and away & bitOf(path[0]) != 0;
+}
+
+fn noteDrive(info: *const zdos.DriveInfo) void {
+    const bit = bitOf(info.letter);
+    const was = away;
+    if (info.file_system == .p9 and !info.ready) away |= bit else away &= ~bit;
+    if (was != away) for (windows.items) |fm| paint(fm);
+}
+
+// Whether path failed because its drive is away
+fn lostDrive(path: []const u8) bool {
+    if (path.len < 2 or path[1] != ':') return false;
+    const info = zdos.driveInfo(path[0]) catch return false;
+    noteDrive(&info);
+    return isAway(path);
+}
+
+fn tellAway(path: []const u8, err: zdos.Error) void {
+    const d = dialog.info("Files") orelse return;
+    var b: [160]u8 = undefined;
+    d.addLine(std.fmt.bufPrint(&b, "Drive {c}: can't be opened.", .{std.ascii.toUpper(path[0])}) catch "", "");
+    d.addLine(if (err == error.DeviceError) "Its server doesn't answer, or no longer shares the folder." else zdos.message(err), "");
+    dialog.showInfo(d);
+}
+
+// Drives that came or went while windows are open
+var letters_seen: u32 = 0;
+
+fn refreshDrives() void {
+    var now: u32 = 0;
+    var buf: [26]u8 = undefined;
+    for (zdos.getDrives(&buf)) |d| now |= bitOf(d);
+    if (now == letters_seen) return;
+    letters_seen = now;
+    away &= now;
+    for (windows.items) |fm| {
+        fm.hot_place = null;
+        fm.drop_place = null;
+        places(fm);
+        fm.place_cursor = @min(fm.place_cursor, fm.place_count -| 1);
+        if (!fm.opened) continue;
+        if (fm.atDrives()) reload(fm, {}) else if (now & bitOf(fm.dir()[0]) == 0) goDrives(fm, true) else paint(fm);
+    }
+}
+
 fn addPlace(fm: *Fm, label: []const u8, path: []const u8, kind: ex.IconKind) void {
     if (fm.place_count == fm.places.len) return;
     var p: Place = .{ .kind = kind };
@@ -278,14 +334,27 @@ fn addPlace(fm: *Fm, label: []const u8, path: []const u8, kind: ex.IconKind) voi
     fm.place_count += 1;
 }
 
-fn go(fm: *Fm, path_in: []const u8, is_back: bool) void {
+fn go(fm: *Fm, path: []const u8, is_back: bool) void {
+    goTo(fm, path, is_back, true);
+}
+
+// tell: a drive that is away gets a message box
+fn goTo(fm: *Fm, path_in: []const u8, is_back: bool, tell: bool) void {
     if (path_in.len == 0 or std.ascii.eqlIgnoreCase(path_in, "Drives")) return goDrives(fm, is_back);
     var full_buf: [400]u8 = undefined;
     const full = zdos.fullPath(path_in, &full_buf) catch path_in;
-    const st = zdos.stat(full) catch {
-        setStatus(fm, "No such folder: {s}", .{full});
-        return paint(fm);
+    const st = statFolder(full) catch |err| {
+        if (!lostDrive(full)) {
+            setStatus(fm, "No such folder: {s}", .{full});
+            return paint(fm);
+        }
+        if (!fm.opened) goDrives(fm, is_back);
+        setStatus(fm, "{c}: {s}", .{ full[0], zdos.message(err) });
+        paint(fm);
+        if (tell) tellAway(full, err);
+        return;
     };
+    if (isAway(full)) _ = lostDrive(full);
     if (!st.is_dir and !(full.len == 3 and full[1] == ':')) {
         ex.open(full);
         return;
@@ -298,6 +367,12 @@ fn go(fm: *Fm, path_in: []const u8, is_back: bool) void {
     fm.ui.focus = null;
     ex.client.setTitle(&fm.win, if (std.fs.path.basenameWindows(fm.dir()).len > 0) std.fs.path.basenameWindows(fm.dir()) else fm.dir()) catch {};
     reload(fm, null);
+}
+
+// A drive's root is there without asking its server
+fn statFolder(path: []const u8) zdos.Error!zdos.DirEntry {
+    if (path.len == 3) (try zdos.openDir(path)).close();
+    return zdos.stat(path);
 }
 
 // The folder left, for Back (a new window has none)
@@ -322,6 +397,7 @@ fn loadDrives(fm: *Fm, was: *const std.StringHashMapUnmanaged(void)) void {
     var letters: [26]u8 = undefined;
     for (zdos.getDrives(&letters)) |d| {
         const info = zdos.driveInfo(d) catch continue;
+        noteDrive(&info);
         var en: Entry = .{ .is_dir = true, .drive = std.ascii.toUpper(d), .size = info.size, .free = info.free };
         const label = info.label();
         const n = (std.fmt.bufPrint(&en.name, "{s} ({c}:)", .{ if (label.len > 0) label else if (info.floppy) "Floppy" else "Drive", en.drive }) catch "").len;
@@ -367,6 +443,7 @@ fn reload(fm: *Fm, keep: ?void) void {
         return paint(fm);
     }
     const d = zdos.openDir(fm.dir()) catch |err| {
+        _ = lostDrive(fm.dir());
         setStatus(fm, "{s}", .{zdos.message(err)});
         return paint(fm);
     };
@@ -434,6 +511,7 @@ var due = false; // a change not looked at yet (a window was busy)
 // The windows whose folder changed, read again; moved: from
 // changesMoved
 pub fn refresh(moved: bool) void {
+    refreshDrives();
     if (moved) due = true;
     if (!due) return;
     due = false;
@@ -674,7 +752,9 @@ fn paintIn(fm: *Fm, part: ?Rect) void {
         // the keys' place (after Tab):
         if (fm.on_places and fm.ui.focus == null and fm.ui.cues and &fm.places[fm.place_cursor] == p) c.frameRound(r, @floatFromInt(s.px(Theme.radius)), @floatFromInt(s.line(1)), t.focus);
         const isz = s.px(16);
-        ex.icon(&c, p.kind, Rect.xywh(r.left + s.px(6), r.top + @divFloor(r.height() - isz, 2), isz, isz), false);
+        const ir = Rect.xywh(r.left + s.px(6), r.top + @divFloor(r.height() - isz, 2), isz, isz);
+        ex.icon(&c, p.kind, ir, false);
+        if (isAway(p.path[0..p.path_len])) gdi.icons.cross(&c, ir, t.error_);
         ex.textIn(&c, f, r, r.left + s.px(30), p.label[0..p.len], if (here) t.selection_text else t.text);
         y += rowH() + s.px(2);
     }
@@ -721,16 +801,21 @@ fn paintIn(fm: *Fm, part: ?Rect) void {
         if (fm.drop_entry == i) c.frameRound(r.inset(s.px(1)), @floatFromInt(s.px(Theme.radius)), @floatFromInt(s.line(2)), t.focus);
         if (fm.cursor == i and has_focus and fm.ui.cues) c.frameRound(r.inset(s.px(1)), @floatFromInt(s.px(Theme.radius)), @floatFromInt(s.line(1)), t.focus);
         const kind: ex.IconKind = if (e.drive != 0) .drive else ex.kindOf(e.text(), e.is_dir);
+        const lost = e.drive != 0 and away & bitOf(e.drive) != 0;
         const link = e.drive == 0 and std.ascii.endsWithIgnoreCase(e.text(), ".LNT");
         if (fm.icons) {
             const isz = s.px(44);
-            ex.icon(&c, kind, Rect.xywh(r.left + @divFloor(r.width() - isz, 2), r.top + s.px(6), isz, isz), link);
+            const ir = Rect.xywh(r.left + @divFloor(r.width() - isz, 2), r.top + s.px(6), isz, isz);
+            ex.icon(&c, kind, ir, link);
+            if (lost) gdi.icons.cross(&c, ir, t.error_);
             const lab = Rect{ .left = r.left + s.px(2), .top = r.top + s.px(54), .right = r.right - s.px(2), .bottom = r.bottom - s.px(4) };
             const sf = ex.font(Theme.small_size, t.text_weight) orelse f;
             ex.textIn(&c, sf, lab, lab.left + @max(0, @divFloor(lab.width() - sf.measure(e.text()), 2)), e.text(), ink);
         } else {
             const isz = s.px(18);
-            ex.icon(&c, kind, Rect.xywh(r.left + s.px(8), r.top + @divFloor(r.height() - isz, 2), isz, isz), link);
+            const ir = Rect.xywh(r.left + s.px(8), r.top + @divFloor(r.height() - isz, 2), isz, isz);
+            ex.icon(&c, kind, ir, link);
+            if (lost) gdi.icons.cross(&c, ir, t.error_);
             const ed = edges(fm);
             const clip = struct {
                 fn to(rr: Rect, left: i32, right: i32) Rect {
@@ -895,7 +980,11 @@ fn openEntry(fm: *Fm, i: usize) void {
     const p = ex.join(&pb, fm.dir(), fm.entries.items[i].text());
     var copy: [700]u8 = undefined;
     @memcpy(copy[0..p.len], p);
-    if (fm.entries.items[i].is_dir) go(fm, copy[0..p.len], false) else ex.open(copy[0..p.len]);
+    if (fm.entries.items[i].is_dir) return go(fm, copy[0..p.len], false);
+    if (zdos.stat(copy[0..p.len])) |_| {} else |err| {
+        if (lostDrive(copy[0..p.len])) return tellAway(copy[0..p.len], err);
+    }
+    ex.open(copy[0..p.len]);
 }
 
 // Up from a drive's root: the drives
@@ -1223,7 +1312,7 @@ pub fn event(e: zwin.Event) void {
         .changed => paint(fm),
         .enter => if (fm.ui.focus == fm.f_path) {
             const typed = std.mem.trim(u8, fm.ui.get(fm.f_path).value(), " ");
-            go(fm, typed, false);
+            if (!actions.openAddress(typed)) go(fm, typed, false);
         },
         .escape => {
             fm.ui.get(fm.f_path).set(fm.dir());
@@ -1384,7 +1473,8 @@ fn placeKeys(fm: *Fm, code: u32) bool {
     var copy: [300]u8 = undefined;
     const p = fm.places[fm.place_cursor];
     @memcpy(copy[0..p.path_len], p.path[0..p.path_len]);
-    go(fm, copy[0..p.path_len], false);
+    // the arrows only pass by:
+    goTo(fm, copy[0..p.path_len], false, code == 0x1C or code == 0xE01C or code == 0x39);
     return true;
 }
 

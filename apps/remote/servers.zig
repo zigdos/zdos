@@ -1,8 +1,8 @@
-// The saved servers and the view: SFTP.CFG in HOME, a [server]
-// section each (no passwords: they are asked each time)
+// Saved servers: [server] sections of a file in HOME
 const std = @import("std");
-const app = @import("../sftp.zig");
+const app = @import("app.zig");
 const zdos = @import("../zdos/zdos.zig");
+const link = app.link;
 
 pub const Text = struct {
     buf: [300]u8 = undefined,
@@ -21,14 +21,15 @@ pub const Text = struct {
 pub const Server = struct {
     name: Text = .{},
     host: Text = .{},
-    port: u16 = 22,
+    port: u16 = link.port,
     user: Text = .{},
-    key: Text = .{}, // a key file; empty: %HOME%\.SSH\ID_ED25519
-    dir: Text = .{}, // the folder to begin in; empty: the home
+    key: Text = .{}, // a file, or the key itself
+    dir: Text = .{}, // opened first; empty: the home
+    given: bool = false, // by the command line, not saved
 
-    // The name, else user@host
     pub fn label(sv: *const Server, buf: []u8) []const u8 {
         if (sv.name.len > 0) return sv.name.get();
+        if (sv.user.len == 0) return sv.host.get();
         return std.fmt.bufPrint(buf, "{s}@{s}", .{ sv.user.get(), sv.host.get() }) catch sv.host.get();
     }
 };
@@ -43,7 +44,7 @@ pub fn all() []Server {
 }
 
 fn path(buf: []u8) []const u8 {
-    return app.join(buf, app.home, "SFTP.CFG");
+    return app.join(buf, app.home, link.config);
 }
 
 pub fn load() void {
@@ -77,13 +78,13 @@ pub fn load() void {
             .server => {
                 const sv = &list[count - 1];
                 if (is(key, "name")) sv.name.set(val) else if (is(key, "host")) sv.host.set(val) else if (is(key, "port")) {
-                    sv.port = std.fmt.parseInt(u16, val, 10) catch 22;
+                    sv.port = std.fmt.parseInt(u16, val, 10) catch link.port;
                 } else if (is(key, "user")) sv.user.set(val) else if (is(key, "key")) sv.key.set(val) else if (is(key, "folder")) sv.dir.set(val);
             },
             .none => {},
         }
     }
-    // a section without a host is no server:
+    // Sections without a host are dropped:
     var k: usize = 0;
     for (list[0..count]) |sv| {
         if (sv.host.len == 0) continue;
@@ -95,11 +96,12 @@ pub fn load() void {
 
 pub fn save() void {
     var pb: [400]u8 = undefined;
-    const f = zdos.open(path(&pb), .write) catch return;
+    const f = app.local.openPrivate(path(&pb)) catch return;
     defer f.close();
     var lb: [1500]u8 = undefined;
     f.writeAll(std.fmt.bufPrint(&lb, "[options]\nview={s}\n", .{if (icons) "icons" else "details"}) catch return) catch return;
     for (all()) |*sv| {
+        if (sv.given) continue;
         const head = std.fmt.bufPrint(&lb, "\n[server]\nname={s}\nhost={s}\nport={d}\nuser={s}\n", .{ sv.name.get(), sv.host.get(), sv.port, sv.user.get() }) catch continue;
         f.writeAll(head) catch return;
         if (sv.key.len > 0) f.writeAll(std.fmt.bufPrint(&lb, "key={s}\n", .{sv.key.get()}) catch "") catch return;
@@ -111,8 +113,15 @@ pub fn add(sv: Server) ?usize {
     if (count == max) return null;
     list[count] = sv;
     count += 1;
-    save();
+    if (!sv.given) save();
     return count - 1;
+}
+
+pub fn find(host: []const u8, port: u16) ?usize {
+    for (all(), 0..) |*sv, i| {
+        if (sv.port == port and std.ascii.eqlIgnoreCase(sv.host.get(), host)) return i;
+    }
+    return null;
 }
 
 pub fn remove(i: usize) void {

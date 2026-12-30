@@ -9,12 +9,12 @@ const ssh = @import("../ssh/transport.zig");
 const wire = @import("../ssh/wire.zig");
 const keys = @import("../ssh/keys.zig");
 const cores = @import("../ssh/cores.zig");
-const worker = @import("worker.zig");
+const worker = @import("../remote/worker.zig");
 
 const Msg = ssh.Msg;
 const a = zdos.allocator;
 
-pub const Error = error{ AuthFailed, ChannelRefused, RequestRefused, Cancelled, Closed, PacketTooLong } || ssh.Error;
+pub const Error = error{ AuthFailed, ChannelRefused, RequestRefused, Canceled, Closed, PacketTooLong } || ssh.Error;
 
 // What the server may send before we take it, and our buffer for it
 const window_size: u32 = 512 * 1024;
@@ -34,7 +34,7 @@ pub fn errorText(err: anyerror) []const u8 {
         error.Disconnected => "Disconnected by the server",
         error.BadMac => "Corrupted data",
         error.ChannelRefused, error.RequestRefused => "The server has no SFTP",
-        error.Cancelled => "Cancelled",
+        error.Canceled => "Canceled",
         error.Closed, error.ConnectionAborted => "The connection was closed",
         error.PacketTooLong => "The server sent too much at once",
         else => @errorName(err),
@@ -146,7 +146,7 @@ pub const Session = struct {
                 defer users.wipe(&pw_buf);
                 var pb: [400]u8 = undefined;
                 const prompt = std.fmt.bufPrint(&pb, "{s}@{s}'s password:", .{ target.user, self.hostName() }) catch "Password:";
-                const pw = worker.askSecret(if (tries == 0) "Password" else "Password (again)", prompt, false, &pw_buf) orelse return error.Cancelled;
+                const pw = worker.askSecret(if (tries == 0) "Password" else "Password (again)", prompt, false, &pw_buf) orelse return error.Canceled;
                 var w = self.t.writer(Msg.userauth_request);
                 try w.string(target.user);
                 try w.string("ssh-connection");
@@ -208,7 +208,7 @@ pub const Session = struct {
             if (i >= answers.len) continue;
             var tb: [600]u8 = undefined;
             const text = std.fmt.bufPrint(&tb, "{s}{s}{s}", .{ instruction, if (instruction.len > 0) "\n" else "", prompt }) catch prompt;
-            const got = worker.askSecret(if (name.len > 0) name else "Login", text, echo, &answers[i]) orelse return error.Cancelled;
+            const got = worker.askSecret(if (name.len > 0) name else "Login", text, echo, &answers[i]) orelse return error.Canceled;
             lens[i] = got.len;
         }
         var w = self.t.writer(Msg.userauth_info_response);
@@ -231,7 +231,7 @@ pub const Session = struct {
                     defer users.wipe(&pw_buf);
                     var pb: [400]u8 = undefined;
                     const prompt = std.fmt.bufPrint(&pb, "Passphrase for the key {s}:", .{path}) catch "Passphrase:";
-                    const pw = worker.askSecret(if (tries == 0) "Passphrase" else "Passphrase (again)", prompt, false, &pw_buf) orelse return error.Cancelled;
+                    const pw = worker.askSecret(if (tries == 0) "Passphrase" else "Passphrase (again)", prompt, false, &pw_buf) orelse return error.Canceled;
                     return keys.loadPrivate(path, pw) catch |e| switch (e) {
                         error.WrongPassphrase => continue,
                         else => {

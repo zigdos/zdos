@@ -152,7 +152,7 @@ Each edition has its own run script, one plain QEMU command:
 - `./run-metal-riscv64.sh`, `./run-uefi-riscv64.sh`: QEMU's "virt" RISC-V machine (see [docs/RISCV64.md](docs/RISCV64.md)), always emulated, with the system disk as an NVMe SSD.
 - `./run-bios-x86.sh`: an old PC (see [docs/BIOS.md](docs/BIOS.md)); `./run-bios-x86.sh floppy` starts from the boot floppy.
 
-ZDOS starts with C: only (and A:, the floppy, in the BIOS edition); `ZDOS_TEST_DISKS=1 ./run-metal-x86_64.sh` attaches the test disks too. Extra arguments go to QEMU: `./run-uefi-x86_64.sh -m 512M`. Where this machine's CPU runs the edition's natively (x86-64 for the x86 and x86-64 editions, ARM64 for the ARM64 ones), they use KVM on Linux and HVF on macOS, else QEMU emulates the CPU; `ZDOS_ACCEL=tcg` (or `kvm`, `hvf`) chooses, as does an `-accel` of your own.
+ZDOS starts with C: only (and A:, the floppy, in the BIOS edition); `ZDOS_TEST_DISKS=1 ./run-metal-x86_64.sh` attaches the test disks too. `PLAN9=FOLDER` shows a folder of the host as a drive ([P9.SYS](docs/DRIVERS.md#p9sys)), `ZDOS_GAMES="NAME ..."` folders of `build/GAMES`. They are read-only unless `PLAN9_WRITE=1` or `ZDOS_GAMES_WRITE=1` is set. Extra arguments go to QEMU: `./run-uefi-x86_64.sh -m 512M`. Where this machine's CPU runs the edition's natively (x86-64 for the x86 and x86-64 editions, ARM64 for the ARM64 ones), they use KVM on Linux and HVF on macOS, else QEMU emulates the CPU; `ZDOS_ACCEL=tcg` (or `kvm`, `hvf`) chooses, as does an `-accel` of your own.
 
 - The firmware's settings are kept in `build/uefi-x86_64/OVMF_VARS.fd`, so changes made in the firmware setup survive between runs. Delete that file to reset them.
 - **Screen resolution / text size**: press **Esc** while QEMU boots, then go to *Device Manager -> OVMF Platform Configuration* and pick a resolution.
@@ -233,7 +233,7 @@ At startup ZDOS finds FAT12/16/32 and Minix V3 partitions, and those of the file
 
 - **A:, B:** are floppy drives (BIOS/x86 version), as in DOS. Booted from a floppy, ZDOS starts on A: and runs command interpreter from there.
 - **C:** is the first non-ESP partition that holds `\APPS` and other system files or the USB stick when ZDOS is booted from one. A boot partition that holds only the boot files, with the system on a second partition gives C: to the partition that has `\APPS`, and gets D: itself. Only if there is no normal partition at all does the ESP become C:.
-- **D:, E:, ...** are the other normal partitions, in firmware order.
+- **D:, E:, ...** are the other normal partitions, in firmware order, and the folders a virtual machine shares.
 - **No letter** (`--`): **EFI System Partitions** (other than C:), which hold the boot loaders, and partitions flagged "hidden" or "no drive letter", like Windows recovery partitions. This keeps them from being changed by accident. `DRIVES` lists them; `DISKLET` gives them letters when you need them.
 
 The startup list shows the drives with a letter. `DRIVES` also shows the others and marks the partition ZDOS was started from with `(boot)`, ESPs with `(system)` and flagged partitions with `(hidden)`. Programs only see drives with a letter.

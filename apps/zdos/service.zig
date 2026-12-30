@@ -132,6 +132,8 @@ pub const Log = struct {
         buf[head.len + body.len] = '\n';
         const f = zdos.open(path, .update) catch zdos.open(path, .write) catch return;
         defer f.close();
+        // One line at a time (closing the file unlocks it):
+        _ = zdos.table().files.lock(f.handle, 0, 1, @import("abi").LockFlags.exclusive, 1000);
         f.seek(f.size() catch 0) catch {};
         f.writeAll(buf[0 .. head.len + body.len + 1]) catch {};
     }

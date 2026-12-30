@@ -76,6 +76,15 @@ pub fn isBlank(v: *const Volume) bool {
     };
 }
 
+// Without a disk: no ctx of the backend
+pub fn diskless(v: *const Volume) bool {
+    return v.* == .loaded and v.loaded.diskless;
+}
+
+pub fn disklessVolume(v: *Volume) ?*loaded.Volume {
+    return if (diskless(v)) &v.loaded else null;
+}
+
 // Before shutdown or restart (ext2: writes
 // flushed, the volume marked clean).
 pub fn sync(v: *Volume) void {
@@ -139,6 +148,7 @@ pub fn volumeInfo(v: *Volume) platform.VolumeInfo {
             var info: platform.VolumeInfo = .{ .size = D.sizeBytes(x), .free = D.freeBytes(x), .serial = x.serial, .fs_name = D.fsName(x) };
             info.label_len = D.label(x, &info.label_buf);
             if (@hasDecl(D, "blockBytes")) info.block_size = D.blockBytes(x);
+            if (@hasDecl(D, "isAway")) info.is_away = D.isAway(x);
             return info;
         },
     }

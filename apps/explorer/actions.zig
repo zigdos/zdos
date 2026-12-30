@@ -70,6 +70,18 @@ pub fn editFile(path: []const u8) void {
     ex.run(kilo, std.fmt.bufPrint(&qb, "\"{s}\"", .{path}) catch return, null);
 }
 
+// scheme://...: by the program of its scheme; false: not one
+pub fn openAddress(text: []const u8) bool {
+    const k = std.mem.indexOf(u8, text, "://") orelse return false;
+    var rb: [600]u8 = undefined;
+    const cmd = zdos.assoc.protocolCommand(text[0..k], &rb) orelse return false;
+    var pb: [300]u8 = undefined;
+    var ab: [900]u8 = undefined;
+    const line = zdos.assoc.split(cmd, text, &pb, &ab) orelse return false;
+    ex.run(line.program, line.args, null);
+    return true;
+}
+
 // A menu's list without its item i (one that doesn't apply)
 pub fn without(list: []popup.Item, i: usize) []popup.Item {
     std.mem.copyForwards(popup.Item, list[i .. list.len - 1], list[i + 1 ..]);

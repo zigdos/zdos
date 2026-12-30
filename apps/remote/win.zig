@@ -1,7 +1,6 @@
-// The window: the saved servers at the left, the folder of the one
-// connected at the right, in details or icons
+// The window: saved servers on the left, a remote folder on the right
 const std = @import("std");
-const app = @import("../sftp.zig");
+const app = @import("app.zig");
 const worker = @import("worker.zig");
 const servers = @import("servers.zig");
 const dialog = @import("dialog.zig");
@@ -12,15 +11,15 @@ const uikit = @import("../zdos/ui.zig");
 const popup = @import("../zdos/popup.zig");
 const filedialog = @import("../zdos/filedialog.zig");
 
+const link = app.link;
 const Rect = gdi.Rect;
 const Theme = gdi.Theme;
 const a = app.a;
 const Entry = worker.Entry;
 
-// The menus' ids
 const Cmd = struct {
     const open: u32 = 1;
-    const download: u32 = 2; // to a folder chosen
+    const download: u32 = 2; // asks where to
     const upload: u32 = 3;
     const delete: u32 = 4;
     const rename: u32 = 5;
@@ -37,18 +36,18 @@ const Cmd = struct {
     const new_server: u32 = 24;
 };
 
-// By what the entries go, folders first; the same: by name
+// The order of the entries: folders first, equal ones by name
 const Sort = enum { name, size, date, mode };
 const sort_id: u32 = 100;
 
-// A drag in the list: the scroll bar's thumb (grabbed this far below
-// its top), or a column's right edge
+// Dragging the scroll bar (thumb: from its top to the pointer) or the
+// right edge of a column
 const Drag = union(enum) { none, thumb: i32, column: usize };
 
-// A press on an entry, until it moves far enough to drag it
+// A press on an entry that may become a drag
 const Press = struct { x: i32, y: i32, i: usize, alone: bool };
 
-// How a listing asked for changes the history
+// What a listing does to the history
 const Nav = enum { new, back, forward, reload };
 
 const W = struct {
@@ -56,7 +55,7 @@ const W = struct {
     ui: uikit.Ui = undefined,
     path: [1024]u8 = undefined, // the folder shown
     path_len: usize = 0,
-    home: [1024]u8 = undefined, // the server's start
+    home: [1024]u8 = undefined, // the first folder on the server
     home_len: usize = 0,
     back: std.ArrayListUnmanaged([]u8) = .empty,
     forward: std.ArrayListUnmanaged([]u8) = .empty,
@@ -69,7 +68,7 @@ const W = struct {
     status: [300]u8 = undefined,
     status_len: usize = 0,
     last_click: struct { i: ?usize = null, at: u64 = 0 } = .{},
-    // the details' columns (px at 96 DPI); name 0: what is left
+    // Column widths at 96 DPI; name 0: the rest
     name_w: i32 = 0,
     size_w: i32 = 90,
     date_w: i32 = 130,
@@ -78,8 +77,7 @@ const W = struct {
     press: ?Press = null,
     drop_entry: ?usize = null,
     hot_side: ?usize = null,
-    // the keys' part when no widget has them (the servers, else
-    // the list) and the server there
+    // Keys go to the servers, else to the list:
     on_side: bool = false,
     side_cursor: usize = 0,
     b_back: usize = 0,
@@ -88,16 +86,16 @@ const W = struct {
     f_path: usize = 0,
     b_view: usize = 0,
     b_cancel: usize = 0,
-    // THE CONNECTION: the server, its state, what was said
+    // THE CONNECTION
     server: ?usize = null,
     state: worker.State = .idle,
-    // the listing waited for, how it moves the history
+    // The listing awaited:
     seq: u32 = 0,
     nav: Nav = .new,
-    opened: bool = false, // a folder shown
-    // a transfer queued or running (one at a time)
+    opened: bool = false,
+    // Queued or running:
     transfer: bool = false,
-    // a drop's upload: the window told when it is done
+    // The source of a drop waits for its upload:
     drop_upload: bool = false,
 
     fn dir(self: *const W) []const u8 {
@@ -114,7 +112,7 @@ var w: W = .{};
 pub fn open() !void {
     const s = app.s;
     w.ui = .{ .fonts = &app.fonts, .t = app.t, .s = s, .clipboard = &app.client };
-    w.win = try app.client.create("SFTP", -1, -1, s.px(760), s.px(440), 0);
+    w.win = try app.client.create(link.name, -1, -1, s.px(760), s.px(440), 0);
     app.owner = w.win.id;
     w.ui.window = &w.win;
     w.b_back = tool("Back", .back);
@@ -174,7 +172,7 @@ fn sortEntries() void {
     std.mem.sort(Entry, w.entries.items, Ctx{ .by = w.sort, .desc = w.descending }, Ctx.lt);
 }
 
-// By another key (dates: newest first), the same one reversed
+// The same column again reverses; dates begin with the newest
 fn sortBy(by: Sort) void {
     if (w.sort == by) w.descending = !w.descending else {
         w.sort = by;
@@ -401,12 +399,12 @@ fn bytesText(buf: []u8, size: u64) []const u8 {
     return std.fmt.bufPrint(buf, "{d:.1} {s}", .{ v, units[u] }) catch "";
 }
 
-// What an entry is shown as: programs by .APP or a run bit
+// By name, else a program if it may run
 fn kindOf(e: *const Entry) gdi.icons.Kind {
     if (e.is_dir) return .folder;
-    if (std.ascii.endsWithIgnoreCase(e.text(), ".APP")) return .program;
-    if (e.mode) |m| if (m & 0o111 != 0 and m & 0o170000 != 0o120000) return .program;
-    return .file;
+    const kind = gdi.icons.kindOf(e.text());
+    if (kind == .file) if (e.mode) |m| if (m & 0o111 != 0 and m & 0o170000 != 0o120000) return .program;
+    return kind;
 }
 
 // THE SERVERS: a row each, then New server
@@ -459,7 +457,6 @@ fn paintSide(c: *gdi.Canvas, f: *gdi.Font) void {
         var lb: [300]u8 = undefined;
         const dot = s.px(6);
         app.textIn(c, f, .{ .left = r.left, .top = r.top, .right = r.right - dot - s.px(8), .bottom = r.bottom }, r.left + s.px(30), serverLabel(k, &lb), ink);
-        // the connection's state:
         if (w.server == k) {
             const color = switch (w.state) {
                 .connected => t.success,
@@ -517,7 +514,7 @@ fn paintIn(part: ?Rect) void {
             const cr = Rect{ .left = head.left, .top = head.top, .right = col.right - s.px(4), .bottom = head.bottom };
             app.textIn(&c, f, cr, col.x, col.name, t.text);
             if (w.sort != col.by) continue;
-            // the order's arrow: up ascending, down descending:
+            // Up: ascending; down: descending:
             const ax: f32 = @floatFromInt(col.x + f.measure(col.name) + s.px(9));
             const ay = @as(f32, @floatFromInt(head.top + @divFloor(head.height(), 2))) + 0.5;
             const k: f32 = @floatFromInt(s.px(3));
@@ -556,7 +553,7 @@ fn paintIn(part: ?Rect) void {
         app.textIn(&c, f, clip(r, ed[0], ed[1] - s.px(8)), ed[0] + s.px(8), if (e.is_dir) "" else bytesText(&sb, e.size), dim);
         var tb: [32]u8 = undefined;
         if (e.mtime != 0) {
-            const tm = app.fromUnix(e.mtime);
+            const tm = app.local.fromUnix(e.mtime);
             const when = std.fmt.bufPrint(&tb, "{d}-{d:0>2}-{d:0>2} {d:0>2}:{d:0>2}", .{ tm.year, tm.month, tm.day, tm.hour, tm.minute }) catch "";
             app.textIn(&c, f, clip(r, ed[1], ed[2] - s.px(8)), ed[1] + s.px(8), when, dim);
         }
@@ -567,7 +564,7 @@ fn paintIn(part: ?Rect) void {
         c.fill(b, t.list);
         if (thumbRect()) |th| c.fillRound(th, @floatFromInt(@divFloor(th.width(), 2)), if (w.drag == .thumb) t.text_dim else t.border);
     }
-    // the status bar: a transfer's progress, else the status:
+    // The status bar:
     const foot = footRect();
     if (w.transfer) {
         w.ui.statusBar(&c, foot, &.{});
@@ -630,13 +627,14 @@ pub fn tick() void {
 
 // CONNECTING AND LISTING
 
-fn connect(k: usize) void {
+// first: the folder to open, "" for the home
+fn connect(k: usize, first: []const u8) void {
     if (k >= servers.count) return;
     if (w.transfer) {
         setStatus("A transfer runs: cancel it first", .{});
         return paint();
     }
-    // the same one connected: back to its start:
+    // Already connected: to the home:
     if (w.server == k and w.connected()) {
         var hb: [1024]u8 = undefined;
         @memcpy(hb[0..w.home_len], w.home[0..w.home_len]);
@@ -648,8 +646,38 @@ fn connect(k: usize) void {
     var lb: [300]u8 = undefined;
     setStatus("Connecting to {s}...", .{serverLabel(k, &lb)});
     app.client.setTitle(&w.win, serverLabel(k, &lb)) catch {};
-    worker.queue(.{ .kind = .connect, .server = servers.list[k] });
+    var sv = servers.list[k];
+    if (first.len > 0) sv.dir.set(first);
+    worker.queue(.{ .kind = .connect, .server = sv });
     paint();
+}
+
+// scheme://[USER@]HOST[:PORT][/FOLDER]
+pub fn openAddress(address: []const u8) void {
+    const head = link.scheme ++ "://";
+    if (!std.ascii.startsWithIgnoreCase(address, head)) {
+        setStatus("Not an address: {s}HOST/FOLDER", .{head});
+        return paint();
+    }
+    var buf: [600]u8 = undefined;
+    const n = @min(address.len - head.len, buf.len);
+    @memcpy(buf[0..n], address[head.len..][0..n]);
+    const text = std.Uri.percentDecodeInPlace(buf[0..n]);
+    const slash = std.mem.indexOfScalar(u8, text, '/') orelse text.len;
+    var place = text[0..slash];
+    var sv: servers.Server = .{ .given = true };
+    if (std.mem.lastIndexOfScalar(u8, place, '@')) |k| {
+        sv.user.set(place[0..k]);
+        place = place[k + 1 ..];
+    }
+    if (std.mem.lastIndexOfScalar(u8, place, ':')) |k| {
+        sv.port = std.fmt.parseInt(u16, place[k + 1 ..], 10) catch link.port;
+        place = place[0..k];
+    }
+    if (place.len == 0) return;
+    sv.host.set(place);
+    const at = servers.find(place, sv.port) orelse servers.add(sv) orelse return;
+    connect(at, if (text.len > slash + 1) text[slash..] else "");
 }
 
 fn disconnect() void {
@@ -671,7 +699,7 @@ fn clearFolder() void {
     w.ui.get(w.f_path).set("");
 }
 
-// A folder asked for; shown when its listing comes
+// The folder shows when its listing comes
 fn go(path: []const u8, nav: Nav) void {
     if (!w.connected() or path.len == 0) return;
     w.seq +%= 1;
@@ -703,8 +731,7 @@ fn goForward() void {
     go(nxt, .forward);
 }
 
-// The listing in: the history moved, the names selected before kept
-// (a reload)
+// A reload keeps the selection
 fn showListing(path: []const u8, entries: []Entry) void {
     const same = w.opened and std.mem.eql(u8, path, w.dir());
     var was: std.StringHashMapUnmanaged(void) = .empty;
@@ -761,7 +788,7 @@ fn showListing(path: []const u8, entries: []Entry) void {
     paint();
 }
 
-// WHAT THE WORKER SAYS
+// RESULTS OF THE WORKER
 
 pub fn result(r: *worker.Result) void {
     switch (r.kind) {
@@ -781,16 +808,16 @@ pub fn result(r: *worker.Result) void {
                 .failed => {
                     connectionOver();
                     setStatus("{s}", .{r.text});
-                    if (r.text.len > 0 and !std.mem.eql(u8, r.text, "Cancelled")) {
+                    if (r.text.len > 0 and !std.mem.eql(u8, r.text, "Canceled")) {
                         var tb: [300]u8 = undefined;
-                        dialog.info(std.fmt.bufPrint(&tb, "{s}", .{name}) catch "SFTP", r.text);
+                        dialog.info(std.fmt.bufPrint(&tb, "{s}", .{name}) catch link.name, r.text);
                     }
-                    app.client.setTitle(&w.win, "SFTP") catch {};
+                    app.client.setTitle(&w.win, link.name) catch {};
                 },
                 .idle => {
                     connectionOver();
                     setStatus("Disconnected", .{});
-                    app.client.setTitle(&w.win, "SFTP") catch {};
+                    app.client.setTitle(&w.win, link.name) catch {};
                 },
             }
             paint();
@@ -799,7 +826,7 @@ pub fn result(r: *worker.Result) void {
             if (r.seq != w.seq) return;
             if (r.failed > 0) {
                 if (r.text.len > 0) setStatus("{s}: {s}", .{ r.path, r.text });
-                // the old folder's name back in the bar:
+                // The path bar shows the old folder again:
                 w.ui.get(w.f_path).set(w.dir());
                 return paint();
             }
@@ -815,7 +842,7 @@ pub fn result(r: *worker.Result) void {
     }
 }
 
-// Its transfer gone with it: what waited for it told
+// Tells what waited for a transfer that is gone too
 fn connectionOver() void {
     w.transfer = false;
     if (own.fetching) dragFetched(true);
@@ -839,18 +866,18 @@ fn done(r: *worker.Result) void {
         }
     }
     if (r.job == .download and r.purpose == .drag) dragFetched(r.stopped);
-    if (r.job == .download and r.purpose == .open and r.path.len > 0) app.openLocal(r.path);
+    if (r.job == .download and r.purpose == .open and r.path.len > 0) app.local.open(r.path);
     const verb: []const u8 = switch (r.job) {
         .delete => "Deleted",
-        .upload => "Sent",
-        .download => "Got",
+        .upload => "Uploaded",
+        .download => "Downloaded",
         .move => "Moved",
         .rename => "Renamed",
         .mkdir => "Made the folder",
         else => "Done",
     };
     if (r.stopped) {
-        setStatus("Cancelled", .{});
+        setStatus("Canceled", .{});
     } else if (r.failed == 0) {
         setStatus("{s}", .{verb});
     } else if (r.failed == 1) {
@@ -862,7 +889,7 @@ fn done(r: *worker.Result) void {
         var tb: [64]u8 = undefined;
         dialog.info(std.fmt.bufPrint(&tb, "{d} items failed", .{r.failed}) catch "Failed", r.text);
     }
-    // what changes the folder: read again:
+    // The folder changed:
     switch (r.job) {
         .delete, .upload, .move, .rename, .mkdir => reload(),
         else => {},
@@ -870,7 +897,7 @@ fn done(r: *worker.Result) void {
     paint();
 }
 
-// QUESTIONS: the worker's, asked here
+// QUESTIONS OF THE WORKER
 
 const Ask = struct {
     const secret: usize = 1;
@@ -915,7 +942,7 @@ fn asked(d: *dialog.Dialog, b: ?usize) void {
             const f = d.ui.get(d.rows[0].field);
             const text = f.value();
             worker.answer(b == 0, if (b == 0) text else "", if (b == 0) .replace else .cancel, false);
-            // the typed secret wiped:
+            // Wipes the typed secret:
             std.crypto.secureZero(u8, &f.text);
             f.len = 0;
         },
@@ -972,7 +999,7 @@ fn scrollTo(k: usize) void {
     if (row >= w.top + visibleRows()) w.top = row + 1 - visibleRows();
 }
 
-// The selected entries' remote paths (freeList after)
+// Remote paths, for the caller to freeList
 fn selection() [][]u8 {
     var list: std.ArrayListUnmanaged([]u8) = .empty;
     for (w.entries.items) |*e| {
@@ -1022,11 +1049,11 @@ fn openEntry(i: usize) void {
         @memcpy(copy[0..p.len], p);
         return go(copy[0..p.len], .new);
     }
-    // a file: fetched, then opened by its program:
+    // Download, then open:
     if (!canTransfer()) return;
     var tb: [300]u8 = undefined;
     const one = [_][]const u8{p};
-    startTransfer(.{ .kind = .download, .path = worker.dupe(app.openTemp(&tb)), .items = worker.dupeList(&one), .purpose = .open });
+    startTransfer(.{ .kind = .download, .path = worker.dupe(app.local.openTemp(&tb)), .items = worker.dupeList(&one), .purpose = .open });
 }
 
 fn upload(paths: []const []const u8, dir: []const u8) void {
@@ -1034,8 +1061,7 @@ fn upload(paths: []const []const u8, dir: []const u8) void {
     startTransfer(.{ .kind = .upload, .path = worker.dupe(dir), .items = worker.dupeList(paths) });
 }
 
-// DOWNLOAD TO: the Save as dialog; the folder it ends in (one item:
-// its name too)
+// DOWNLOAD TO: Save as picks the folder, and the name of a single item
 fn downloadTo() void {
     const n = selectedCount();
     if (n == 0 or !canTransfer()) return;
@@ -1055,8 +1081,8 @@ fn downloadChosen(path: []const u8) void {
     const sel = selection();
     defer freeList(sel);
     if (sel.len == 0) return;
-    const dir = std.fs.path.dirnameWindows(path) orelse return;
-    const name = std.fs.path.basenameWindows(path);
+    const dir = app.localDir(path);
+    const name = app.localBase(path);
     startTransfer(.{ .kind = .download, .path = worker.dupe(dir), .to = if (sel.len == 1) worker.dupe(name) else &.{}, .items = worker.dupeList(sel) });
 }
 
@@ -1070,7 +1096,7 @@ fn uploadChosen(path: []const u8) void {
     upload(&one, w.dir());
 }
 
-// Local paths on the clipboard: sent here
+// Uploads the files on the clipboard
 fn paste() void {
     var buf: [8192]u8 = undefined;
     const n = app.client.getClipboard(&buf) catch return;
@@ -1080,7 +1106,7 @@ fn paste() void {
     var it = std.mem.tokenizeAny(u8, buf[0..n], "\r\n");
     while (it.next()) |line| {
         const p = std.mem.trim(u8, line, " \t\"");
-        if (p.len < 3 or p[1] != ':') continue;
+        if (!app.local.isPath(p)) continue;
         _ = zdos.stat(p) catch continue;
         list.append(a, p) catch {};
     }
@@ -1139,7 +1165,6 @@ fn contextMenu(hit: ?usize, x: i32, y: i32) void {
     }, sx, sy, command);
 }
 
-// A server's menu (right click), or New server's
 var menu_side: ?usize = null;
 
 fn sideMenu(k: ?usize, x: i32, y: i32) void {
@@ -1169,7 +1194,7 @@ fn command(id: u32) void {
 
 fn sideCommand(k: usize, id: u32) void {
     switch (id) {
-        Cmd.connect => connect(k),
+        Cmd.connect => connect(k, ""),
         Cmd.disconnect => disconnect(),
         Cmd.edit_server => editServer(k),
         Cmd.remove_server => removeServer(k),
@@ -1229,7 +1254,7 @@ const Tag = struct {
     const server: usize = 14; // + 1 + its index (0: a new one)
 };
 
-// What the prompts are about: a path, the items to delete
+// What a prompt is about: a path, or the items to delete
 var about: [1300]u8 = undefined;
 var about_len: usize = 0;
 var doomed: [][]u8 = &.{};
@@ -1317,7 +1342,9 @@ fn prompted(d: *dialog.Dialog, b: ?usize) void {
     }
 }
 
-// SERVERS: a form each (no password: asked at the login)
+// SERVERS
+
+const key_row = if (link.has_user) 4 else 3;
 
 fn editServer(k: ?usize) void {
     const sv: servers.Server = if (k) |i| servers.list[i] else .{};
@@ -1326,11 +1353,11 @@ fn editServer(k: ?usize) void {
     d.addRow("Name", sv.name.get(), false);
     d.addRow("Host", sv.host.get(), false);
     var pb: [8]u8 = undefined;
-    d.addRow("Port", std.fmt.bufPrint(&pb, "{d}", .{sv.port}) catch "22", false);
+    d.addRow("Port", std.fmt.bufPrint(&pb, "{d}", .{sv.port}) catch "", false);
     var ub: [64]u8 = undefined;
-    d.addRow("User", if (k != null) sv.user.get() else zdos.getVar("USER", &ub) orelse "", false);
-    d.addRow("Key file", sv.key.get(), false);
-    d.addBrowse(4);
+    if (link.has_user) d.addRow("User", if (k != null) sv.user.get() else zdos.getVar("USER", &ub) orelse "", false);
+    d.addRow(link.key_label, sv.key.get(), !link.key_is_file);
+    if (link.key_is_file) d.addBrowse(key_row);
     d.addRow("Folder", sv.dir.get(), false);
     d.addButton(if (k != null) "Save" else "Add");
     d.addButton("Cancel");
@@ -1342,10 +1369,10 @@ fn serverDone(d: *dialog.Dialog, b: ?usize) void {
     var sv: servers.Server = .{};
     sv.name.set(d.field(0));
     sv.host.set(d.field(1));
-    sv.port = std.fmt.parseInt(u16, d.field(2), 10) catch 22;
-    sv.user.set(d.field(3));
-    sv.key.set(d.field(4));
-    sv.dir.set(d.field(5));
+    sv.port = std.fmt.parseInt(u16, d.field(2), 10) catch link.port;
+    if (link.has_user) sv.user.set(d.field(3));
+    sv.key.set(d.field(key_row));
+    sv.dir.set(d.field(key_row + 1));
     if (sv.host.len == 0) {
         setStatus("A server needs a host", .{});
         return paint();
@@ -1449,9 +1476,9 @@ pub fn event(e: zwin.Event) void {
             const i = k orelse return paint();
             w.side_cursor = i;
             if (i == servers.count) return editServer(null);
-            // a click connects (while connecting: not again):
+            // A click connects, but only once:
             if (w.server == i and w.state == .connecting) return paint();
-            return connect(i);
+            return connect(i, "");
         },
         K.wheel => if (listRect().contains(e.x, e.y)) {
             const d: i32 = @bitCast(e.a);
@@ -1547,20 +1574,18 @@ fn pressed(i: usize) void {
     paint();
 }
 
-// DRAG AND DROP. Out: the selection fetched into a folder of TEMP
-// and its files' paths given (the target copies them once they are
-// there, and they go at the drag's end).
-// In: local paths sent into the folder under the pointer, else into
-// the one shown; our own drag onto a folder here moves its items
-// there on the server.
+// DRAG AND DROP. Out: files are downloaded into TEMP, copied by the
+// target, and deleted when the drag ends. In: files are uploaded into
+// the folder under the pointer, else into the one shown. A drag onto
+// a folder of the same window moves on the server.
 
 var own: struct {
-    on: bool = false, // our drag goes on
-    items: [][]u8 = &.{}, // its remote paths
-    dir: [300]u8 = undefined, // its files' folder in TEMP
+    on: bool = false,
+    items: [][]u8 = &.{}, // remote paths
+    dir: [300]u8 = undefined, // in TEMP
     dir_len: usize = 0,
     fetching: bool = false,
-    ended: bool = false, // its end came while fetching
+    ended: bool = false, // the drag ended first
 } = .{};
 var drag_seq: u32 = 0;
 
@@ -1576,7 +1601,7 @@ fn startDrag() void {
     var tb: [300]u8 = undefined;
     drag_seq +%= 1;
     var db: [300]u8 = undefined;
-    const dir = std.fmt.bufPrint(&db, "{s}\\{d}", .{ app.ownTemp(&tb), drag_seq }) catch return freeList(sel);
+    const dir = std.fmt.bufPrint(&db, "{s}{s}{d}", .{ app.local.ownTemp(&tb), app.local.separator, drag_seq }) catch return freeList(sel);
     var data: std.ArrayListUnmanaged(u8) = .empty;
     defer data.deinit(a);
     for (sel, 0..) |p, i| {
@@ -1594,13 +1619,13 @@ fn startDrag() void {
     setStatus("Getting the files for the drag...", .{});
 }
 
-// The drag's download over (stopped: cancelled)
 fn dragFetched(stopped: bool) void {
     own.fetching = false;
+    app.local.dragReady(!stopped);
     if (stopped or own.ended) cleanDrag();
 }
 
-// The drag over (its target has the files): its folder goes
+// The target has its copies
 fn dragEnded(effect: u32) void {
     if (!own.on) return;
     own.on = false;
@@ -1614,14 +1639,14 @@ fn dragEnded(effect: u32) void {
 }
 
 fn cleanDrag() void {
-    if (own.dir_len > 0) zdos.deleteTree(own.dir[0..own.dir_len]) catch {};
+    if (app.local.drags_end and own.dir_len > 0) zdos.deleteTree(own.dir[0..own.dir_len]) catch {};
     own.dir_len = 0;
     freeList(own.items);
     own.items = &.{};
     own.ended = false;
 }
 
-// A drag from elsewhere: its paths (asked at its enter)
+// The files of a drag from elsewhere
 var drag_paths: std.ArrayListUnmanaged([]u8) = .empty;
 var drag_text: []u8 = &.{};
 
@@ -1638,8 +1663,7 @@ fn fetchPaths() void {
     }
 }
 
-// The remote folder a drop at x, y goes into (marked), and the
-// effect
+// The folder a drop would go into, which is marked
 const Target = struct { dir: ?[]const u8, effect: u32 };
 
 fn dropTarget(e: zwin.Event, buf: []u8) Target {
@@ -1654,7 +1678,7 @@ fn dropTarget(e: zwin.Event, buf: []u8) Target {
     };
     const D = zwin.Drop;
     if (own.on) {
-        // ours: moved into another folder only:
+        // Our own items only move into another folder:
         if (w.drop_entry == null) return none;
         for (own.items) |p| {
             if (std.mem.eql(u8, p, dir) or std.mem.eql(u8, app.remoteDir(p), dir)) {
@@ -1706,7 +1730,7 @@ fn dropHere(e: zwin.Event) void {
 
 // KEYS
 
-// Tab: the bar's widgets, the servers, the list, round again
+// Tab goes through the bar, the servers, and the list
 fn tabParts(back: bool) void {
     w.ui.cues = true;
     if (w.ui.focus != null) {
@@ -1722,7 +1746,6 @@ fn tabParts(back: bool) void {
     if (w.on_side) w.side_cursor = w.server orelse 0;
 }
 
-// The servers' keys: arrows move, Enter connects
 fn sideKeys(code: u32, mods: u32) bool {
     const M = zdos.Mod;
     const last = sideRows() - 1;
@@ -1731,7 +1754,7 @@ fn sideKeys(code: u32, mods: u32) bool {
         0xE050 => w.side_cursor = @min(w.side_cursor + 1, last),
         0xE047 => w.side_cursor = 0,
         0xE04F => w.side_cursor = last,
-        0x1C, 0xE01C, 0x39 => if (w.side_cursor == servers.count) editServer(null) else connect(w.side_cursor),
+        0x1C, 0xE01C, 0x39 => if (w.side_cursor == servers.count) editServer(null) else connect(w.side_cursor, ""),
         0xE053 => removeServer(w.side_cursor),
         0x3C => if (w.side_cursor < servers.count) editServer(w.side_cursor),
         0xE052 => editServer(null), // Insert

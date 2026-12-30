@@ -3,6 +3,7 @@
 // own current directory, as DOS.
 const std = @import("std");
 const drivers = @import("drivers.zig");
+const loaded = @import("../drivers/filesystems.zig").loaded;
 const tasks = @import("tasks.zig");
 const platform = @import("../platform.zig");
 const storage = platform.storage;
@@ -90,6 +91,8 @@ pub const Drive = struct {
     is_floppy: bool = false,
     is_unreadable: bool = false, // no driver reads it: listed, never a letter
     is_removable: bool = false, // checked for a change as a floppy is (UEFI USB sticks ...)
+    is_assigned: bool = false, // its letter was asked for
+    is_gone: bool = false, // a removed network drive; tasks may still point here
     is_missing: bool = false, // the last check found no disk (or the device gone)
     checked: u32 = std.math.maxInt(u32), // request number of the last media check
     cwd: Path, // the current directory of programs that didn't change it (CwdSet)
@@ -166,6 +169,46 @@ pub fn setCwd(d: *Drive, path: *const Path) Error!void {
     d.cwd = path.*;
 }
 
+// The running task's drive; the boot drive after it was removed
+pub fn currentDrive() ?*Drive {
+    const w = tasks.world();
+    if (w.drive) |d| if (d.is_gone) {
+        w.drive = bootDrive();
+    };
+    return w.drive;
+}
+
+// NETWORK DRIVES (drv.Api.register_volume), by the driver's handle
+
+pub fn disklessDrive(handle: *const anyopaque) ?*Drive {
+    for (drives) |*d| {
+        const v = storage.disklessVolume(d.vol) orelse continue;
+        if (loaded.handleOf(v) == handle) return d;
+    }
+    return null;
+}
+
+pub fn removeDiskless(d: *Drive) void {
+    d.letter = 0;
+    d.is_gone = true;
+    d.is_assigned = false;
+    loaded.retire(storage.disklessVolume(d.vol) orelse return);
+}
+
+pub fn restoreDiskless(d: *Drive, letter: u8) void {
+    loaded.restore(storage.disklessVolume(d.vol) orelse return);
+    d.cwd.set("\\");
+    d.disk_gen +%= 1;
+    d.is_gone = false;
+    giveLetter(d, letter);
+}
+
+// The letter asked for if it is free, else the next one
+fn giveLetter(d: *Drive, letter: u8) void {
+    d.is_assigned = letter >= 'D' and letter <= 'Z' and driveByLetter(letter) == null;
+    d.letter = if (d.is_assigned) letter else nextLetter();
+}
+
 // Floppies are checked for a changed disk once per request
 // (each API file call bumps this); hard disks never.
 var request: u32 = 0;
@@ -235,7 +278,8 @@ fn hasApps(v: storage.Volume) bool {
 }
 
 // Assigns letters (rules: README.md, "Drives"): A:, B:
-// floppies; C: as drive_c.pick; D: on the other normal volumes;
+// floppies; C: as drive_c.pick; D: on the other normal volumes,
+// after those that ask for a letter;
 // ESPs and hidden partitions get none,
 // nor do partitions no driver reads.
 pub fn init() void {
@@ -250,15 +294,30 @@ pub fn init() void {
     var floppy_letter: u8 = 'A';
     for (0..n) |i| {
         if (!flags[i].floppy) continue;
-        add(vols[i], flags[i], if (floppy_letter <= 'B') floppy_letter else 0, &used, &count);
+        add(vols[i], flags[i], if (floppy_letter <= 'B') floppy_letter else 0, &count);
         floppy_letter += 1;
     }
-    if (c) |i| add(vols[i], flags[i], 'C', &used, &count);
+    if (c) |i| {
+        used['C' - 'A'] = true;
+        add(vols[i], flags[i], 'C', &count);
+    }
+    var letters = [_]u8{0} ** max_drives;
     for (0..n) |i| {
-        if (i != c and normal(flags[i])) add(vols[i], flags[i], freeLetter('D', &used), &used, &count);
+        const l = flags[i].letter;
+        if (i == c or !normal(flags[i]) or l < 'D' or l > 'Z' or used[l - 'A']) continue;
+        letters[i] = l;
+        used[l - 'A'] = true;
     }
     for (0..n) |i| {
-        if (i != c and !normal(flags[i]) and !flags[i].floppy) add(vols[i], flags[i], 0, &used, &count);
+        if (i == c or !normal(flags[i]) or letters[i] != 0) continue;
+        letters[i] = freeLetter('D', &used);
+        if (letters[i] != 0) used[letters[i] - 'A'] = true;
+    }
+    for ('C'..'Z' + 1) |l| {
+        for (0..n) |i| if (letters[i] == l) add(vols[i], flags[i], letters[i], &count);
+    }
+    for (0..n) |i| {
+        if (i != c and letters[i] == 0 and !flags[i].floppy) add(vols[i], flags[i], 0, &count);
     }
     drives = drive_buf[0..count];
     // The system drive: the boot drive if it has a letter
@@ -285,7 +344,7 @@ pub fn bootDrive() ?*Drive {
 pub fn assignLetters() usize {
     var assigned: usize = 0;
     for (drives) |*d| {
-        if (d.letter != 0 or d.is_unreadable) continue;
+        if (d.letter != 0 or d.is_unreadable or d.is_gone) continue;
         const l = nextLetter();
         if (l == 0) break;
         d.letter = l;
@@ -294,15 +353,15 @@ pub fn assignLetters() usize {
     return assigned;
 }
 
-// The first unused letter after the
-// highest one in use; 0 if none is left
+// The first unused letter after the highest
+// one in use (but for assigned ones); 0 if none is left
 fn nextLetter() u8 {
     var used = [_]bool{false} ** 26;
     var highest: u8 = 'B';
     for (drives) |d| {
         if (d.letter == 0) continue;
         used[d.letter - 'A'] = true;
-        highest = @max(highest, d.letter);
+        if (!d.is_assigned) highest = @max(highest, d.letter);
     }
     if (highest == 'Z') return 0;
     return freeLetter(highest + 1, &used);
@@ -350,7 +409,8 @@ pub fn rescanVolumes() void {
     }
     drives = drive_buf[0..count];
     for (drive_buf[kept..count]) |*d| {
-        if (!d.is_hidden and !d.is_system and !d.is_unreadable) d.letter = nextLetter();
+        if (d.is_hidden or d.is_system or d.is_unreadable) continue;
+        giveLetter(d, flags[listedAt(vols[0..n], d.vol).?].letter);
     }
     for (drive_buf[0..kept], now_readable[0..kept]) |*d, readable| {
         if (readable and d.letter == 0 and !d.is_hidden and !d.is_system) d.letter = nextLetter();
@@ -398,10 +458,9 @@ fn freeLetter(start: u8, used: *[26]bool) u8 {
     return 0; // more volumes than letters: no letter
 }
 
-fn add(v: storage.Volume, f: platform.VolumeFlags, letter: u8, used: *[26]bool, count: *usize) void {
+fn add(v: storage.Volume, f: platform.VolumeFlags, letter: u8, count: *usize) void {
     if (count.* >= max_drives) return;
-    if (letter != 0) used[letter - 'A'] = true;
-    drive_buf[count.*] = .{ .letter = letter, .vol = v, .is_boot = f.boot, .is_system = f.system, .is_hidden = f.hidden, .is_floppy = f.floppy, .is_unreadable = f.unreadable, .is_removable = f.removable, .cwd = .{} };
+    drive_buf[count.*] = .{ .letter = letter, .vol = v, .is_boot = f.boot, .is_system = f.system, .is_hidden = f.hidden, .is_floppy = f.floppy, .is_unreadable = f.unreadable, .is_removable = f.removable, .is_assigned = letter != 0 and letter == f.letter, .cwd = .{} };
     drive_buf[count.*].cwd.set("\\");
     count.* += 1;
 }

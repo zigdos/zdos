@@ -427,7 +427,7 @@ pub fn configureMsixTableEntry(mapped_bar: usize, bar_mapping_len: usize, info: 
     return true;
 }
 
-fn makeDevice(segment: u16, bus: u8, slot: u8, func: u8, reg0: u32) PciDeviceLocation {
+pub fn makeDevice(segment: u16, bus: u8, slot: u8, func: u8, reg0: u32) PciDeviceLocation {
     const reg8 = pciReadConfigDwordInSegment(segment, bus, slot, func, 0x08);
     const header_type = readConfigByteInSegment(segment, bus, slot, func, 0x0E);
     const status: u16 = @truncate(pciReadConfigDwordInSegment(segment, bus, slot, func, 0x04) >> 16);

@@ -66,7 +66,7 @@ pub const Line = union(enum) {
     setting: struct { name: []const u8, value: []const u8 },
 };
 
-// One line of SYSTEM.CFG (also read by
+// One line of a .CFG file (SYSTEM.CFG also read by
 // metal before leaving the firmware)
 pub fn line(raw: []const u8) Line {
     const l = std.mem.trim(u8, raw, " \t\r");

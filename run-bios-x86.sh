@@ -30,6 +30,25 @@ if [ -n "${ZDOS_TEST_DISKS:-}" ]; then
     other_disks+=(-device ich9-ahci,id=ahci -drive "file=$here/build/test-disks/mbr.img,if=none,id=sata0,format=raw" -device ide-hd,drive=sata0,bus=ahci.0)
 fi
 
+# ZDOS_GAMES="NAME ...": folders of build/GAMES as drives, read
+# only without ZDOS_GAMES_WRITE=1
+games_ro=on
+[ -n "${ZDOS_GAMES_WRITE:-}" ] && games_ro=off
+for g in ${ZDOS_GAMES:-}; do
+    [ -d "$here/build/GAMES/$g" ] || { echo "build/GAMES/$g missing"; exit 1; }
+    other_disks+=(-fsdev "local,id=$g,path=$here/build/GAMES/$g,security_model=none,readonly=$games_ro" -device "virtio-9p-pci,fsdev=$g,mount_tag=$g")
+done
+
+# PLAN9=FOLDER: a folder as a drive (PLAN9_WRITE=1: writable)
+if [ -n "${PLAN9:-}" ]; then
+    [ -d "$PLAN9" ] || { echo "PLAN9: no folder $PLAN9"; exit 1; }
+    plan9=$(cd "$PLAN9" && pwd)
+    plan9_ro=on
+    [ -n "${PLAN9_WRITE:-}" ] && plan9_ro=off
+    plan9_tag=$(basename "$plan9" | tr ', ' '__' | cut -c1-31)
+    other_disks+=(-fsdev "local,id=plan9,path=${plan9//,/,,},security_model=none,readonly=$plan9_ro" -device "virtio-9p-pci,fsdev=plan9,mount_tag=$plan9_tag")
+fi
+
 # KVM (Linux) or HVF (macOS), else emulation. ZDOS_ACCEL=tcg|kvm|hvf picks one.
 # -accel or -enable-kvm among the arguments wins.
 host_cpu() {

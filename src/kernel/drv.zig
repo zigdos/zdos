@@ -37,6 +37,11 @@ pub fn boardId(comptime name: []const u8) PciId {
     return .{ .vendor = board_vendor, .device = fsHash(name) };
 }
 
+// no_device: the start is called with this vendor, and looks
+// for work itself (in its settings); again after they change.
+pub const no_vendor = 0xFFFB;
+pub const no_device: PciId = .{ .vendor = no_vendor, .device = 0 };
+
 // The device a driver is started for
 pub const Device = extern struct {
     segment: u16,
@@ -210,6 +215,23 @@ pub const Api = extern struct {
     // The EDID the firmware read, up to cap bytes; returns
     // its length, 0 if unknown
     display_edid: *const fn (out: [*]u8, cap: usize) callconv(cc) usize,
+    // A drive without a disk: fs gets vol, and its
+    // mount is never called. Calls may take long, as disks
+    // don't wait for them. letter: 'D' to 'Z' if free, or 0.
+    register_volume: *const fn (fs: *const Fs, vol: *anyopaque, letter: u8) callconv(cc) bool,
+    // The value of name in \CONF\file: up to cap bytes; returns
+    // its length, -1 without it. In a driver's start only.
+    setting: *const fn (file: [*]const u8, file_len: usize, name: [*]const u8, len: usize, out: [*]u8, cap: usize) callconv(cc) isize,
+    // TCP, for drives without a disk. Null: no connection.
+    // tcp_send sends all of data; false: lost.
+    tcp_open: *const fn (host: [*]const u8, len: usize, port: u16, timeout_ms: u32) callconv(cc) ?*anyopaque,
+    tcp_send: *const fn (link: *anyopaque, data: [*]const u8, len: usize, timeout_ms: u32) callconv(cc) bool,
+    // Up to len bytes; 0: none in time, -1: lost
+    tcp_receive: *const fn (link: *anyopaque, buf: [*]u8, len: usize, timeout_ms: u32) callconv(cc) isize,
+    tcp_close: *const fn (link: *anyopaque) callconv(cc) void,
+    // Removes the drive; no call for vol runs when it returns.
+    // It may be registered again.
+    unregister_volume: *const fn (vol: *anyopaque) callconv(cc) void,
 };
 
 pub const MapKind = struct {
@@ -366,6 +388,7 @@ pub const FsVolumeFlag = struct {
     pub const xattrs = 64;
     pub const links = 128; // hard links
     pub const symlinks = 256;
+    pub const away = 512; // its server doesn't answer
 };
 
 pub const FsVolumeInfo = extern struct {

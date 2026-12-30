@@ -57,10 +57,10 @@ pub fn run() noreturn {
     scrollback.configure(&env.get); // SCROLLBACK=
     fonts.apply();
     keyb.apply();
-    drivers.loadAll(); // \SYSTEM\DRIVERS\*.SYS (metal, BIOS)
+    drivers.loadAll(); // \SYSTEM\DRIVERS\*.SYS
     // File system drivers for volumes none reads yet; then the
     // letters again in disk order, as from the start:
-    if (drivers.fileSystemsNeeded()) fs.init();
+    if (drivers.fileSystemsNeeded() or drivers.volumes_added) fs.init();
     if (env.get("REFRESH")) |v| {
         if (!gpus.startRate(v)) con.printf("SYSTEM.CFG: REFRESH={s}: the display can't be set to it\n", .{v});
     }

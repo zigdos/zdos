@@ -6,6 +6,7 @@ const std = @import("std");
 const platform = @import("../platform.zig");
 const drv = @import("../kernel/drv.zig");
 const abi = @import("../kernel/abi.zig");
+const tasks = @import("../kernel/tasks.zig");
 
 const Error = platform.Error;
 const sector_size = 512;
@@ -26,6 +27,7 @@ pub const Volume = struct {
     mount: u8,
     seq: u32, // that of its slot when mounted
     flags: u32, // drv.FsVolumeFlag
+    diskless: bool = false,
     size: u64,
     block_size: u32,
     name_buf: [16]u8,
@@ -99,6 +101,27 @@ const Mount = struct {
     handle: *anyopaque = undefined,
     start: u64 = 0,
     seq: u32 = 0, // raised when the slot gets another volume
+    diskless: bool = false,
+    retired: bool = false,
+
+    // Around each call of the driver
+    fn enter(m: *const Mount) Error!Call {
+        const seq = m.seq;
+        const call: Call = .{ .diskless = m.diskless, .away = m.diskless and try tasks.enterDiskless() };
+        // It may have been removed meanwhile:
+        if (!m.retired and m.seq == seq) return call;
+        call.leave();
+        return error.DeviceError;
+    }
+};
+
+const Call = struct {
+    diskless: bool,
+    away: bool,
+
+    fn leave(c: Call) void {
+        if (c.diskless) tasks.leaveDiskless(c.away);
+    }
 };
 
 var mounts = [_]Mount{.{}} ** 64;
@@ -132,25 +155,70 @@ pub fn mount(dev: Device, start: u64, sectors: u64) ?Volume {
             m.seq +%= 1;
         }
         m.handle = h;
-        var vi: drv.FsVolumeInfo = .{};
-        fs.info(h, &vi);
-        var v: Volume = .{
-            .dev = dev,
-            .start = start,
-            .total_sectors = sectors,
-            .serial = if (vi.flags & drv.FsVolumeFlag.has_serial != 0) vi.serial else null,
-            .mount = @intCast(i),
-            .seq = m.seq,
-            .flags = vi.flags,
-            .size = vi.size,
-            .block_size = vi.block_size,
-            .name_buf = vi.name,
-            .name_len = 0,
-        };
-        v.name_len = @intCast(std.mem.indexOfScalar(u8, &vi.name, 0) orelse vi.name.len);
-        return v;
+        return volumeOf(i, dev, start, sectors);
     }
     return null;
+}
+
+fn volumeOf(i: usize, dev: Device, start: u64, sectors: u64) Volume {
+    const m = &mounts[i];
+    var vi: drv.FsVolumeInfo = .{};
+    m.fs.info(m.handle, &vi);
+    return .{
+        .dev = dev,
+        .start = start,
+        .total_sectors = sectors,
+        .serial = if (vi.flags & drv.FsVolumeFlag.has_serial != 0) vi.serial else null,
+        .mount = @intCast(i),
+        .seq = m.seq,
+        .flags = vi.flags,
+        .size = vi.size,
+        .block_size = vi.block_size,
+        .name_buf = vi.name,
+        .name_len = @intCast(std.mem.indexOfScalar(u8, &vi.name, 0) orelse vi.name.len),
+    };
+}
+
+// A volume without a disk (register_volume)
+pub fn adopt(fs: *const drv.Fs, handle: *anyopaque) ?Volume {
+    if (fs.slots < drv.slotsOf(drv.Fs)) return null;
+    const i = for (&mounts, 0..) |*m, i| {
+        if (!m.used) break i;
+    } else return null;
+    const m = &mounts[i];
+    m.* = .{ .used = true, .fs = fs, .handle = handle, .diskless = true, .seq = m.seq +% 1, .io = .{ .ctx = handle, .read = noRead, .write = noWrite, .flush = null } };
+    var v = volumeOf(i, .{ .ctx = handle, .read = noRead, .write = noWrite }, 0, 0);
+    v.diskless = true;
+    return v;
+}
+
+pub fn handleOf(v: *const Volume) *const anyopaque {
+    return mounts[v.mount].handle;
+}
+
+// Fails from here on; waits for a call that still runs
+pub fn retire(v: *Volume) void {
+    const m = &mounts[v.mount];
+    m.retired = true;
+    v.generation +%= 1;
+    const away = tasks.enterDiskless() catch return;
+    tasks.leaveDiskless(away);
+}
+
+pub fn restore(v: *Volume) void {
+    const m = &mounts[v.mount];
+    m.seq +%= 1;
+    v.seq = m.seq;
+    v.generation +%= 1;
+    m.retired = false;
+}
+
+fn noRead(_: *const anyopaque, _: u64, _: usize, _: []u8) Error!void {
+    return error.DeviceError;
+}
+
+fn noWrite(_: *const anyopaque, _: u64, _: usize, _: []const u8) Error!void {
+    return error.DeviceError;
 }
 
 // The slot of this driver for the volume, else a free one
@@ -173,7 +241,7 @@ fn release(m: *Mount) void {
 // Its slot, if the slot still holds it
 fn mountOf(v: *const Volume) Error!*Mount {
     const m = &mounts[v.mount];
-    if (!m.used or m.seq != v.seq) return error.DeviceError;
+    if (!m.used or m.retired or m.seq != v.seq) return error.DeviceError;
     return m;
 }
 
@@ -276,17 +344,23 @@ pub fn notClean(v: *const Volume) bool {
 
 pub fn sync(v: *Volume) Error!void {
     const m = try mountOf(v);
+    const call = try m.enter();
+    defer call.leave();
     return check(m.fs.sync(m.handle));
 }
 
 fn volumeInfo(v: *const Volume) ?drv.FsVolumeInfo {
     const m = mountOf(v) catch return null;
+    const c = m.enter() catch return null;
+    defer c.leave();
     var i: drv.FsVolumeInfo = .{};
     m.fs.info(m.handle, &i);
     return i;
 }
 
+// Without a disk: as the driver knows by now
 pub fn sizeBytes(v: *const Volume) u64 {
+    if (v.diskless) if (volumeInfo(v)) |i| return i.size;
     return v.size;
 }
 
@@ -295,7 +369,14 @@ pub fn freeBytes(v: *Volume) u64 {
 }
 
 pub fn blockBytes(v: *const Volume) u32 {
+    if (v.diskless) if (volumeInfo(v)) |i| return i.block_size;
     return v.block_size;
+}
+
+pub fn isAway(v: *const Volume) bool {
+    if (!v.diskless) return false;
+    const i = volumeInfo(v) orelse return true;
+    return i.flags & drv.FsVolumeFlag.away != 0;
 }
 
 pub fn fsName(v: *const Volume) []const u8 {
@@ -312,11 +393,15 @@ pub fn label(v: *Volume, out: []u8) usize {
 pub fn setLabel(v: *Volume, new_label: []const u8) Error!void {
     const m = try mountOf(v);
     const f = m.fs.set_label orelse return error.NotSupported;
+    const call = try m.enter();
+    defer call.leave();
     return check(f(m.handle, new_label.ptr, new_label.len));
 }
 
 pub fn stat(v: *Volume, path: []const u8, out: *platform.EntryInfo) Error!void {
     const m = try mountOf(v);
+    const call = try m.enter();
+    defer call.leave();
     var e = entryFor(out);
     try check(m.fs.stat(m.handle, path.ptr, path.len, &e));
     fill(&e, out);
@@ -326,24 +411,32 @@ pub fn makeDir(v: *Volume, path: []const u8) Error!void {
     const m = try mountOf(v);
     const f = m.fs.make_dir orelse return error.NotSupported;
     const c = creator(0o755);
+    const call = try m.enter();
+    defer call.leave();
     return check(f(m.handle, path.ptr, path.len, &c));
 }
 
 pub fn delete(v: *Volume, path: []const u8) Error!void {
     const m = try mountOf(v);
     const f = m.fs.remove orelse return error.NotSupported;
+    const call = try m.enter();
+    defer call.leave();
     return check(f(m.handle, path.ptr, path.len));
 }
 
 pub fn rename(v: *Volume, from: []const u8, to: []const u8) Error!void {
     const m = try mountOf(v);
     const f = m.fs.rename orelse return error.NotSupported;
+    const call = try m.enter();
+    defer call.leave();
     return check(f(m.handle, from.ptr, from.len, to.ptr, to.len));
 }
 
 fn set(v: *Volume, path: []const u8, s: *const drv.FsSet) Error!void {
     const m = try mountOf(v);
     const f = m.fs.set orelse return error.NotSupported;
+    const call = try m.enter();
+    defer call.leave();
     return check(f(m.handle, path.ptr, path.len, s));
 }
 
@@ -374,6 +467,8 @@ pub fn setOwner(v: *Volume, path: []const u8, uid: ?u32, gid: ?u32) Error!void {
 
 pub fn permissions(v: *Volume, path: []const u8) Error!platform.Permissions {
     const m = try mountOf(v);
+    const call = try m.enter();
+    defer call.leave();
     var e: drv.FsEntry = .{};
     try check(m.fs.stat(m.handle, path.ptr, path.len, &e));
     if (e.flags & drv.FsEntryFlag.unix == 0) return error.NotSupported;
@@ -388,6 +483,14 @@ fn current(f: *const File) Error!*Mount {
     return mountOf(f.v);
 }
 
+// It may have been closed while its task waited to enter
+fn enterFile(f: *const File, m: *const Mount) Error!Call {
+    const call = try m.enter();
+    if (f.in_use) return call;
+    call.leave();
+    return error.InvalidHandle;
+}
+
 pub fn openFile(v: *Volume, path: []const u8, mode: platform.OpenMode, f: *File) Error!void {
     const m = try mountOf(v);
     const c = creator(0o644);
@@ -396,6 +499,9 @@ pub fn openFile(v: *Volume, path: []const u8, mode: platform.OpenMode, f: *File)
         .write => drv.FsOpen.write,
         .update => drv.FsOpen.update,
     };
+    f.* = .{ .in_use = true, .v = v }; // the slot is taken
+    const call = try m.enter();
+    defer call.leave();
     var h: ?*anyopaque = null;
     try check(m.fs.open(m.handle, path.ptr, path.len, how, &c, &h));
     f.* = .{ .in_use = true, .v = v, .handle = h.?, .writable = mode != .read, .gen = v.generation };
@@ -408,6 +514,8 @@ pub fn openFile(v: *Volume, path: []const u8, mode: platform.OpenMode, f: *File)
 
 pub fn read(f: *File, buf: []u8) Error!usize {
     const m = try current(f);
+    const call = try enterFile(f, m);
+    defer call.leave();
     var got: usize = 0;
     try check(m.fs.read(f.handle, f.pos, buf.ptr, buf.len, &got));
     f.pos += got;
@@ -417,6 +525,8 @@ pub fn read(f: *File, buf: []u8) Error!usize {
 pub fn write(f: *File, data: []const u8) Error!usize {
     const m = try current(f);
     const w = m.fs.write orelse return error.NotSupported;
+    const call = try enterFile(f, m);
+    defer call.leave();
     var got: usize = 0;
     try check(w(f.handle, f.pos, data.ptr, data.len, &got));
     f.pos += got;
@@ -430,6 +540,8 @@ pub fn seek(f: *File, pos: u64) Error!void {
 // From the driver: another handle may have changed it.
 pub fn fileSize(f: *File) Error!u64 {
     const m = try current(f);
+    const call = try enterFile(f, m);
+    defer call.leave();
     var e: drv.FsEntry = .{};
     try check(m.fs.fstat(f.handle, &e));
     return e.size;
@@ -438,11 +550,15 @@ pub fn fileSize(f: *File) Error!u64 {
 pub fn setSize(f: *File, new_size: u64) Error!void {
     const m = try current(f);
     const s = m.fs.set_size orelse return error.NotSupported;
+    const call = try enterFile(f, m);
+    defer call.leave();
     try check(s(f.handle, new_size));
 }
 
 pub fn fstat(f: *File, out: *platform.EntryInfo) Error!void {
     const m = try current(f);
+    const call = try enterFile(f, m);
+    defer call.leave();
     var e = entryFor(out);
     try check(m.fs.fstat(f.handle, &e));
     fill(&e, out);
@@ -451,19 +567,26 @@ pub fn fstat(f: *File, out: *platform.EntryInfo) Error!void {
 pub fn setModifiedOpen(f: *File, when: platform.DateTime) Error!void {
     const m = try current(f);
     const s = m.fs.fset orelse return error.NotSupported;
+    const call = try enterFile(f, m);
+    defer call.leave();
     return check(s(f.handle, &.{ .mask = drv.FsSetBit.modified, .modified = toTime(when) }));
 }
 
 pub fn commit(f: *File) Error!void {
     const m = try current(f);
     const c = m.fs.commit orelse return;
+    const call = try enterFile(f, m);
+    defer call.leave();
     return check(c(f.handle));
 }
 
 // Also for a handle of an earlier disk: the driver frees it
 pub fn close(f: *File) Error!void {
-    f.in_use = false;
+    defer f.in_use = false;
+    if (f.v.diskless and f.gen != f.v.generation) return;
     const m = mountOf(f.v) catch return;
+    const call = try enterFile(f, m);
+    defer call.leave();
     return check(m.fs.close(f.handle));
 }
 
@@ -471,6 +594,9 @@ pub fn close(f: *File) Error!void {
 
 pub fn openDir(v: *Volume, path: []const u8, d: *Dir) Error!void {
     const m = try mountOf(v);
+    d.* = .{ .in_use = true, .v = v };
+    const call = try m.enter();
+    defer call.leave();
     var h: ?*anyopaque = null;
     try check(m.fs.open_dir(m.handle, path.ptr, path.len, &h));
     d.* = .{ .in_use = true, .v = v, .handle = h.?, .gen = v.generation };
@@ -479,6 +605,9 @@ pub fn openDir(v: *Volume, path: []const u8, d: *Dir) Error!void {
 pub fn readDir(d: *Dir, out: *platform.EntryInfo) Error!bool {
     if (d.gen != d.v.generation) return error.InvalidHandle;
     const m = try mountOf(d.v);
+    const call = try m.enter();
+    defer call.leave();
+    if (!d.in_use) return error.InvalidHandle;
     var e = entryFor(out);
     const code = m.fs.read_dir(d.handle, &e);
     if (code == drv.fs_end) return false;
@@ -489,7 +618,10 @@ pub fn readDir(d: *Dir, out: *platform.EntryInfo) Error!bool {
 
 pub fn closeDir(d: *Dir) void {
     if (!d.in_use) return;
-    d.in_use = false;
+    defer d.in_use = false;
+    if (d.v.diskless and d.gen != d.v.generation) return;
     const m = mountOf(d.v) catch return;
+    const call = m.enter() catch return;
+    defer call.leave();
     m.fs.close_dir(d.handle);
 }

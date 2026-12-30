@@ -20,6 +20,14 @@ pub const net = @import("net.zig");
 // Tasks switch only inside ZDOS (platform.switching)
 pub const switching = @import("switching.zig");
 const screen_mode = @import("screen_mode.zig");
+// Devices for .SYS drivers (kernel/drivers.zig)
+pub const own_drivers = struct {
+    pub const scan = @import("pci.zig").scan;
+    // The firmware mapped it:
+    pub fn mapDevice(_: u64, _: u64) bool {
+        return true;
+    }
+};
 
 pub const name = "UEFI";
 pub const config = @import("config.zig");

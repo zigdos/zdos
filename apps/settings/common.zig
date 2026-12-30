@@ -14,8 +14,8 @@ const Widget = uikit.Widget;
 const a = app.a;
 const preview = @import("wallpaper.zig").preview;
 
-pub const Page = enum { about, display, appearance, wallpaper, datetime, filetypes, keyboard, mouse, audio, network, services };
-pub const page_names = [_][]const u8{ "About", "Display", "Appearance", "Wallpaper", "Date and time", "File types", "Keyboard", "Mouse", "Audio", "Network", "Services" };
+pub const Page = enum { about, display, appearance, wallpaper, datetime, filetypes, keyboard, mouse, audio, network, sharing, services };
+pub const page_names = [_][]const u8{ "About", "Display", "Appearance", "Wallpaper", "Date and time", "File types", "Keyboard", "Mouse", "Audio", "Network", "File Sharing", "Services" };
 pub const pages = page_names.len;
 
 // Logical sizes
@@ -201,6 +201,7 @@ pub const State = struct {
     dns_auto: usize = none, // "From DHCP": no DNS=
     dns_more: usize = none,
     dns_open: bool = false,
+    sharing: @import("sharing.zig").Sharing = .{},
     // services
     services: [max_services]Service = undefined,
     service_count: usize = 0,

@@ -286,6 +286,7 @@ pub const FileSystem = enum(u8) {
     zfs = 8,
     ntfs = 9,
     exfat = 10,
+    p9 = 11, // a folder of the host (Plan 9 protocol)
     _,
 };
 
@@ -302,7 +303,7 @@ pub const DriveInfo = extern struct {
     label_len: u8,
     label_buf: [64]u8,
     floppy: bool,
-    ready: bool,
+    ready: bool, // false: no disk, or its server doesn't answer
     // A partition no driver reads (never has a letter, not ready):
     // file_system and size say what it seems to hold
     unreadable: bool,
@@ -744,7 +745,10 @@ pub const DrivesApi = extern struct {
     // edition can't), access_denied (the boot or system disk, or a
     // file open for writing there)
     eject: *const fn (letter: u8) callconv(cc) bool,
-    reserved_drives: [3]Reserved,
+    // Network drives as \CONF has them now: new ones appear,
+    // removed ones go. For admins.
+    update_network: *const fn () callconv(cc) bool,
+    reserved_drives: [2]Reserved,
 
     // A DRIVE'S VOLUME, BY ITS LETTER (FORMAT X:)
 

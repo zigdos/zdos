@@ -676,6 +676,7 @@ pub fn fileSystemName(kind: FileSystem) []const u8 {
         .zfs => "ZFS",
         .ntfs => "NTFS",
         .exfat => "exFAT",
+        .p9 => "9P",
         else => "",
     };
 }

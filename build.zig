@@ -269,6 +269,8 @@ fn compile(b: *std.Build, e: Edition, binutils: []const u8) *std.Build.Step {
                     mod.addImport("zjpeg", b.createModule(.{ .root_source_file = b.path("apps/vendor/zjpeg/src/root.zig"), .target = target, .optimize = modeOf(b, source) }));
                 }
             } else mod.addImport("drv", drv);
+            // The messages, shared with P9SRV:
+            if (!is_lib and std.mem.eql(u8, stem, "p9")) mod.addImport("wire", b.createModule(.{ .root_source_file = b.path("apps/p9srv/wire.zig") }));
             copying.addTo(mod);
             const exe = b.addExecutable(.{ .name = stem, .root_module = mod });
             exe.entry = if (is_lib) .disabled else .{ .symbol_name = "zdos_driver_init" };

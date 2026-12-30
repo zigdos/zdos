@@ -128,6 +128,7 @@ pub fn deviceHandle(vol: Volume) ?uefi.Handle {
 
 // The partition's Block I/O: sector 0 is the partition's first
 fn volumeBlockIo(vol: Volume) platform.Error!*uefi.protocol.BlockIo {
+    if (vol.* == .driver and fsd.diskless(&vol.driver)) return error.NotSupported;
     try alive(vol); // its handle may belong to another device now
     const h = deviceHandle(vol) orelse return error.NotSupported;
     var ptr: ?*anyopaque = null;
@@ -200,7 +201,7 @@ pub fn syncAll() void {
 }
 
 fn remount(i: usize) void {
-    if (gone[i]) return;
+    if (gone[i] or fsd.diskless(&volumes[i].driver)) return;
     const p = &parts[i];
     fsd.forget(p);
     epoch[i] +%= 1; // older handles become invalid
@@ -306,6 +307,22 @@ fn addVolumes() bool {
         }
     }
     return added;
+}
+
+pub fn disklessVolume(vol: Volume) ?*fsd.loaded.Volume {
+    return if (vol.* == .driver) fsd.disklessVolume(@constCast(&vol.driver)) else null;
+}
+
+// A volume without a disk (register_volume)
+pub fn addDiskless(v: fsd.Volume, letter: u8) bool {
+    const i = freeSlot() orelse return false;
+    take(i);
+    volumes[i] = .{ .driver = v };
+    fsd.generationOf(&volumes[i].driver).* = epoch[i];
+    parts[i].unflushed = false;
+    handle_of[i] = uefi.handle; // no partition
+    flags_of[i] = .{ .letter = letter };
+    return true;
 }
 
 // The disk has no partition table ("superfloppy": an ext2 stick, say)

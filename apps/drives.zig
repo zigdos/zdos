@@ -21,6 +21,8 @@ pub fn main(args: []const u8) u8 {
             zdos.printf("{s:<12}{s:<7}{d:>8} MB", .{ info.label(), if (kind.len > 0) kind else "unknown", info.size / (1024 * 1024) });
         } else if (info.floppy or info.removable) {
             zdos.print("(no disk)");
+        } else if (info.file_system == .p9) {
+            zdos.printf("{s:<12}{s:<7}(not connected)", .{ info.label(), zdos.fileSystemName(.p9) });
         }
         if (info.unreadable) zdos.print("   (not readable)");
         if (info.boot) zdos.print("   (boot)");
